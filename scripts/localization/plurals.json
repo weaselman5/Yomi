@@ -278,5 +278,55 @@
       "one": "%lld capítulo marcado como no leído",
       "other": "%lld capítulos marcados como no leídos"
     }
+  },
+  "%lld novels": {
+    "en": {
+      "one": "%lld novel",
+      "other": "%lld novels"
+    },
+    "es": {
+      "one": "%lld novela",
+      "other": "%lld novelas"
+    }
+  },
+  "Migrate %lld Novels": {
+    "en": {
+      "one": "Migrate %lld Novel",
+      "other": "Migrate %lld Novels"
+    },
+    "es": {
+      "one": "Migrar %lld novela",
+      "other": "Migrar %lld novelas"
+    }
+  },
+  "Move %lld novels?": {
+    "en": {
+      "one": "Move %lld novel?",
+      "other": "Move %lld novels?"
+    },
+    "es": {
+      "one": "¿Mover %lld novela?",
+      "other": "¿Mover %lld novelas?"
+    }
+  },
+  "Migrated %lld novels": {
+    "en": {
+      "one": "Migrated %lld novel",
+      "other": "Migrated %lld novels"
+    },
+    "es": {
+      "one": "Se migró %lld novela",
+      "other": "Se migraron %lld novelas"
+    }
+  },
+  "Copied %lld novels": {
+    "en": {
+      "one": "Copied %lld novel",
+      "other": "Copied %lld novels"
+    },
+    "es": {
+      "one": "Se copió %lld novela",
+      "other": "Se copiaron %lld novelas"
+    }
   }
 }

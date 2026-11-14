@@ -76,5 +76,13 @@
 "Popular": "Populares",
 "Reading Time": "Tiempo de lectura",
 "Sort": "Ordenar",
-"Sort · %@": "Ordenar · %@"
+"Sort · %@": "Ordenar · %@",
+"%lld of %lld chapters read": "%lld de %lld capítulos leídos",
+"Add a novel extension in Browse → Extensions, then come back.": "Agrega una extensión de novelas en Explorar → Extensiones y vuelve.",
+"Add manga or novels to your library first — Migrate moves titles to a different source.": "Primero agrega manga o novelas a tu biblioteca: Migrar mueve títulos a otra fuente.",
+"No novels from %@ are left in your library.": "No quedan novelas de %@ en tu biblioteca.",
+"No other novel sources": "No hay otras fuentes de novelas",
+"No results. Try a shorter title.": "Sin resultados. Prueba con un título más corto.",
+"Novels still searching stay where they are. Copy keeps the old entries in the Library; Migrate takes them out (they stay saved).": "Las novelas que todavía se están buscando se quedan donde están. Copiar mantiene las entradas antiguas en la biblioteca; Migrar las saca (quedan guardadas).",
+"Yomi searches every other novel source on this iPhone and suggests the match with the most chapters. Read chapters, bookmarks and your place in a chapter move by chapter number. At the end you choose Copy (the novels stay in the Library from %@ too) or Migrate (they leave it, but stay saved).": "Yomi busca en todas las demás fuentes de novelas de este iPhone y sugiere la coincidencia con más capítulos. Los capítulos leídos, los marcadores y tu posición dentro de un capítulo se pasan según el número de capítulo. Al final eliges Copiar (las novelas de %@ también siguen en la biblioteca) o Migrar (salen de ella, pero quedan guardadas)."
 }

@@ -79,9 +79,14 @@ enum TitleMatch {
     nonisolated static let threshold = 0.4
 
     nonisolated static func best(for title: String, in candidates: [Manga]) -> Manga? {
+        bestIndex(for: title, in: candidates.map(\.title)).map { candidates[$0] }
+    }
+
+    /// Index of the closest name (novels use this — S215).
+    nonisolated static func bestIndex(for title: String, in names: [String]) -> Int? {
         let target = clean(title)
-        return candidates
-            .map { ($0, similarity(target, clean($0.title))) }
+        return names.indices
+            .map { ($0, similarity(target, clean(names[$0]))) }
             .filter { $0.1 >= threshold }
             .max { $0.1 < $1.1 }?.0
     }

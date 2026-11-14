@@ -72,17 +72,21 @@ enum SourceStatus {
 //
 // Browse's Migrate tab. S148 (PacoDealer): migrate by SOURCE — sources with title counts, missing sources first →
 // a source's titles → pick some or all → choose where to move them → review → migrate together (Mihon's mass
-// migration, Tachimanga's Bulk Migrate). No delete here: migrated titles only leave the Library.
+// migration, Tachimanga's Bulk Migrate). No delete here: migrated titles only leave the Library. S215: novels too,
+// in their own section (they move between novel plugins only — `NovelMigrateView.swift`).
 
 struct MigrateView: View {
     /// Shown as Browse's Migrate tab (Browse owns the title).
     var embedded = false
 
     struct SourceGroup: Identifiable {
-        let id: String
+        let sourceId: String
         let name: String
-        let titles: [Manga]
+        let count: Int
         let isMissing: Bool
+        let isNovel: Bool
+        /// A plugin id can hold both a manga and a novel group only in theory — keep the two apart.
+        var id: String { (isNovel ? "novel:" : "manga:") + sourceId }
     }
 
     @Environment(\.yomiCanvas) private var canvas
@@ -97,11 +101,13 @@ struct MigrateView: View {
                 YomiEmptyState(
                     systemImage: "arrow.triangle.2.circlepath",
                     title: "Nothing to migrate",
-                    message: "Add manga to your library first — Migrate moves titles to a different source."
+                    message: "Add manga or novels to your library first — Migrate moves titles to a different source."
                 )
             } else {
                 CalmList {
                     let missing = groups.filter(\.isMissing)
+                    let manga = groups.filter { !$0.isMissing && !$0.isNovel }
+                    let novels = groups.filter { !$0.isMissing && $0.isNovel }
                     if !missing.isEmpty {
                         Section {
                             ForEach(missing) { row($0) }
@@ -111,10 +117,17 @@ struct MigrateView: View {
                                 .foregroundStyle(canvas.textSecondary)
                         }
                     }
-                    Section {
-                        ForEach(groups.filter { !$0.isMissing }) { row($0) }
-                    } header: {
-                        if !missing.isEmpty { CalmSectionHeader("Sources") }
+                    if !manga.isEmpty {
+                        Section {
+                            ForEach(manga) { row($0) }
+                        } header: {
+                            if !missing.isEmpty || !novels.isEmpty { CalmSectionHeader("Manga") }
+                        }
+                    }
+                    if !novels.isEmpty {
+                        Section {
+                            ForEach(novels) { row($0) }
+                        } header: { CalmSectionHeader("Novels") }
                     }
                 }
             }
@@ -128,17 +141,20 @@ struct MigrateView: View {
 
     private func row(_ group: SourceGroup) -> some View {
         NavigationLink {
-            MigrateTitlesView(sourceId: group.id, sourceName: group.name)
+            if group.isNovel {
+                NovelMigrateTitlesView(sourceId: group.sourceId, sourceName: group.name)
+            } else {
+                MigrateTitlesView(sourceId: group.sourceId, sourceName: group.name)
+            }
         } label: {
             HStack(spacing: 14) {
-                let icon = SourceStatus.icon(group.id)
+                let icon = SourceStatus.icon(group.sourceId)
                 SourceIconBadge(name: group.name, iconURL: icon.url, size: 44, isMihonIcon: icon.isMihon)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(group.name)
                         .foregroundStyle(canvas.textPrimary)
                         .lineLimit(1)
-                    Text("\(group.titles.count) titles"
-                         + (groups.filter { $0.name == group.name }.count > 1 ? " · \(SourceStatus.kindLabel(group.id))" : ""))
+                    Text(subtitle(group))
                         .font(.footnote)
                         .foregroundStyle(canvas.textSecondary)
                 }
@@ -147,17 +163,32 @@ struct MigrateView: View {
         }
     }
 
+    private func subtitle(_ group: SourceGroup) -> String {
+        let count = group.isNovel ? String(localized: "\(group.count) novels") : String(localized: "\(group.count) titles")
+        if group.isMissing, group.isNovel { return count + " · " + String(localized: "Novels") }
+        let shared = groups.filter { $0.name == group.name && $0.isNovel == group.isNovel }.count > 1
+        return shared ? count + " · " + SourceStatus.kindLabel(group.sourceId) : count
+    }
+
     private func load() async {
         let safe = SafeMode.filter
-        let library = ((try? await Task.detached(priority: .userInitiated) { try MangaQueries.fetchLibrary() }.value) ?? [])
-            .filter(safe.allows)
-        let bySource = Dictionary(grouping: library.filter { !$0.isLocal }, by: \.sourceId)
-        groups = bySource.map { id, titles in
-            SourceGroup(id: id, name: SourceStatus.sourceName(id), titles: titles,
-                        isMissing: !SourceStatus.isInstalled(titles[0]))
+        let (library, novels) = await Task.detached(priority: .userInitiated) {
+            (((try? MangaQueries.fetchLibrary()) ?? []), ((try? NovelQueries.fetchLibrary()) ?? []))
+        }.value
+        let mangaBySource = Dictionary(grouping: library.filter(safe.allows).filter { !$0.isLocal }, by: \.sourceId)
+        let novelsBySource = Dictionary(
+            grouping: novels.filter(safe.allows).filter { !LocalLibrary.isLocalSourceId($0.sourceId) }, by: \.sourceId)
+        let installed = Set(ExtensionManager.shared.installed.map(\.id))
+        let mangaGroups = mangaBySource.map { id, titles in
+            SourceGroup(sourceId: id, name: SourceStatus.sourceName(id), count: titles.count,
+                        isMissing: !SourceStatus.isInstalled(titles[0]), isNovel: false)
         }
-        .sorted {
-            $0.titles.count != $1.titles.count ? $0.titles.count > $1.titles.count
+        let novelGroups = novelsBySource.map { id, titles in
+            SourceGroup(sourceId: id, name: SourceStatus.sourceName(id), count: titles.count,
+                        isMissing: !installed.contains(id), isNovel: true)
+        }
+        groups = (mangaGroups + novelGroups).sorted {
+            $0.count != $1.count ? $0.count > $1.count
                 : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
         isLoading = false
