@@ -1133,10 +1133,10 @@ struct PanelPunkCollectionsView: View {
     }
     func labels(_ manga: Manga) -> [String] {
         switch kind {
-        case .publisher: Self.publisherLabels(manga.genres)
+        case .publisher: PanelPunkMetron.publishers(manga)
         case .writer: Self.names(manga.author)
         case .artist: Self.names(manga.artist)
-        case .genre: Self.genreLabels(manga.genres)
+        case .genre: PanelPunkMetron.genres(manga)
         }
     }
     struct Collection: Identifiable {
@@ -1307,7 +1307,7 @@ private struct PanelPunkInlineCollections: View {
         var names: [String: String] = [:]
         for title in titles {
             var seen = Set<String>()
-            let labels = publisher ? PanelPunkCollectionsView.publisherLabels(title.genres) : PanelPunkCollectionsView.genreLabels(title.genres)
+            let labels = publisher ? PanelPunkMetron.publishers(title) : PanelPunkMetron.genres(title)
             for label in labels {
                 let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
                 let key = name.lowercased()

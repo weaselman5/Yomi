@@ -1,4 +1,5 @@
 import SwiftUI
+import Security
 import LocalAuthentication
 import AVFAudio
 
@@ -47,6 +48,10 @@ struct SettingsView: View {
                 } label: {
                     valueLabel("Appearance", themeName)
                 }
+            }
+
+            Section {
+                NavigationLink("Metadata · Metron") { PanelPunkMetronSettings() }
             }
 
             Section {
@@ -691,5 +696,179 @@ private struct ExcludedCategoriesView: View {
 #Preview {
     NavigationStack {
         SettingsView()
+    }
+}
+
+
+// Local, read-only metadata service. No source or reading-progress records are modified.
+@MainActor enum PanelPunkMetron {
+    struct Named: Codable { let id: Int?; let name: String }
+    struct Series: Codable {
+        let id: Int
+        let series: String
+        let year_began: Int?
+        let publisher: Named?
+        let imprint: Named?
+        let genres: [Named]?
+    }
+    struct Page: Decodable { let next: String?; let results: [Series] }
+    struct Stored: Codable { let series: Series? }
+    static let account = "PanelPunk.Metron.Token"
+    static var cache: [String: Stored] = {
+        guard let data = try? Data(contentsOf: cacheURL) else { return [:] }
+        return (try? JSONDecoder().decode([String: Stored].self, from: data)) ?? [:]
+    }()
+    static var cacheURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("PanelPunkMetron.json")
+    }
+    static func persist() throws {
+        try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(cache).write(to: cacheURL, options: .atomic)
+    }
+    static func keychainQuery() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: account, kSecAttrAccount as String: "token"]
+    }
+    static func token() -> String {
+        var query = keychainQuery()
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+    static func saveToken(_ token: String) -> Bool {
+        let query = keychainQuery()
+        let data = Data(token.utf8)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var new = query
+        new[kSecValueData as String] = data
+        new[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(new as CFDictionary, nil) == errSecSuccess
+    }
+    static func normalized(_ title: String) -> String {
+        title.lowercased().replacingOccurrences(of: "[^\\p{L}\\p{N}]+", with: "", options: .regularExpression)
+    }
+    static func base(_ title: String) -> String {
+        title.replacingOccurrences(of: "\\s*\\((?:19|20)[0-9]{2}\\)\\s*$", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    static func year(_ title: String) -> Int? {
+        guard let range = title.range(of: "\\((?:19|20)[0-9]{2}\\)\\s*$", options: .regularExpression) else { return nil }
+        return Int(title[range].filter(\.isNumber))
+    }
+    static func key(_ manga: Manga) -> String { normalized(manga.title) }
+    static func publishers(_ manga: Manga) -> [String] {
+        guard let series = cache[key(manga)]?.series, let publisher = series.publisher else {
+            return PanelPunkCollectionsView.publisherLabels(manga.genres)
+        }
+        let names = [publisher.name, series.imprint?.name].compactMap { $0 }
+        return Array(Set(names.map { PanelPunkCollectionsView.publisher($0) ?? $0 })).sorted()
+    }
+    static func genres(_ manga: Manga) -> [String] {
+        PanelPunkCollectionsView.genreLabels(manga.genres + (cache[key(manga)]?.series?.genres?.map(\.name) ?? []))
+    }
+    static func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], token: String) async throws -> T {
+        var url = URLComponents(string: "https://metron.cloud/api/" + path)!
+        if !query.isEmpty { url.queryItems = query }
+        var request = URLRequest(url: url.url!)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("PanelPunk/1.0", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 35
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard http.statusCode == 200 else {
+            throw NSError(domain: "Metron", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: http.statusCode == 429 ? "Rate limit reached. Resume later; saved matches are retained." : "Metron HTTP \(http.statusCode)"])
+        }
+        let decoded = try JSONDecoder().decode(T.self, from: data)
+        for prefix in ["Burst", "Sustained"] {
+            if let remaining = http.value(forHTTPHeaderField: "X-RateLimit-\(prefix)-Remaining"), remaining == "0" {
+                // Stop before the next request. Preserve the response already received.
+                blocked = true
+            }
+        }
+        return decoded
+    }
+    static var blocked = false
+    static func match(_ manga: Manga, token: String) async throws -> Series? {
+        let title = base(manga.title)
+        guard !title.isEmpty else { return nil }
+        var query = [URLQueryItem(name: "name", value: title)]
+        if let y = year(manga.title) { query.append(URLQueryItem(name: "year_began", value: String(y))) }
+        let page: Page = try await get("series/", query: query, token: token)
+        let candidates = page.results.filter { normalized(base($0.series)) == normalized(title) && (year(manga.title) == nil || $0.year_began == year(manga.title)) }
+        guard page.next == nil, candidates.count == 1, let candidate = candidates.first, candidate.publisher != nil else { return nil }
+        if blocked { return candidate }
+        try await Task.sleep(for: .seconds(1))
+        let detail: Series = try await get("series/\(candidate.id)/", token: token)
+        return detail
+    }
+}
+
+struct PanelPunkMetronSettings: View {
+    @State private var token = ""
+    @State private var status = ""
+    @State private var running = false
+    @State private var matched = 0
+    @State private var total = 0
+    @State private var task: Task<Void, Never>?
+    var body: some View {
+        CalmList {
+            Section(calm: "Metron connection") {
+                SecureField("API token", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Save & test connection") {
+                    let value = token.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !value.isEmpty, PanelPunkMetron.saveToken(value) else { status = "Could not save API token."; return }
+                    token = ""
+                    running = true
+                    task = Task {
+                        defer { running = false }
+                        do {
+                            PanelPunkMetron.blocked = false
+                            let _: PanelPunkMetron.Page = try await PanelPunkMetron.get("series/", query: [URLQueryItem(name: "name", value: "Deadly Class")], token: value)
+                            status = "Connected to Metron."
+                        } catch { status = error.localizedDescription }
+                    }
+                }.disabled(running || token.isEmpty)
+                Text(PanelPunkMetron.token().isEmpty ? "No token saved" : "Token saved in Keychain").font(.caption)
+            }
+            Section(calm: "Library enrichment") {
+                Button("Enrich / resume library") { start() }.disabled(running || PanelPunkMetron.token().isEmpty)
+                if running { Button("Stop") { task?.cancel() } }
+                Text("\(matched) matched · \(total) processed")
+                if running { ProgressView() }
+                Text("Recently read comics first. Keep this screen open. Ambiguous matches are skipped; existing reading data is unchanged.").font(.caption)
+                if !status.isEmpty { Text(status).font(.footnote) }
+            }
+        }.navigationTitle("Metadata").onDisappear { task?.cancel() }
+        .onAppear { recount() }
+    }
+    private func recount() {
+        total = PanelPunkMetron.cache.count
+        matched = PanelPunkMetron.cache.values.filter { $0.series != nil }.count
+    }
+    private func start() {
+        running = true
+        task = Task {
+            defer { running = false; recount() }
+            do {
+                let titles = try MangaQueries.fetchLibrary().sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
+                let saved = PanelPunkMetron.token()
+                PanelPunkMetron.blocked = false
+                for manga in titles {
+                    try Task.checkCancellation()
+                    let key = PanelPunkMetron.key(manga)
+                    if PanelPunkMetron.cache[key] != nil { continue }
+                    if PanelPunkMetron.blocked { status = "Rate limit reached. Resume later."; return }
+                    status = "Matching \(manga.title)"
+                    let result = try await PanelPunkMetron.match(manga, token: saved)
+                    PanelPunkMetron.cache[key] = .init(series: result)
+                    try PanelPunkMetron.persist()
+                    recount()
+                    try await Task.sleep(for: .seconds(1))
+                }
+                status = "Library pass complete. Unmatched titles need review."
+            } catch is CancellationError { status = "Paused. Saved matches retained." }
+            catch { status = error.localizedDescription }
+        }
     }
 }
