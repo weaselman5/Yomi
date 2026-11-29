@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 import Security
 import LocalAuthentication
 import AVFAudio
@@ -768,6 +769,7 @@ private struct ExcludedCategoriesView: View {
         PanelPunkCollectionsView.genreLabels(manga.genres + (cache[key(manga)]?.series?.genres?.map(\.name) ?? []))
     }
     static func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], token: String) async throws -> T {
+        try await PanelPunkMetronQueue.shared.waitForRequest()
         var url = URLComponents(string: "https://metron.cloud/api/" + path)!
         if !query.isEmpty { url.queryItems = query }
         var request = URLRequest(url: url.url!)
@@ -776,6 +778,15 @@ private struct ExcludedCategoriesView: View {
         request.timeoutInterval = 35
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 429 {
+            PanelPunkMetronQueue.shared.cooldown(http.value(forHTTPHeaderField: "Retry-After"))
+            throw NSError(domain: "Metron", code: 429)
+        }
+        for prefix in ["Burst", "Sustained"] {
+            if http.value(forHTTPHeaderField: "X-RateLimit-\(prefix)-Remaining") == "0" {
+                PanelPunkMetronQueue.shared.cooldown(http.value(forHTTPHeaderField: "Retry-After"))
+            }
+        }
         guard http.statusCode == 200 else {
             throw NSError(domain: "Metron", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: http.statusCode == 429 ? "Rate limit reached. Resume later; saved matches are retained." : "Metron HTTP \(http.statusCode)"])
         }
@@ -784,15 +795,8 @@ private struct ExcludedCategoriesView: View {
         catch let error as DecodingError {
             throw NSError(domain: "MetronDecode", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(path): \(String(describing: error))"])
         }
-        for prefix in ["Burst", "Sustained"] {
-            if let remaining = http.value(forHTTPHeaderField: "X-RateLimit-\(prefix)-Remaining"), remaining == "0" {
-                // Stop before the next request. Preserve the response already received.
-                blocked = true
-            }
-        }
         return decoded
     }
-    static var blocked = false
     static func match(_ manga: Manga, token: String) async throws -> Series? {
         let title = base(manga.title)
         guard !title.isEmpty else { return nil }
@@ -801,8 +805,6 @@ private struct ExcludedCategoriesView: View {
         let page: Page = try await get("series/", query: query, token: token)
         let candidates = page.results.filter { normalized(base($0.series)) == normalized(title) && (year(manga.title) == nil || $0.year_began == year(manga.title)) }
         guard page.next == nil, candidates.count == 1, let candidate = candidates.first, candidate.publisher != nil else { return nil }
-        if blocked { return candidate }
-        try await Task.sleep(for: .seconds(1))
         do {
             let detail: Series = try await get("series/\(candidate.id)/", token: token)
             return detail
@@ -813,88 +815,158 @@ private struct ExcludedCategoriesView: View {
     }
 }
 
+
+@MainActor @Observable final class PanelPunkMetronQueue {
+    static let shared = PanelPunkMetronQueue()
+    private let enabledKey = "PanelPunk.Metron.AutoEnrich"
+    private let cooldownKey = "PanelPunk.Metron.NextRequest"
+    var enabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+    var running = false
+    var status = ""
+    var matched = 0
+    var total = 0
+    var libraryTotal = 0
+    var failures = 0
+    var lastFailure = ""
+    var secondsRemaining = 0
+    private var task: Task<Void, Never>?
+    private var nextRequest: Date {
+        get { UserDefaults.standard.object(forKey: cooldownKey) as? Date ?? .distantPast }
+        set { UserDefaults.standard.set(newValue, forKey: cooldownKey) }
+    }
+    func cooldown(_ header: String?) {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
+        let delay = header.flatMap { Double($0) } ?? header.flatMap { formatter.date(from: $0)?.timeIntervalSinceNow } ?? 65
+        nextRequest = max(nextRequest, Date(timeIntervalSinceNow: max(65, delay + 2)))
+    }
+    func waitForRequest() async throws {
+        while nextRequest > Date() {
+            try Task.checkCancellation()
+            secondsRemaining = max(0, Int(ceil(nextRequest.timeIntervalSinceNow)))
+            try await Task.sleep(for: .seconds(min(1, nextRequest.timeIntervalSinceNow > 0 ? nextRequest.timeIntervalSinceNow : 0.01)))
+        }
+        try Task.checkCancellation()
+        secondsRemaining = 0
+        nextRequest = Date(timeIntervalSinceNow: 4)
+    }
+    func recount() {
+        total = PanelPunkMetron.cache.count
+        matched = PanelPunkMetron.cache.values.filter { $0.series != nil }.count
+    }
+    func start() {
+        UserDefaults.standard.set(true, forKey: enabledKey)
+        resume()
+    }
+    func pause() {
+        UserDefaults.standard.set(false, forKey: enabledKey)
+        task?.cancel()
+    }
+    func suspend() { task?.cancel() }
+    func resume() {
+        guard enabled, !running, task == nil, !PanelPunkMetron.token().isEmpty, appDatabase != nil else { return }
+        running = true
+        task = Task {
+            defer { running = false; task = nil; secondsRemaining = 0; recount() }
+            do {
+                var failed = Set<String>()
+                failures = 0
+                lastFailure = ""
+                while !Task.isCancelled {
+                    let titles = try await Task.detached(priority: .utility) {
+                        try MangaQueries.fetchLibrary().sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
+                    }.value
+                    libraryTotal = Set(titles.map { PanelPunkMetron.key($0) }).count
+                    recount()
+                    let saved = PanelPunkMetron.token()
+                    guard !saved.isEmpty else { return }
+                    for manga in titles {
+                        try Task.checkCancellation()
+                        let key = PanelPunkMetron.key(manga)
+                        if PanelPunkMetron.cache[key] != nil || failed.contains(key) { continue }
+                        status = "Matching \(manga.title)"
+                        var result: PanelPunkMetron.Series?
+                        var decoded = false
+                        while !decoded {
+                            try Task.checkCancellation()
+                            do {
+                                result = try await PanelPunkMetron.match(manga, token: saved)
+                                decoded = true
+                            } catch let error as NSError where error.domain == "Metron" && error.code == 429 {
+                                status = "Metron cooldown — automatically resuming"
+                                try await waitForRequest()
+                            } catch let error as NSError where error.domain == "MetronDecode" {
+                                failed.insert(key)
+                                failures = failed.count
+                                lastFailure = "\(manga.title): \(error.localizedDescription)"
+                                break
+                            }
+                        }
+                        if decoded {
+                            PanelPunkMetron.cache[key] = .init(series: result)
+                            try PanelPunkMetron.persist()
+                            recount()
+                        }
+                    }
+                    status = "Library pass complete. Watching for new comics."
+                    try await Task.sleep(for: .seconds(60))
+                }
+            } catch is CancellationError { status = "Paused. Saved matches retained." }
+            catch {
+                status = error.localizedDescription
+                UserDefaults.standard.set(false, forKey: enabledKey)
+            }
+        }
+    }
+    func retry() {
+        guard !running else { return }
+        PanelPunkMetron.cache = PanelPunkMetron.cache.filter { $0.value.series != nil }
+        do { try PanelPunkMetron.persist(); recount(); start() }
+        catch { status = error.localizedDescription }
+    }
+    func test(_ value: String) async {
+        guard !running else { return }
+        running = true
+        defer { running = false; secondsRemaining = 0 }
+        do {
+            let _: PanelPunkMetron.Page = try await PanelPunkMetron.get("series/", query: [URLQueryItem(name: "name", value: "Deadly Class")], token: value)
+            status = "Connected to Metron."
+        } catch { status = error.localizedDescription }
+    }
+}
+
 struct PanelPunkMetronSettings: View {
     @State private var token = ""
-    @State private var status = ""
-    @State private var running = false
-    @State private var matched = 0
-    @State private var total = 0
-    @State private var failures = 0
-    @State private var lastFailure = ""
-    @State private var task: Task<Void, Never>?
+    @State private var queue = PanelPunkMetronQueue.shared
     var body: some View {
         CalmList {
             Section(calm: "Metron connection") {
                 SecureField("API token", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Save & test connection") {
                     let value = token.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !value.isEmpty, PanelPunkMetron.saveToken(value) else { status = "Could not save API token."; return }
+                    guard !value.isEmpty, PanelPunkMetron.saveToken(value) else { queue.status = "Could not save API token."; return }
                     token = ""
-                    running = true
-                    task = Task {
-                        defer { running = false }
-                        do {
-                            PanelPunkMetron.blocked = false
-                            let _: PanelPunkMetron.Page = try await PanelPunkMetron.get("series/", query: [URLQueryItem(name: "name", value: "Deadly Class")], token: value)
-                            status = "Connected to Metron."
-                        } catch { status = error.localizedDescription }
-                    }
-                }.disabled(running || token.isEmpty)
+                    Task { await queue.test(value) }
+                }.disabled(queue.running || token.isEmpty)
                 Text(PanelPunkMetron.token().isEmpty ? "No token saved" : "Token saved in Keychain").font(.caption)
             }
             Section(calm: "Library enrichment") {
-                Button("Enrich / resume library") { start() }.disabled(running || PanelPunkMetron.token().isEmpty)
-                if running { Button("Stop") { task?.cancel() } }
-                Text("\(matched) matched · \(total) processed")
-                Button("Retry unmatched titles") {
-                    PanelPunkMetron.cache = PanelPunkMetron.cache.filter { $0.value.series != nil }
-                    do { try PanelPunkMetron.persist(); recount(); start() }
-                    catch { status = error.localizedDescription }
-                }.disabled(running || PanelPunkMetron.token().isEmpty)
-                if failures > 0 { Text("\(failures) errors · \(lastFailure)").font(.caption) }
-                if running { ProgressView() }
-                Text("Recently read comics first. Keep this screen open. Ambiguous matches are skipped; existing reading data is unchanged.").font(.caption)
-                if !status.isEmpty { Text(status).font(.footnote) }
-            }
-        }.navigationTitle("Metadata").onDisappear { task?.cancel() }
-        .onAppear { recount() }
-    }
-    private func recount() {
-        total = PanelPunkMetron.cache.count
-        matched = PanelPunkMetron.cache.values.filter { $0.series != nil }.count
-    }
-    private func start() {
-        failures = 0
-        lastFailure = ""
-        running = true
-        task = Task {
-            defer { running = false; recount() }
-            do {
-                let titles = try MangaQueries.fetchLibrary().sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
-                let saved = PanelPunkMetron.token()
-                PanelPunkMetron.blocked = false
-                for manga in titles {
-                    try Task.checkCancellation()
-                    let key = PanelPunkMetron.key(manga)
-                    if PanelPunkMetron.cache[key] != nil { continue }
-                    if PanelPunkMetron.blocked { status = "Rate limit reached. Resume later."; return }
-                    status = "Matching \(manga.title)"
-                    let result: PanelPunkMetron.Series?
-                    do { result = try await PanelPunkMetron.match(manga, token: saved) }
-                    catch let error as NSError where error.domain == "MetronDecode" {
-                        failures += 1
-                        lastFailure = "\(manga.title): \(error.localizedDescription)"
-                        try await Task.sleep(for: .seconds(1))
-                        continue
-                    }
-                    PanelPunkMetron.cache[key] = .init(series: result)
-                    try PanelPunkMetron.persist()
-                    recount()
-                    try await Task.sleep(for: .seconds(1))
+                if queue.running {
+                    Button("Pause enrichment") { queue.pause() }
+                } else {
+                    Button("Enrich / resume library") { queue.start() }.disabled(PanelPunkMetron.token().isEmpty)
                 }
-                status = "Library pass complete. \(failures) errors can be retried. Unmatched titles need review."
-            } catch is CancellationError { status = "Paused. Saved matches retained." }
-            catch { status = error.localizedDescription }
-        }
+                Text("\(queue.matched) matched · \(queue.total) processed · \(queue.libraryTotal) library titles")
+                if queue.libraryTotal > 0 {
+                    ProgressView(value: Double(min(queue.total, queue.libraryTotal)), total: Double(queue.libraryTotal))
+                }
+                Button("Retry unmatched titles") { queue.retry() }.disabled(queue.running || PanelPunkMetron.token().isEmpty)
+                if queue.secondsRemaining > 4 { Text("Cooldown: \(queue.secondsRemaining)s — resumes automatically") }
+                if queue.failures > 0 { Text("\(queue.failures) errors · \(queue.lastFailure)").font(.caption) }
+                Text("Runs while PanelPunk is open. Progress is saved after each comic. New comics are checked automatically.").font(.caption)
+                if !queue.status.isEmpty { Text(queue.status).font(.footnote) }
+            }
+        }.navigationTitle("Metadata").onAppear { queue.recount() }
     }
 }
