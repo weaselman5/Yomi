@@ -52,7 +52,7 @@ struct BrowseView: View {
                 case .migrate: MigrateView(embedded: true)
                 }
             }
-            .background(canvas.bg.ignoresSafeArea())
+            .background(PanelPunkPaperBackground().ignoresSafeArea())
             .navigationTitle("Browse")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $showSearch) { SearchScreen(seed: searchSeed).id(searchSeed) }

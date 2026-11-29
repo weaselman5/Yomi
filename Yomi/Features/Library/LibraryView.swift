@@ -415,7 +415,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .background(canvas.bg.ignoresSafeArea())
+            .background(PanelPunkPaperBackground().ignoresSafeArea())
             .navigationTitle(isSelecting
                 ? { let total = selectedIds.count + selectedNovelIds.count; return total == 0 ? "Select" : "\(total) selected" }()
                 : "Library")
@@ -1216,16 +1216,46 @@ struct PanelPunkCategoryCard: View {
         }
     }
     var body: some View {
-        VStack(spacing: 5) {
-            if !publisher { Image(systemName: symbol).font(.title2.bold()) }
-            Text(name.uppercased())
-                .font(.system(size: publisher ? 17 : 12, weight: .black, design: .rounded))
-                .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.65)
-            if let count { Text("\(count) titles").font(.caption2).opacity(0.85) }
+        ZStack(alignment: .bottomLeading) {
+            if publisher {
+                Color.white
+                VStack(spacing: 4) {
+                    if let image = UIImage(named: "Publisher-" + name.lowercased().replacingOccurrences(of: " ", with: "-")) {
+                        Image(uiImage: image).resizable().scaledToFit().padding(8)
+                    } else {
+                        Text(name.uppercased()).font(.system(size: 19, weight: .black, design: .default))
+                            .foregroundStyle(palette).multilineTextAlignment(.center)
+                            .minimumScaleFactor(0.55).lineLimit(3)
+                    }
+                    if let count { Text("\(count) titles").font(.caption2).foregroundStyle(.black.opacity(0.65)) }
+                }.padding(8).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Rectangle().fill(palette.gradient)
+                Canvas { context, size in
+                    var rays = Path()
+                    let center = CGPoint(x: size.width * 0.83, y: size.height * 0.20)
+                    for angle in stride(from: 0.0, to: 360.0, by: 22.5) {
+                        let a = angle * Double.pi / 180
+                        rays.move(to: center)
+                        rays.addLine(to: CGPoint(x: center.x + CGFloat(cos(a)) * 250, y: center.y + CGFloat(sin(a)) * 250))
+                        rays.addLine(to: CGPoint(x: center.x + CGFloat(cos(a + 0.10)) * 250, y: center.y + CGFloat(sin(a + 0.10)) * 250))
+                        rays.closeSubpath()
+                    }
+                    context.fill(rays, with: .color(.black.opacity(0.14)))
+                }
+                Image(systemName: symbol).font(.system(size: 48, weight: .black))
+                    .rotationEffect(.degrees(-12)).foregroundStyle(.white.opacity(0.42))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(8)
+                LinearGradient(colors: [.black.opacity(0.8), .clear], startPoint: .bottom, endPoint: .top)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name.uppercased()).font(.system(size: 14, weight: .black)).lineLimit(2)
+                    if let count { Text("\(count) titles").font(.caption2) }
+                }.foregroundStyle(.white).padding(8)
+            }
         }
-        .padding(8).frame(width: 128, height: 84)
-        .foregroundStyle(.white)
-        .background(palette.gradient, in: RoundedRectangle(cornerRadius: 9))
+        .frame(width: 128, height: publisher ? 112 : 84)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.gray.opacity(0.2), lineWidth: 0.5) }
     }
 }
 
@@ -1281,5 +1311,30 @@ private struct PanelPunkInlineCollections: View {
                 }
             }
         }
+    }
+}
+
+
+// Decorative chrome only: never applied to the reader or comic pages.
+struct PanelPunkPaperBackground: View {
+    @Environment(\.yomiCanvas) private var canvas
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("panelPunkPaperTexture") private var texture = true
+    var body: some View {
+        ZStack {
+            canvas.bg
+            if texture {
+                LinearGradient(colors: [Color(red: 0.70, green: 0.55, blue: 0.35).opacity(scheme == .dark ? 0.025 : 0.065), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Canvas { context, size in
+                    var dots = Path()
+                    for y in stride(from: CGFloat(4), to: size.height, by: 12) {
+                        for x in stride(from: CGFloat(4), to: size.width, by: 12) {
+                            dots.addEllipse(in: CGRect(x: x, y: y, width: 1.3, height: 1.3))
+                        }
+                    }
+                    context.fill(dots, with: .color(canvas.textPrimary.opacity(0.045)))
+                }
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }

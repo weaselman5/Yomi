@@ -10,6 +10,7 @@ import SwiftUI
 
 struct AppearanceStudioView: View {
 
+    @AppStorage("panelPunkPaperTexture") private var paperTexture = true
     @State private var settings = AppSettings.shared
     @State private var showCustomColorPicker = false
     @Environment(\.colorScheme) private var colorScheme
@@ -67,6 +68,10 @@ struct AppearanceStudioView: View {
                 }
             }
 
+            Section(calm: "Background") {
+                Toggle("Subtle comic paper texture", isOn: $paperTexture)
+            }
+
             Section(calm: "App Icon") {
                 HStack(spacing: 20) {
                     ForEach(icons, id: \.label) { icon in iconOption(icon) }
@@ -76,6 +81,7 @@ struct AppearanceStudioView: View {
 
             Section {
                 Button("Reset Appearance") {
+                    paperTexture = true
                     settings.canvas = "Ink"
                     settings.accentColor = YomiTokens.Accent.defaultHex
                 }
