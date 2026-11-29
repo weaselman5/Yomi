@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/panelpunk-ipa.yml'
+      - 'scripts/keiyoushi-poc/setup.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Prepare runtime
         run: |
+          set -o pipefail
+          exec > >(tee "$RUNNER_TEMP/runtime.log") 2>&1
           export KEIYOUSHI_POC_WORK="$RUNNER_TEMP/keiyoushi"
           cp Yomi/Config/AppSecrets.swift.template Yomi/Config/AppSecrets.swift
           bash scripts/keiyoushi-poc/setup.sh
@@ -43,5 +46,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: build-log
-          path: ${{ runner.temp }}/build.log
+          name: build-logs
+          path: |
+            ${{ runner.temp }}/runtime.log
+            ${{ runner.temp }}/build.log
