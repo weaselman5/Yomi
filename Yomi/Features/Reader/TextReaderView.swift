@@ -306,7 +306,55 @@ struct TextReaderView: View {
         }
     }
 
+    // Splitting modifiers into stages keeps SwiftUI generic type-checking manageable.
     var body: some View {
+        readerWithLifecycle
+    }
+
+    private var readerWithLifecycle: some View {
+        readerWithSettings
+        // Time in the background isn't reading (S189 audit #10) unless the chapter is being read aloud. Saving on the
+        // way out also keeps the time when iOS ends Yomi there (onDisappear never runs then).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { flushReadingTime(); flushScrollPercent() }
+            if phase == .active && !listeningHere { sessionStart = Date() }
+        }
+        .onChange(of: shouldRequestReview) { _, should in
+            if should { requestReview(); shouldRequestReview = false }
+        }
+        .onAppear {
+            player.readersOpen += 1
+            controller.setListening(listeningHere)
+            sessionStart = Date()
+            // "Keep screen on" used to apply to the manga reader only (S142 settings audit).
+            UIApplication.shared.isIdleTimerDisabled = AppSettings.shared.keepScreenOn
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            player.readersOpen = max(0, player.readersOpen - 1)
+            // Listening carries on after the reader closes (PacoDealer S143); the mini-player moves to the tab bar.
+            flushScrollPercent()
+            flushReadingTime()
+        }
+    }
+    
+    }
+
+    private var readerWithSettings: some View {
+        readerWithPresentation
+        .onChange(of: fontSize)   { _, v in AppSettings.shared.fontSize = v }
+        .onChange(of: novelTheme) { _, v in
+            AppSettings.shared.novelTheme  = v.id
+        }
+        .onChange(of: lineSpacing) { _, v in AppSettings.shared.lineSpacing = v }
+        .onChange(of: fontFamily)    { _, v in AppSettings.shared.novelFontFamily = v }
+        .onChange(of: justifyText)  { _, v in AppSettings.shared.novelJustifyText = v }
+        .onChange(of: hPadding)     { _, v in AppSettings.shared.novelHorizontalPadding = v }
+        .onChange(of: paragraphSpacing) { _, v in AppSettings.shared.novelParagraphSpacing = v }
+        .onChange(of: letterSpacing) { _, v in AppSettings.shared.novelLetterSpacing = v }
+    }
+
+    private var readerWithPresentation: some View {
         readerContents
         .navigationBarHidden(true)
         .swipeBackEnabled()
@@ -374,39 +422,6 @@ struct TextReaderView: View {
             if let url = sourceURL {
                 DiscussWebSheet(url: url, title: String(localized: "Source"))
             }
-        }
-        .onChange(of: fontSize)   { _, v in AppSettings.shared.fontSize = v }
-        .onChange(of: novelTheme) { _, v in
-            AppSettings.shared.novelTheme  = v.id
-        }
-        .onChange(of: lineSpacing) { _, v in AppSettings.shared.lineSpacing = v }
-        .onChange(of: fontFamily)    { _, v in AppSettings.shared.novelFontFamily = v }
-        .onChange(of: justifyText)  { _, v in AppSettings.shared.novelJustifyText = v }
-        .onChange(of: hPadding)     { _, v in AppSettings.shared.novelHorizontalPadding = v }
-        .onChange(of: paragraphSpacing) { _, v in AppSettings.shared.novelParagraphSpacing = v }
-        .onChange(of: letterSpacing) { _, v in AppSettings.shared.novelLetterSpacing = v }
-        // Time in the background isn't reading (S189 audit #10) unless the chapter is being read aloud. Saving on the
-        // way out also keeps the time when iOS ends Yomi there (onDisappear never runs then).
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { flushReadingTime(); flushScrollPercent() }
-            if phase == .active && !listeningHere { sessionStart = Date() }
-        }
-        .onChange(of: shouldRequestReview) { _, should in
-            if should { requestReview(); shouldRequestReview = false }
-        }
-        .onAppear {
-            player.readersOpen += 1
-            controller.setListening(listeningHere)
-            sessionStart = Date()
-            // "Keep screen on" used to apply to the manga reader only (S142 settings audit).
-            UIApplication.shared.isIdleTimerDisabled = AppSettings.shared.keepScreenOn
-        }
-        .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
-            player.readersOpen = max(0, player.readersOpen - 1)
-            // Listening carries on after the reader closes (PacoDealer S143); the mini-player moves to the tab bar.
-            flushScrollPercent()
-            flushReadingTime()
         }
     }
 
