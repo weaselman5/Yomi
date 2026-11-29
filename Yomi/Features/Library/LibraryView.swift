@@ -415,8 +415,16 @@ struct LibraryView: View {
             .navigationTitle(isSelecting
                 ? { let total = selectedIds.count + selectedNovelIds.count; return total == 0 ? "Select" : "\(total) selected" }()
                 : "Library")
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $viewModel.searchText, prompt: "Search library")
             .toolbar {
+                if !isSelecting {
+                    ToolbarItem(placement: .principal) {
+                        Image("PanelPunkWordmark")
+                            .resizable().scaledToFit().frame(maxWidth: 160, maxHeight: 30)
+                            .accessibilityLabel("PanelPunk Library")
+                    }
+                }
                 if isSelecting {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("Cancel") {
