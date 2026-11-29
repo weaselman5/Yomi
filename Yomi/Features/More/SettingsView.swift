@@ -779,7 +779,11 @@ private struct ExcludedCategoriesView: View {
         guard http.statusCode == 200 else {
             throw NSError(domain: "Metron", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: http.statusCode == 429 ? "Rate limit reached. Resume later; saved matches are retained." : "Metron HTTP \(http.statusCode)"])
         }
-        let decoded = try JSONDecoder().decode(T.self, from: data)
+        let decoded: T
+        do { decoded = try JSONDecoder().decode(T.self, from: data) }
+        catch let error as DecodingError {
+            throw NSError(domain: "MetronDecode", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(path): \(String(describing: error))"])
+        }
         for prefix in ["Burst", "Sustained"] {
             if let remaining = http.value(forHTTPHeaderField: "X-RateLimit-\(prefix)-Remaining"), remaining == "0" {
                 // Stop before the next request. Preserve the response already received.
@@ -799,8 +803,13 @@ private struct ExcludedCategoriesView: View {
         guard page.next == nil, candidates.count == 1, let candidate = candidates.first, candidate.publisher != nil else { return nil }
         if blocked { return candidate }
         try await Task.sleep(for: .seconds(1))
-        let detail: Series = try await get("series/\(candidate.id)/", token: token)
-        return detail
+        do {
+            let detail: Series = try await get("series/\(candidate.id)/", token: token)
+            return detail
+        } catch let error as NSError where error.domain == "MetronDecode" {
+            // The exact search match is usable even if the detail schema differs.
+            return candidate
+        }
     }
 }
 
@@ -810,6 +819,8 @@ struct PanelPunkMetronSettings: View {
     @State private var running = false
     @State private var matched = 0
     @State private var total = 0
+    @State private var failures = 0
+    @State private var lastFailure = ""
     @State private var task: Task<Void, Never>?
     var body: some View {
         CalmList {
@@ -835,6 +846,12 @@ struct PanelPunkMetronSettings: View {
                 Button("Enrich / resume library") { start() }.disabled(running || PanelPunkMetron.token().isEmpty)
                 if running { Button("Stop") { task?.cancel() } }
                 Text("\(matched) matched · \(total) processed")
+                Button("Retry unmatched titles") {
+                    PanelPunkMetron.cache = PanelPunkMetron.cache.filter { $0.value.series != nil }
+                    do { try PanelPunkMetron.persist(); recount(); start() }
+                    catch { status = error.localizedDescription }
+                }.disabled(running || PanelPunkMetron.token().isEmpty)
+                if failures > 0 { Text("\(failures) errors · \(lastFailure)").font(.caption) }
                 if running { ProgressView() }
                 Text("Recently read comics first. Keep this screen open. Ambiguous matches are skipped; existing reading data is unchanged.").font(.caption)
                 if !status.isEmpty { Text(status).font(.footnote) }
@@ -847,6 +864,8 @@ struct PanelPunkMetronSettings: View {
         matched = PanelPunkMetron.cache.values.filter { $0.series != nil }.count
     }
     private func start() {
+        failures = 0
+        lastFailure = ""
         running = true
         task = Task {
             defer { running = false; recount() }
@@ -860,13 +879,20 @@ struct PanelPunkMetronSettings: View {
                     if PanelPunkMetron.cache[key] != nil { continue }
                     if PanelPunkMetron.blocked { status = "Rate limit reached. Resume later."; return }
                     status = "Matching \(manga.title)"
-                    let result = try await PanelPunkMetron.match(manga, token: saved)
+                    let result: PanelPunkMetron.Series?
+                    do { result = try await PanelPunkMetron.match(manga, token: saved) }
+                    catch let error as NSError where error.domain == "MetronDecode" {
+                        failures += 1
+                        lastFailure = "\(manga.title): \(error.localizedDescription)"
+                        try await Task.sleep(for: .seconds(1))
+                        continue
+                    }
                     PanelPunkMetron.cache[key] = .init(series: result)
                     try PanelPunkMetron.persist()
                     recount()
                     try await Task.sleep(for: .seconds(1))
                 }
-                status = "Library pass complete. Unmatched titles need review."
+                status = "Library pass complete. \(failures) errors can be retried. Unmatched titles need review."
             } catch is CancellationError { status = "Paused. Saved matches retained." }
             catch { status = error.localizedDescription }
         }
