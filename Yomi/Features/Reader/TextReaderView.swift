@@ -337,8 +337,6 @@ struct TextReaderView: View {
             flushReadingTime()
         }
     }
-    
-    }
 
     private var readerWithSettings: some View {
         readerWithPresentation
