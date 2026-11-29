@@ -1,10 +1,7 @@
-# Runs the macOS-compiled test suites (scripts/test-all.sh) on every push to main and on pull requests (S184).
+# Runs the macOS-compiled test suites (scripts/test-all.sh) on manual request.
 # The app itself isn't built here: it needs the gitignored AppSecrets.swift and the staged Keiyoushi runtime.
 name: Tests
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
