@@ -159,15 +159,7 @@ struct LibraryView: View {
                             categoryTabBar
                             if !isSelecting { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels) }
                             if !isSelecting && showsManga && viewModel.searchText.isEmpty {
-                                NavigationLink {
-                                    PanelPunkCollectionsView(titles: viewModel.mangas)
-                                } label: {
-                                    Label("Explore Collections", systemImage: "square.grid.2x2")
-                                        .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(14).background(canvas.surface1, in: RoundedRectangle(cornerRadius: 12))
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.horizontal, YomiTokens.Layout.screenMargin).padding(.vertical, 8)
+                                PanelPunkInlineCollections(titles: viewModel.mangas)
                             }
                             if !shownManga.isEmpty {
                                 // Show "Manga" header only when novels are also present
@@ -1186,5 +1178,108 @@ private struct PanelPunkCollectionTitles: View {
                 }
             }.padding()
         }.navigationTitle(name)
+    }
+}
+
+
+struct PanelPunkCategoryCard: View {
+    let name: String
+    let publisher: Bool
+    var count: Int? = nil
+    private var palette: Color {
+        switch name.lowercased() {
+        case "marvel": .red
+        case "dc comics": .blue
+        case "image comics": .black
+        case "dark horse comics": .black
+        case "boom! studios": .orange
+        case "idw publishing": .indigo
+        case "horror": .red
+        case "science fiction", "sci-fi": .indigo
+        case "fantasy": .purple
+        case "crime", "mystery": .gray
+        case "action", "superhero", "superheroes": .blue
+        default: publisher ? .black : .teal
+        }
+    }
+    private var symbol: String {
+        if publisher { return "book.closed.fill" }
+        switch name.lowercased() {
+        case "horror": return "moon.stars.fill"
+        case "science fiction", "sci-fi": return "sparkles"
+        case "fantasy": return "wand.and.stars"
+        case "crime", "mystery": return "magnifyingglass"
+        case "action", "superhero", "superheroes": return "bolt.fill"
+        case "romance": return "heart.fill"
+        case "comedy", "humor": return "face.smiling"
+        default: return "books.vertical.fill"
+        }
+    }
+    var body: some View {
+        VStack(spacing: 5) {
+            if !publisher { Image(systemName: symbol).font(.title2.bold()) }
+            Text(name.uppercased())
+                .font(.system(size: publisher ? 17 : 12, weight: .black, design: .rounded))
+                .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.65)
+            if let count { Text("\(count) titles").font(.caption2).opacity(0.85) }
+        }
+        .padding(8).frame(width: 128, height: 84)
+        .foregroundStyle(.white)
+        .background(palette.gradient, in: RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+private struct PanelPunkInlineCollections: View {
+    let titles: [Manga]
+    @Environment(\.yomiCanvas) private var canvas
+    private func groups(publisher: Bool) -> [(name: String, titles: [Manga])] {
+        var groups: [String: [Manga]] = [:]
+        var names: [String: String] = [:]
+        for title in titles {
+            var seen = Set<String>()
+            for tag in title.genres {
+                let recognized = PanelPunkCollectionsView.publisher(tag)
+                guard publisher == (recognized != nil) else { continue }
+                let name = (recognized ?? tag).trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = name.lowercased()
+                guard !key.isEmpty, seen.insert(key).inserted else { continue }
+                names[key] = names[key] ?? name
+                groups[key, default: []].append(title)
+            }
+        }
+        return groups.map { (name: names[$0.key] ?? $0.key, titles: $0.value) }
+            .sorted { $0.titles.count == $1.titles.count ? $0.name < $1.name : $0.titles.count > $1.titles.count }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            shelf("Publishers", publisher: true)
+            shelf("Genres", publisher: false)
+            NavigationLink {
+                PanelPunkCollectionsView(titles: titles)
+            } label: {
+                Label("All Collections · Writers & Artists", systemImage: "square.grid.2x2")
+                    .font(.subheadline.weight(.semibold))
+            }.padding(.horizontal, YomiTokens.Layout.screenMargin)
+        }.padding(.vertical, 12)
+    }
+    @ViewBuilder private func shelf(_ heading: String, publisher: Bool) -> some View {
+        let entries = groups(publisher: publisher)
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(heading).font(.title2.bold()).foregroundStyle(canvas.textPrimary)
+                    .padding(.horizontal, YomiTokens.Layout.screenMargin)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(entries, id: \.name) { entry in
+                            NavigationLink {
+                                PanelPunkCollectionTitles(name: entry.name, titles: entry.titles)
+                            } label: {
+                                PanelPunkCategoryCard(name: entry.name, publisher: publisher, count: entry.titles.count)
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.horizontal, YomiTokens.Layout.screenMargin)
+                }
+            }
+        }
     }
 }

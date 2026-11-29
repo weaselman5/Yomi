@@ -73,7 +73,7 @@ struct ChapterReaderView: View {
         self.chapters = chapters
         _currentChapterIndex = State(initialValue: chapterIndex)
         let modeString = AppSettings.shared.readerMode
-        var initialMode = ReaderMode(rawValue: modeString) ?? .horizontalRTL
+        var initialMode = ReaderMode(rawValue: modeString) ?? .horizontalLTR
         // A mode picked in the reader for this title wins (v34, synced); only without one does the webtoon-tag
         // guess apply (J2K). One primary-key read.
         if let saved = (try? MangaQueries.readerMode(mangaId: manga.id)).flatMap(ReaderMode.init(rawValue:)) {

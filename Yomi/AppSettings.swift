@@ -710,7 +710,7 @@ import Observation
 
     private init() {
         let d = UserDefaults.standard
-        readerMode              = d.string(forKey: "readerMode")             ?? "Manga (RTL)"
+        readerMode              = d.string(forKey: "readerMode")             ?? "Manhwa (LTR)"
         // A fresh install starts from the system text size (18 pt at the default size, larger when the
         // user has set larger text system-wide — RESEARCH §25.3). A saved size always wins.
         fontSize                = d.object(forKey: "fontSize")    as? Double

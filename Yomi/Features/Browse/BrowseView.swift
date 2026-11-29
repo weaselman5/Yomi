@@ -1646,11 +1646,15 @@ private struct PanelPunkBrowseCollections: View {
                         NavigationLink {
                             SearchScreen(seed: name).id(name)
                         } label: {
-                            VStack(spacing: 8) {
-                                Image(systemName: "building.2").font(.title2)
-                                Text(name).font(.headline).multilineTextAlignment(.center)
-                            }.frame(maxWidth: .infinity).frame(height: 100)
-                                .background(canvas.surface1, in: RoundedRectangle(cornerRadius: 12))
+                            PanelPunkCategoryCard(name: name, publisher: true)
+                        }.buttonStyle(.plain)
+                    }
+                }
+                Text("Explore Genres").font(.title2.bold())
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8)], spacing: 8) {
+                    ForEach(["Horror", "Science Fiction", "Fantasy", "Crime", "Mystery", "Action", "Superhero", "Romance", "Comedy", "Adventure"], id: \.self) { name in
+                        NavigationLink { SearchScreen(seed: name).id(name) } label: {
+                            PanelPunkCategoryCard(name: name, publisher: false)
                         }.buttonStyle(.plain)
                     }
                 }
