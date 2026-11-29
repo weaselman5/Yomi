@@ -1,0 +1,44 @@
+name: PanelPunk IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KEIYOUSHI_POC_WORK: ${{ runner.temp }}/keiyoushi
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare runtime
+        run: |
+          cp Yomi/Config/AppSecrets.swift.template Yomi/Config/AppSecrets.swift
+          bash scripts/keiyoushi-poc/setup.sh
+          bash scripts/keiyoushi-poc/build-runtime-framework.sh
+          bash scripts/keiyoushi/stage-vendor.sh
+          # Ad hoc sign the embedded framework for subsequent sideload re-signing.
+          sed -i '' 's/"${EXPANDED_CODE_SIGN_IDENTITY}"/"-"/' scripts/keiyoushi/embed-runtime.sh
+      - name: Build unsigned device app
+        run: |
+          set -o pipefail
+          xcodebuild -project Yomi.xcodeproj -scheme Yomi -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= TARGETED_DEVICE_FAMILY=1,2 YOMI_EMBED_KEIYOUSHI=YES ENABLE_USER_SCRIPT_SANDBOXING=NO build 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/Yomi.app" Payload/
+          test -f Payload/Yomi.app/Keiyoushi/MExtensionServer.jar
+          test -f Payload/Yomi.app/Frameworks/OpenJDKRuntime.framework/OpenJDKRuntime
+          rm -rf Payload/Yomi.app/PlugIns
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName PanelPunk' Payload/Yomi.app/Info.plist || /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string PanelPunk' Payload/Yomi.app/Info.plist
+          zip -qry PanelPunk.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PanelPunk-IPA
+          path: PanelPunk.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
