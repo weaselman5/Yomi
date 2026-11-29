@@ -17,6 +17,7 @@ struct MangaReaderView: View {
     @State private var viewportIsLandscape = false
     @State private var isZoomed = false
     @State private var viewSize: CGSize = .zero
+    @AppStorage("panelpunkPageCurl") private var pageCurl = true
 
     // MARK: - Double-page spreads
     //
@@ -54,6 +55,12 @@ struct MangaReaderView: View {
 
     var body: some View {
         ZStack {
+            if pageCurl {
+                ComicCurlPager(groups: spreadGroups, selection: spreadSelection, rtl: isRTL, zoomed: isZoomed) { group in
+                    AnyView(spreadContent(group))
+                }
+                .ignoresSafeArea()
+            } else {
             TabView(selection: spreadSelection) {
                 ForEach(spreadGroups, id: \.self) { group in
                     spreadContent(group)
@@ -64,6 +71,8 @@ struct MangaReaderView: View {
             .scrollDisabled(isZoomed)   // zoomed in: one finger pans the page instead of turning it
             .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
             .ignoresSafeArea()
+            }
+        }
             .background {
                 GeometryReader { geo in
                     Color.clear
@@ -73,12 +82,13 @@ struct MangaReaderView: View {
                         }
                 }
             }
-
-        }
         .contentShape(Rectangle())
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewSize = $0 }
         .onTapGesture(coordinateSpace: .local) { handleTap(at: $0, in: viewSize) }
         .onChange(of: currentPage) { _, _ in isZoomed = false }
+        .contextMenu {
+            Button(pageCurl ? "Use Slide Animation" : "Use Page Curl Animation") { pageCurl.toggle() }
+        }
         // Shapes of downloaded pages (and web pages already cached) before they're reached, so spreads pair right.
         .task(id: isDoubleActive ? pages : []) { if isDoubleActive { await PageShapes.learn(pages) } }
     }
@@ -325,6 +335,13 @@ struct GuidedComicReader: View {
     @State private var ready = false
     @State private var backward = false
     @State private var failed = false
+    @State private var previousImage: UIImage?
+    @State private var displayedImage: UIImage?
+    @State private var previousRect: CGRect = .zero
+    @State private var previousAspect: CGFloat = 1
+    @State private var crossing = false
+    @State private var direction: CGFloat = 1
+    @State private var transitionOffset: CGFloat = 0
     private var url: String { pages.indices.contains(currentPage) ? pages[currentPage] : "" }
     private var whole: CGRect { CGRect(x: 0, y: 0, width: 1, height: 1) }
 
@@ -336,6 +353,22 @@ struct GuidedComicReader: View {
             let zoom = min(geo.size.width / max(1, width * rect.width), geo.size.height / max(1, height * rect.height))
             ZStack {
                 Color.black
+                if let previousImage {
+                    let oldWidth = min(geo.size.width, geo.size.height * previousAspect)
+                    let oldHeight = oldWidth / max(previousAspect, 0.01)
+                    let oldZoom = min(geo.size.width / max(1, oldWidth * previousRect.width), geo.size.height / max(1, oldHeight * previousRect.height))
+                    Image(uiImage: previousImage)
+                        .resizable()
+                        .frame(width: oldWidth, height: oldHeight)
+                        .mask(alignment: .topLeading) {
+                            Rectangle().frame(width: oldWidth * previousRect.width, height: oldHeight * previousRect.height)
+                                .offset(x: oldWidth * previousRect.minX, y: oldHeight * previousRect.minY)
+                                .frame(width: oldWidth, height: oldHeight, alignment: .topLeading)
+                        }
+                        .scaleEffect(oldZoom)
+                        .offset(x: (0.5 - previousRect.midX) * oldWidth * oldZoom - direction * geo.size.width * (1 - transitionOffset),
+                                y: (0.5 - previousRect.midY) * oldHeight * oldZoom)
+                }
                 KFImage(source: PageNames.source(url))
                     .readerPage()
                     .onSuccess { result in
@@ -347,7 +380,16 @@ struct GuidedComicReader: View {
                         panels = found.isEmpty ? [whole] : found
                         panel = backward ? panels.count - 1 : 0
                         backward = false
-                        ready = true
+                        displayedImage = image
+                        if crossing {
+                            ready = true
+                            withAnimation(.easeInOut(duration: 0.38), completionCriteria: .logicallyComplete) {
+                                transitionOffset = 0
+                            } completion: {
+                                previousImage = nil
+                                crossing = false
+                            }
+                        } else { ready = true }
                     }
                     .onFailure { _ in failed = true }
                     .resizable()
@@ -364,6 +406,7 @@ struct GuidedComicReader: View {
                     .scaleEffect(zoom)
                     .offset(x: (0.5 - rect.midX) * width * zoom,
                             y: (0.5 - rect.midY) * height * zoom)
+                    .offset(x: crossing ? direction * geo.size.width * transitionOffset : 0)
                     .opacity(ready ? 1 : 0)
                     .id(url)
                 if !ready {
@@ -403,11 +446,17 @@ struct GuidedComicReader: View {
     @State private var retry = 0
 
     private func step(_ delta: Int) {
-        guard ready else { return }
+        guard ready, !crossing else { return }
         let next = panel + delta
         if panels.indices.contains(next) {
             withAnimation(.easeInOut(duration: 0.32)) { panel = next }
         } else if pages.indices.contains(currentPage + delta) {
+            previousImage = displayedImage
+            previousRect = panels.indices.contains(panel) ? panels[panel] : whole
+            previousAspect = aspect
+            direction = CGFloat(delta)
+            transitionOffset = 1
+            crossing = true
             backward = delta < 0
             ready = false
             panels = []
@@ -449,5 +498,87 @@ struct GuidedComicReader: View {
             } else { rows.append([r]) }
         }
         return rows.flatMap { $0.sorted(by: { $0.minX < $1.minX }) }
+    }
+}
+
+
+// UIKit's native interactive page curl, with one hosted SwiftUI spread per leaf.
+private struct ComicCurlPager: UIViewControllerRepresentable {
+    let groups: [[Int]]
+    @Binding var selection: Int
+    let rtl: Bool
+    let zoomed: Bool
+    let content: ([Int]) -> AnyView
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIViewController(context: Context) -> UIPageViewController {
+        let controller = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal,
+                                              options: [.spineLocation: UIPageViewController.SpineLocation.min.rawValue])
+        controller.view.backgroundColor = .black
+        controller.isDoubleSided = false
+        controller.dataSource = context.coordinator
+        controller.delegate = context.coordinator
+        if let page = context.coordinator.page(selection) {
+            controller.setViewControllers([page], direction: .forward, animated: false)
+        }
+        return controller
+    }
+    func updateUIViewController(_ controller: UIPageViewController, context: Context) {
+        let c = context.coordinator
+        c.parent = self
+        for gesture in controller.gestureRecognizers { gesture.isEnabled = !zoomed }
+        guard !c.transitioning else { return }
+        let old = (controller.viewControllers?.first as? Leaf)?.index
+        if old == selection, let leaf = controller.viewControllers?.first as? Leaf,
+           let group = groups.first(where: { $0.first == selection }) {
+            leaf.rootView = content(group)
+            return
+        }
+        guard let page = c.page(selection) else { return }
+        let forward = (selection > (old ?? selection)) != rtl
+        c.transitioning = true
+        controller.setViewControllers([page], direction: forward ? .forward : .reverse, animated: old != nil) { _ in
+            c.transitioning = false
+        }
+    }
+    final class Leaf: UIHostingController<AnyView> {
+        let index: Int
+        init(index: Int, content: AnyView) {
+            self.index = index
+            super.init(rootView: content)
+            view.backgroundColor = .black
+        }
+        @MainActor required dynamic init?(coder aDecoder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    }
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+        var parent: ComicCurlPager
+        var transitioning = false
+        init(_ parent: ComicCurlPager) { self.parent = parent }
+        func page(_ index: Int) -> Leaf? {
+            guard let group = parent.groups.first(where: { $0.first == index }) else { return nil }
+            return Leaf(index: index, content: parent.content(group))
+        }
+        func neighbor(_ controller: UIViewController, delta: Int) -> UIViewController? {
+            guard let leaf = controller as? Leaf,
+                  let i = parent.groups.firstIndex(where: { $0.first == leaf.index }),
+                  parent.groups.indices.contains(i + delta),
+                  let index = parent.groups[i + delta].first else { return nil }
+            return page(index)
+        }
+        func pageViewController(_ pageViewController: UIPageViewController, viewControllerBefore viewController: UIViewController) -> UIViewController? {
+            neighbor(viewController, delta: parent.rtl ? 1 : -1)
+        }
+        func pageViewController(_ pageViewController: UIPageViewController, viewControllerAfter viewController: UIViewController) -> UIViewController? {
+            neighbor(viewController, delta: parent.rtl ? -1 : 1)
+        }
+        func pageViewController(_ pageViewController: UIPageViewController, willTransitionTo pendingViewControllers: [UIViewController]) {
+            transitioning = true
+        }
+        func pageViewController(_ pageViewController: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+            transitioning = false
+            if completed, let leaf = pageViewController.viewControllers?.first as? Leaf {
+                parent.selection = leaf.index
+            }
+        }
     }
 }
