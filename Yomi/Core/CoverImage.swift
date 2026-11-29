@@ -77,6 +77,12 @@ extension KFImage {
             .scaleFactor(UITraitCollection.current.displayScale)
             .backgroundDecode()
             .loadDiskFileSynchronously(false)
+            // A 1,000-title library should not re-download covers after the default one-week expiry.
+            .diskCacheExpiration(.days(120))
+            // Only retry once on a transient failure; never flood a struggling source.
+            .retry(maxCount: 1, interval: .seconds(2))
+            // Scrolled-off cells should not keep consuming network slots.
+            .cancelOnDisappear(true)
     }
 
     /// Reader pages keep full resolution (pinch-zoom up to 4× on detailed art), so no downsampling. What cost the

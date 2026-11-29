@@ -5,6 +5,9 @@ on:
       - '.github/workflows/panelpunk-ipa.yml'
       - 'scripts/keiyoushi-poc/setup.sh'
       - 'Yomi/Features/Reader/**'
+      - 'Yomi/Core/CoverImage.swift'
+      - 'Yomi/YomiApp.swift'
+      - 'Yomi/Features/Library/**'
   workflow_dispatch:
 permissions:
   contents: read

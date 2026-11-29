@@ -215,7 +215,12 @@ struct YomiApp: App {
         // bytes — ~57 MB per Asura page. A guard, not the S160 fix (the sim never fills it): 256 MB still keeps the
         // pages around the screen and the downsampled covers; the rest comes back from the disk cache.
         ImageCache.default.memoryStorage.config.totalCostLimit = 256 * 1024 * 1024
+        // Reuse the existing disk cache (no expensive re-download/migration of installed artwork).
+        // Bound reader-page + cover storage while keeping ample space for 1,000 thumbnails.
+        ImageCache.default.diskStorage.config.sizeLimit = 1536 * 1024 * 1024
         let kfSessionConfig = URLSessionConfiguration.default
+        // Cap concurrent requests to each image host; helps avoid 429s on large libraries.
+        kfSessionConfig.httpMaximumConnectionsPerHost = 4
         kfSessionConfig.httpCookieStorage = .shared
         kfSessionConfig.httpShouldSetCookies = true
         kfSessionConfig.httpCookieAcceptPolicy = .always
