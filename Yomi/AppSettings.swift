@@ -773,7 +773,7 @@ import Observation
             // Fresh installs start with no repositories — the user adds every one by link (S140, Guideline 5.2.2).
             pluginCatalogURLs = d.string(forKey: "pluginCatalogURL").map { [$0] } ?? []
         }
-        libraryColumns          = d.object(forKey: "libraryColumns") as? Int ?? 3
+        libraryColumns          = d.object(forKey: "libraryColumns") as? Int ?? (UIDevice.current.userInterfaceIdiom == .pad ? 5 : 3)
         rotationFollowDevice    = d.object(forKey: "rotationFollowDevice") as? Bool ?? true
         keepScreenOn            = d.object(forKey: "keepScreenOn")   as? Bool ?? true
         isIncognito             = d.bool(forKey: "isIncognito")

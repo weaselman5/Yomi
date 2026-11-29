@@ -295,8 +295,14 @@ struct ChapterReaderView: View {
             let progress = pages.isEmpty ? 0.0 : Double(currentPage + 1) / Double(pages.count)
             let cid = activeChapter.id
             let page = sourcePage(currentPage)
-            Task.detached {
-                try? ChapterQueries.updateProgress(id: cid, progress: progress, addingSeconds: elapsed, lastPageRead: page)
+            if pages.indices.contains(currentPage) {
+                PanelPunkReadingPreview.save(id: manga.id, chapterId: cid, chapterName: activeChapter.name, page: page + 1, url: pages[currentPage])
+            }
+            Task {
+                await Task.detached {
+                    try? ChapterQueries.updateProgress(id: cid, progress: progress, addingSeconds: elapsed, lastPageRead: page)
+                }.value
+                NotificationCenter.default.post(name: .panelPunkReadingSaved, object: nil)
             }
         }
         // S182 (PacoDealer's phone): the exit save above never runs when Yomi is closed from the app switcher or by iOS while
@@ -310,8 +316,14 @@ struct ChapterReaderView: View {
             let progress = Double(currentPage + 1) / Double(pages.count)
             let cid = activeChapter.id
             let page = sourcePage(currentPage)
-            Task.detached {
-                try? ChapterQueries.updateProgress(id: cid, progress: progress, addingSeconds: elapsed, lastPageRead: page)
+            if pages.indices.contains(currentPage) {
+                PanelPunkReadingPreview.save(id: manga.id, chapterId: cid, chapterName: activeChapter.name, page: page + 1, url: pages[currentPage])
+            }
+            Task {
+                await Task.detached {
+                    try? ChapterQueries.updateProgress(id: cid, progress: progress, addingSeconds: elapsed, lastPageRead: page)
+                }.value
+                NotificationCenter.default.post(name: .panelPunkReadingSaved, object: nil)
             }
         }
         // Pages ahead load before they're reached (S161): on every page change, a new page list, the next chapter's list.

@@ -1,5 +1,6 @@
 import SwiftUI
 import Kingfisher
+import ImageIO
 
 // MARK: - ContinueItem
 
@@ -58,7 +59,8 @@ struct ContinueReadingRow: View {
                     .padding(.top, 12)
                     .padding(.bottom, 12)
 
-                HStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
                     ForEach(items) { item in
                         switch item {
                         case .manga(let manga):
@@ -69,6 +71,7 @@ struct ContinueReadingRow: View {
                     }
                 }
                 .padding(.horizontal, YomiTokens.Layout.screenMargin)
+                }
                 // #256: the Library's VStack has spacing 0, so without this the progress bars touched the first
                 // grid row (no "Manga" header in between when the Manga | Novels switch shows one type).
                 .padding(.bottom, 24)
@@ -76,6 +79,8 @@ struct ContinueReadingRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { Task { await loadItems() } }
+        .onReceive(NotificationCenter.default.publisher(for: .panelPunkReadingSaved)) { _ in Task { await loadItems() } }
+        .onChange(of: showsManga) { Task { await loadItems() } }
         .onChange(of: showsNovels) { Task { await loadItems() } }
     }
 
@@ -85,8 +90,8 @@ struct ContinueReadingRow: View {
     private func loadItems() async {
         // Safe Mode: the last titles it allows (a few more rows, so a hidden one doesn't empty the shelf).
         let safe = SafeMode.filter
-        let perType = showsManga && showsNovels ? 1 : 2
-        let limit = safe.isOn ? 20 : perType
+        let perType = 20
+        let limit = safe.isOn ? 200 : perType
         let wantsManga = showsManga, wantsNovels = showsNovels
         async let mangaFetch = Task.detached(priority: .userInitiated) {
             guard wantsManga else { return [Manga]() }
@@ -101,7 +106,7 @@ struct ContinueReadingRow: View {
         let merged: [ContinueItem] = (mangas.map { .manga($0) } + novels.map { .novel($0) })
             .sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
 
-        await MainActor.run { items = merged }
+        await MainActor.run { items = Array(merged.prefix(20)) }
     }
 }
 
@@ -156,7 +161,7 @@ enum ResumeReading {
                 mangaId: mangaId)
         }.value
         guard !chapters.isEmpty else { return nil }
-        let resume = mangaChapter(in: chapters)
+        let resume = PanelPunkReadingPreview.load(manga.id).flatMap { saved in chapters.first { $0.id == saved.chapterId } } ?? mangaChapter(in: chapters)
         let index = resume.flatMap { r in chapters.firstIndex { $0.id == r.id } } ?? chapters.count - 1
 
         // Keiyoushi titles read through the embedded JVM, Suwayomi over REST and Local from files — none has a JS plugin,
@@ -200,17 +205,21 @@ private struct ContinueShelfLabel: View {
     let isLoading: Bool
     @Environment(\.yomiCanvas) private var canvas
 
-    static let width: CGFloat = 150
+    var preview: UIImage? = nil
+    var pageNumber: Int? = nil
+    static let width: CGFloat = 240
 
     private var meta: String {
         let percent = progress > 0 ? Notation.progress(progress) : nil
-        return [chapterName.map(Notation.shortChapter), percent].compactMap { $0 }.joined(separator: " · ")
+        return [chapterName.map(Notation.shortChapter), pageNumber.map { "Page \($0)" }, percent].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
-                if let customCoverPath, let uiImage = UIImage(contentsOfFile: customCoverPath) {
+                if let preview {
+                    Image(uiImage: preview).resizable().scaledToFill()
+                } else if let customCoverPath, let uiImage = UIImage(contentsOfFile: customCoverPath) {
                     Image(uiImage: uiImage)
                         .resizable()
                         .aspectRatio(2 / 3, contentMode: .fill)
@@ -219,7 +228,8 @@ private struct ContinueShelfLabel: View {
                     CoverImage(url: coverURL)
                 }
             }
-            .frame(width: Self.width)
+            .frame(width: Self.width, height: 135)
+            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: YomiTokens.Radius.cover))
             .coverHairline()
             .overlay {
@@ -288,11 +298,13 @@ private struct ContinueReadingCell: View {
                 title: manga.title,
                 chapterName: lastChapterName,
                 progress: readProgress,
-                isLoading: isLoading
+                isLoading: isLoading,
+                preview: PanelPunkReadingPreview.load(manga.id)?.image,
+                pageNumber: PanelPunkReadingPreview.load(manga.id)?.page
             )
         }
         .buttonStyle(.plain)
-        .task(id: manga.id) {
+        .task(id: manga.lastReadAt) {
             // The list and rule the tap uses (ResumeReading.manga): hidden groups and other groups' copies left out,
             // so the card names the chapter that opens. "Newest readAt" picked at random among a bulk mark-read.
             let mangaId = manga.id
@@ -302,7 +314,7 @@ private struct ContinueReadingCell: View {
                         .sorted { ($0.chapterNumber ?? .greatestFiniteMagnitude) < ($1.chapterNumber ?? .greatestFiniteMagnitude) },
                     mangaId: mangaId)
             }.value
-            lastChapterName = ResumeReading.mangaChapter(in: chapters)?.name
+            lastChapterName = PanelPunkReadingPreview.load(manga.id)?.chapterName ?? ResumeReading.mangaChapter(in: chapters)?.name
             if !chapters.isEmpty {
                 let readCount = chapters.filter { $0.isRead }.count
                 readProgress = Double(readCount) / Double(chapters.count)
@@ -400,5 +412,44 @@ private struct ContinueReadingNovelCell: View {
         readerChapters = target.chapters
         readerChapterIndex = target.index
         navigateToReader = true
+    }
+}
+
+
+extension Notification.Name {
+    static let panelPunkReadingSaved = Notification.Name("PanelPunkReadingSaved")
+}
+
+@MainActor enum PanelPunkReadingPreview {
+    struct Entry: Codable {
+        let chapterId: String
+        let chapterName: String
+        let page: Int
+        let jpeg: Data?
+        var image: UIImage? { jpeg.flatMap { UIImage(data: $0) } }
+    }
+    private static func file(_ id: String) -> URL {
+        let key = Data(id.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("PanelPunkPreview-" + key + ".json")
+    }
+    static func load(_ id: String) -> Entry? {
+        guard let data = try? Data(contentsOf: file(id)) else { return nil }
+        return try? JSONDecoder().decode(Entry.self, from: data)
+    }
+    static func save(id: String, chapterId: String, chapterName: String, page: Int, url: String) {
+        var jpeg: Data?
+        if let u = URL(string: url) {
+            let path = u.isFileURL ? u.path : ImageCache.default.cachePath(forKey: PageNames.cacheKey(url) ?? u.cacheKey)
+            if let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+               let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                   kCGImageSourceCreateThumbnailFromImageAlways: true,
+                   kCGImageSourceThumbnailMaxPixelSize: 640,
+                   kCGImageSourceCreateThumbnailWithTransform: true
+               ] as CFDictionary) {
+                jpeg = UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.78)
+            }
+        }
+        let entry = Entry(chapterId: chapterId, chapterName: chapterName, page: page, jpeg: jpeg)
+        if let data = try? JSONEncoder().encode(entry) { try? data.write(to: file(id), options: .atomic) }
     }
 }
