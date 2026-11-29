@@ -1176,19 +1176,23 @@ struct PanelPunkCollectionsView: View {
                         NavigationLink {
                             PanelPunkCollectionTitles(name: entry.name, titles: entry.titles)
                         } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ZStack(alignment: .bottomLeading) {
-                                    Rectangle().fill(canvas.surface1)
-                                    if let cover = entry.titles.first(where: { $0.coverURL != nil }) {
-                                        CoverImage(url: cover.coverURL).frame(width: 70, height: 105)
-                                            .frame(maxWidth: .infinity, alignment: .trailing).opacity(0.65)
-                                    }
-                                    Image(systemName: kind.icon).font(.title2).padding(10)
-                                }.frame(height: 105).clipped()
-                                Text(entry.name).font(.headline).lineLimit(2)
-                                Text("\(entry.titles.count) titles").font(.caption).foregroundStyle(canvas.textSecondary)
-                            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(canvas.surface1, in: RoundedRectangle(cornerRadius: 12))
+                            if kind == .publisher || kind == .genre {
+                                PanelPunkCategoryCard(name: entry.name, publisher: kind == .publisher, count: entry.titles.count)
+                            } else {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ZStack(alignment: .bottomLeading) {
+                                        Rectangle().fill(canvas.surface1)
+                                        if let cover = entry.titles.first(where: { $0.coverURL != nil }) {
+                                            CoverImage(url: cover.coverURL).frame(width: 70, height: 105)
+                                                .frame(maxWidth: .infinity, alignment: .trailing).opacity(0.65)
+                                        }
+                                        Image(systemName: kind.icon).font(.title2).padding(10)
+                                    }.frame(height: 105).clipped()
+                                    Text(entry.name).font(.headline).lineLimit(2)
+                                    Text("\(entry.titles.count) titles").font(.caption).foregroundStyle(canvas.textSecondary)
+                                }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(canvas.surface1, in: RoundedRectangle(cornerRadius: 12))
+                            }
                         }.buttonStyle(.plain)
                     }
                 }.padding()
@@ -1237,7 +1241,14 @@ struct PanelPunkCategoryCard: View {
         case "horror": .red
         case "science fiction", "sci-fi": .indigo
         case "fantasy": .purple
-        case "crime", "mystery": .gray
+        case "crime", "mystery", "noir": .gray
+        case "romance": .pink
+        case "comedy", "kids & family": .orange
+        case "western", "historical": .brown
+        case "war", "post-apocalyptic": .green
+        case "supernatural", "thriller": .purple
+        case "sports", "adventure": .cyan
+        case "drama", "biography": .indigo
         case "action", "superhero", "superheroes": .blue
         default: publisher ? .black : .teal
         }
@@ -1250,6 +1261,21 @@ struct PanelPunkCategoryCard: View {
         case "fantasy": return "wand.and.stars"
         case "crime", "mystery": return "magnifyingglass"
         case "action", "superhero", "superheroes": return "bolt.fill"
+        case "adventure": return "map.fill"
+        case "anthology": return "books.vertical.fill"
+        case "drama": return "theatermasks.fill"
+        case "historical": return "hourglass"
+        case "noir": return "cloud.moon.fill"
+        case "post-apocalyptic": return "flame.fill"
+        case "slice of life": return "cup.and.saucer.fill"
+        case "supernatural": return "eye.fill"
+        case "thriller": return "exclamationmark.triangle.fill"
+        case "war": return "shield.fill"
+        case "western": return "sun.max.fill"
+        case "biography": return "person.crop.rectangle.fill"
+        case "nonfiction": return "book.fill"
+        case "kids & family": return "star.fill"
+        case "sports": return "sportscourt.fill"
         case "romance": return "heart.fill"
         case "comedy", "humor": return "face.smiling"
         default: return "books.vertical.fill"
