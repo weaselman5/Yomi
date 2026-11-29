@@ -1080,11 +1080,51 @@ struct PanelPunkCollectionsView: View {
             }
         }
     }
-    static let publishers: [String] = ["Marvel", "DC Comics", "Image Comics", "Dark Horse Comics", "BOOM! Studios", "IDW Publishing", "Dynamite Entertainment", "Valiant", "Vertigo", "AfterShock Comics", "Oni Press", "Archie Comics", "Titan Comics", "AWA Studios", "Fantagraphics", "Top Cow", "Skybound", "Black Mask Studios", "Mad Cave Studios"]
+    static let publishers: [String] = ["Marvel", "DC Comics", "Image Comics", "Dark Horse Comics", "BOOM! Studios", "IDW Publishing", "Dynamite Entertainment", "Valiant", "Vertigo", "AfterShock Comics", "Oni Press", "Archie Comics", "Titan Comics", "AWA Studios", "Fantagraphics", "Top Cow", "Skybound", "Black Mask Studios", "Mad Cave Studios", "2000 AD", "Rebellion", "Humanoids", "Vault Comics", "Scout Comics", "Ahoy Comics", "DSTLRY", "Bad Idea", "Ablaze", "Zenescope", "Avatar Press", "Antarctic Press", "American Mythology", "Action Lab", "Aspen Comics", "Coffin Comics", "Drawn & Quarterly", "First Second", "Heavy Metal", "Kodansha", "VIZ Media", "Seven Seas", "Yen Press", "Scholastic", "Graphix", "Black Label", "WildStorm", "Milestone", "Icon Comics", "Epic Comics", "MAX", "Comico", "Eclipse Comics", "First Comics", "CrossGen", "Malibu Comics", "EC Comics", "Charlton Comics", "Gold Key", "Dell Comics", "Tundra", "Silver Sprocket", "Magnetic Press", "Papercutz", "UDON Entertainment", "Titan Manga", "Europe Comics", "Flesk Publications", "Sumerian Comics", "Source Point Press", "TidalWave Productions", "Alterna Comics", "Red 5 Comics", "Storm King Comics"]
     static func publisher(_ tag: String) -> String? {
         let key = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let aliases = ["marvel comics": "Marvel", "dc": "DC Comics", "image": "Image Comics", "dark horse": "Dark Horse Comics", "boom": "BOOM! Studios", "boom studios": "BOOM! Studios", "boom!": "BOOM! Studios", "idw": "IDW Publishing", "dynamite": "Dynamite Entertainment", "valiant comics": "Valiant"]
-        return aliases[key] ?? publishers.first { $0.lowercased() == key }
+        let additional = ["dc black label": "Black Label", "dc vertigo": "Vertigo", "marvel max": "MAX", "marvel entertainment": "Marvel", "marvel worldwide": "Marvel", "image comics inc.": "Image Comics", "dark horse comics llc": "Dark Horse Comics", "boom!": "BOOM! Studios", "vault": "Vault Comics", "scout": "Scout Comics", "mad cave": "Mad Cave Studios", "aftershock": "AfterShock Comics", "zenescope entertainment": "Zenescope", "awa": "AWA Studios", "artists writers & artisans": "AWA Studios", "d& q": "Drawn & Quarterly", "2000ad": "2000 AD", "wildstorm productions": "WildStorm", "skybound entertainment": "Skybound", "top cow productions": "Top Cow", "idw comics": "IDW Publishing"]
+        return aliases[key] ?? additional[key] ?? publishers.first { $0.lowercased() == key }
+    }
+    static let genres: [String] = ["Action","Adventure","Anthology","Comedy","Crime","Drama","Fantasy","Historical","Horror","Mystery","Noir","Post-Apocalyptic","Romance","Science Fiction","Slice of Life","Superheroes","Supernatural","Thriller","War","Western","Biography","Nonfiction","Kids & Family","Sports"]
+    private static let genreAliases: [String: [String]] = [
+        "Action": ["action","martial arts","fighting"],
+        "Adventure": ["adventure","quest"],
+        "Anthology": ["anthology","short stories"],
+        "Comedy": ["comedy","humor","humour","satire","parody"],
+        "Crime": ["crime","detective","gangster","mafia"],
+        "Drama": ["drama"],
+        "Fantasy": ["fantasy","high fantasy","dark fantasy","sword and sorcery"],
+        "Historical": ["historical","history","historical fiction"],
+        "Horror": ["horror","zombie","zombies","slasher","body horror"],
+        "Mystery": ["mystery","detective","whodunit"],
+        "Noir": ["noir","neo noir","neo-noir"],
+        "Post-Apocalyptic": ["post-apocalyptic","post apocalyptic","apocalyptic","dystopian","dystopia"],
+        "Romance": ["romance","love story"],
+        "Science Fiction": ["science fiction","sci-fi","sci fi","scifi","cyberpunk","space opera","science-fiction"],
+        "Slice of Life": ["slice of life","slice-of-life"],
+        "Superheroes": ["superhero","superheroes","super hero","super heroes","super-hero"],
+        "Supernatural": ["supernatural","paranormal","ghosts","occult","vampires","werewolves"],
+        "Thriller": ["thriller","suspense","psychological thriller"],
+        "War": ["war","military"],
+        "Western": ["western","westerns"],
+        "Biography": ["biography","autobiography","memoir"],
+        "Nonfiction": ["nonfiction","non-fiction","non fiction","educational","documentary"],
+        "Kids & Family": ["kids","children","children's","family","all ages","all-ages"],
+        "Sports": ["sports","sport"]
+    ]
+    static func genreLabels(_ tags: [String]) -> [String] {
+        let keys = Set(tags.filter { publisher($0) == nil }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        return genres.filter { name in
+            keys.contains(name.lowercased()) || (genreAliases[name] ?? []).contains { keys.contains($0) }
+        }
+    }
+    static func publisherLabels(_ tags: [String]) -> [String] {
+        var result = Set(tags.compactMap(publisher))
+        let parents = ["Vertigo": "DC Comics", "Black Label": "DC Comics", "WildStorm": "DC Comics", "Milestone": "DC Comics", "Top Cow": "Image Comics", "Skybound": "Image Comics", "Icon Comics": "Marvel", "Epic Comics": "Marvel", "MAX": "Marvel", "Graphix": "Scholastic"]
+        for name in Array(result) { if let parent = parents[name] { result.insert(parent) } }
+        return result.sorted()
     }
     static func names(_ value: String?) -> [String] {
         (value ?? "").components(separatedBy: CharacterSet(charactersIn: ",;\n"))
@@ -1093,10 +1133,10 @@ struct PanelPunkCollectionsView: View {
     }
     func labels(_ manga: Manga) -> [String] {
         switch kind {
-        case .publisher: manga.genres.compactMap(Self.publisher)
+        case .publisher: Self.publisherLabels(manga.genres)
         case .writer: Self.names(manga.author)
         case .artist: Self.names(manga.artist)
-        case .genre: manga.genres.filter { Self.publisher($0) == nil }
+        case .genre: Self.genreLabels(manga.genres)
         }
     }
     struct Collection: Identifiable {
@@ -1267,10 +1307,9 @@ private struct PanelPunkInlineCollections: View {
         var names: [String: String] = [:]
         for title in titles {
             var seen = Set<String>()
-            for tag in title.genres {
-                let recognized = PanelPunkCollectionsView.publisher(tag)
-                guard publisher == (recognized != nil) else { continue }
-                let name = (recognized ?? tag).trimmingCharacters(in: .whitespacesAndNewlines)
+            let labels = publisher ? PanelPunkCollectionsView.publisherLabels(title.genres) : PanelPunkCollectionsView.genreLabels(title.genres)
+            for label in labels {
+                let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
                 let key = name.lowercased()
                 guard !key.isEmpty, seen.insert(key).inserted else { continue }
                 names[key] = names[key] ?? name

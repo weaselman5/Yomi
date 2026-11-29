@@ -1652,7 +1652,7 @@ private struct PanelPunkBrowseCollections: View {
                 }
                 Text("Explore Genres").font(.title2.bold())
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8)], spacing: 8) {
-                    ForEach(["Horror", "Science Fiction", "Fantasy", "Crime", "Mystery", "Action", "Superhero", "Romance", "Comedy", "Adventure"], id: \.self) { name in
+                    ForEach(PanelPunkCollectionsView.genres, id: \.self) { name in
                         NavigationLink { SearchScreen(seed: name).id(name) } label: {
                             PanelPunkCategoryCard(name: name, publisher: false)
                         }.buttonStyle(.plain)
