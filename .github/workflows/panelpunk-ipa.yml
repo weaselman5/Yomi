@@ -15,6 +15,7 @@ on:
       - 'Yomi/AppSettings.swift'
       - 'Yomi/Sync/**'
       - 'Yomi/Features/More/CloudSyncView.swift'
+      - 'Yomi/Features/More/SettingsView.swift'
   workflow_dispatch:
 permissions:
   contents: read
