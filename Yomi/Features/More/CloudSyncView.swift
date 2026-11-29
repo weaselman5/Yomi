@@ -15,6 +15,9 @@ struct CloudSyncView: View {
     var body: some View {
         CalmList {
             Section {
+                #if PANELPUNK_SIDELOAD
+                Label("Live iCloud sync is unavailable in this sideloaded build.", systemImage: "icloud.slash")
+                #else
                 Toggle(isOn: $settings.cloudSyncEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Sync across devices")
@@ -39,6 +42,7 @@ struct CloudSyncView: View {
                         .disabled(sync.status == .syncing)
                     }
                 }
+                #endif
             } footer: {
                 Text("Downloads and custom covers stay on each device. This is live sync — a backup you restore by hand is in More → Backup.")
                     .font(.footnote)

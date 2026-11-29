@@ -194,7 +194,7 @@ final class CloudSyncManager: NSObject {
     /// merge logic against whatever's already in CloudKit.
     func enable() async {
         guard cloudSyncEngine == nil, !isEnabling else { return }
-        #if YOMI_PERSONAL
+        #if YOMI_PERSONAL || PANELPUNK_SIDELOAD
         // Personal build (Config/Personal.xcconfig): signed by a free Personal Team, which cannot carry the
         // iCloud/CloudKit entitlement — touching CKContainer would fail. Report sync as unavailable instead.
         isAccountAvailable = false

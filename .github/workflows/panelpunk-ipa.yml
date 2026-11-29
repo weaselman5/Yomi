@@ -10,6 +10,9 @@ on:
       - 'Yomi/Features/Library/**'
       - 'scripts/panelpunk-brand.swift'
       - 'Yomi/Info.plist'
+      - 'Yomi/AppSettings.swift'
+      - 'Yomi/Sync/**'
+      - 'Yomi/Features/More/CloudSyncView.swift'
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,7 +40,7 @@ jobs:
       - name: Build unsigned device app
         run: |
           set -o pipefail
-          xcodebuild -project Yomi.xcodeproj -scheme Yomi -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= TARGETED_DEVICE_FAMILY=1,2 YOMI_EMBED_KEIYOUSHI=YES ENABLE_USER_SCRIPT_SANDBOXING=NO build 2>&1 | tee "$RUNNER_TEMP/build.log"
+          xcodebuild -project Yomi.xcodeproj -scheme Yomi -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= TARGETED_DEVICE_FAMILY=1,2 YOMI_EMBED_KEIYOUSHI=YES ENABLE_USER_SCRIPT_SANDBOXING=NO 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PANELPUNK_SIDELOAD' build 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: Package IPA
         run: |
           mkdir -p Payload

@@ -859,7 +859,12 @@ import Observation
         opdsPassword             = KeychainHelper.load(for: "opdsPassword") ?? ""
         iCloudAutoBackup         = d.object(forKey: "iCloudAutoBackup")        as? Bool ?? true
         localAutoBackup          = d.object(forKey: "localAutoBackup")         as? Bool ?? true
+        #if PANELPUNK_SIDELOAD
+        cloudSyncEnabled = false
+        d.set(false, forKey: "cloudSyncEnabled")
+        #else
         cloudSyncEnabled         = d.object(forKey: "cloudSyncEnabled")        as? Bool ?? false
+        #endif
         readingReminderEnabled   = d.object(forKey: "readingReminderEnabled") as? Bool ?? false
         readingReminderDays      = d.object(forKey: "readingReminderDays")    as? Int  ?? 2
         chaptersReadCount        = d.object(forKey: "chaptersReadCount")      as? Int  ?? 0
