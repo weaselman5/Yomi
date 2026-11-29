@@ -22,13 +22,13 @@ func bubble(x: CGFloat, y: CGFloat, scale: CGFloat, outline: NSColor) {
     polygon([p(44,48),p(51,78),p(122,85),p(114,51),p(63,44),p(38,29)], red)
 }
 func render(_ w: Int, _ h: Int, background: NSColor?, _ draw: () -> Void) -> Data {
-    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: background == nil ? 4 : 3, hasAlpha: background == nil, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: background == nil ? 4 : 3, hasAlpha: background == nil, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
     if let background { background.setFill(); NSBezierPath(rect: CGRect(x: 0,y: 0,width: w,height: h)).fill() }
     draw()
     NSGraphicsContext.restoreGraphicsState()
-    return bitmap.representation(using: .png, properties: [:])!
+    return bitmap.representation(using: NSBitmapImageRep.FileType.png, properties: [:])!
 }
 func save(_ data: Data, _ path: String) throws {
     let url = root.appendingPathComponent(path)
