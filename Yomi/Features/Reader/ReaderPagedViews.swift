@@ -353,6 +353,14 @@ struct GuidedComicReader: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: width, height: height)
+                    // Mask in page coordinates before applying the camera transform.
+                    // The aperture animates with the same panel change as the zoom and pan.
+                    .mask(alignment: .topLeading) {
+                        Rectangle()
+                            .frame(width: width * rect.width, height: height * rect.height)
+                            .offset(x: width * rect.minX, y: height * rect.minY)
+                            .frame(width: width, height: height, alignment: .topLeading)
+                    }
                     .scaleEffect(zoom)
                     .offset(x: (0.5 - rect.midX) * width * zoom,
                             y: (0.5 - rect.midY) * height * zoom)
