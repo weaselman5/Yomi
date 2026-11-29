@@ -1,22 +1,5 @@
 name: PanelPunk IPA
 on:
-  push:
-    paths:
-      - '.github/workflows/panelpunk-ipa.yml'
-      - 'scripts/keiyoushi-poc/setup.sh'
-      - 'Yomi/Features/Reader/**'
-      - 'Yomi/Core/CoverImage.swift'
-      - 'Yomi/YomiApp.swift'
-      - 'Yomi/Features/Library/**'
-      - 'Yomi/Features/Browse/**'
-      - 'Yomi/Features/More/AppearanceStudioView.swift'
-      - 'scripts/panelpunk-brand.swift'
-      - 'Yomi/Info.plist'
-      - 'Yomi/AppSettings.swift'
-      - 'Yomi/Sync/**'
-      - 'Yomi/Features/More/CloudSyncView.swift'
-      - 'Yomi/Features/More/SettingsView.swift'
-      - 'Yomi/Assets.xcassets/**'
   workflow_dispatch:
 permissions:
   contents: read
