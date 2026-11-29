@@ -1,6 +1,7 @@
 import SwiftUI
 import StoreKit
 import Kingfisher
+import Vision
 
 /// Split out of ChapterReaderView.swift (S183, #106): the paged readers (horizontal + vertical) and their single-page view.
 
@@ -309,5 +310,136 @@ struct VerticalPagedReaderView: View {
         guard target != currentPage else { return }
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         withMotion(.easeInOut(duration: 0.3)) { currentPage = target }
+    }
+}
+
+ 
+// MARK: - PanelPunk Guided View (experimental)
+struct GuidedComicReader: View {
+    let pages: [String]
+    @Binding var currentPage: Int
+    @Binding var showOverlay: Bool
+    @State private var panels: [CGRect] = []
+    @State private var panel = 0
+    @State private var aspect: CGFloat = 1
+    @State private var ready = false
+    @State private var backward = false
+    @State private var failed = false
+    private var url: String { pages.indices.contains(currentPage) ? pages[currentPage] : "" }
+    private var whole: CGRect { CGRect(x: 0, y: 0, width: 1, height: 1) }
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = min(geo.size.width, geo.size.height * aspect)
+            let height = width / max(aspect, 0.01)
+            let rect = panels.indices.contains(panel) ? panels[panel] : whole
+            let zoom = min(geo.size.width / max(1, width * rect.width), geo.size.height / max(1, height * rect.height))
+            ZStack {
+                Color.black
+                KFImage(source: PageNames.source(url))
+                    .readerPage()
+                    .onSuccess { result in
+                        let loadedURL = url
+                        let image = result.image
+                        if image.size.height > 0 { aspect = image.size.width / image.size.height }
+                        let found = Self.detect(image)
+                        guard loadedURL == url else { return }
+                        panels = found.isEmpty ? [whole] : found
+                        panel = backward ? panels.count - 1 : 0
+                        backward = false
+                        ready = true
+                    }
+                    .onFailure { _ in failed = true }
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: width, height: height)
+                    .scaleEffect(zoom)
+                    .offset(x: (0.5 - rect.midX) * width * zoom,
+                            y: (0.5 - rect.midY) * height * zoom)
+                    .opacity(ready ? 1 : 0)
+                    .id(url)
+                if !ready {
+                    if failed {
+                        Button("Retry page") { failed = false; retry += 1 }
+                    } else { ProgressView().tint(.white) }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture(coordinateSpace: .local) { point in
+                if point.x < geo.size.width * 0.3 { step(-1) }
+                else if point.x > geo.size.width * 0.7 { step(1) }
+                else { showOverlay.toggle() }
+            }
+            .simultaneousGesture(DragGesture(minimumDistance: 45).onEnded { value in
+                if abs(value.translation.width) > abs(value.translation.height) {
+                    step(value.translation.width < 0 ? 1 : -1)
+                }
+            })
+            .overlay(alignment: .bottom) {
+                if ready && !showOverlay {
+                    Text("Panel \(panel + 1) / \(panels.count)")
+                        .font(.caption.monospacedDigit())
+                        .padding(6).background(.black.opacity(0.7), in: Capsule())
+                        .foregroundStyle(.white).padding(.bottom, 12)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .id(retry)
+        .onChange(of: url) { _, _ in ready = false; failed = false; panels = []; panel = 0 }
+    }
+
+    @State private var retry = 0
+
+    private func step(_ delta: Int) {
+        guard ready else { return }
+        let next = panel + delta
+        if panels.indices.contains(next) {
+            withAnimation(.easeInOut(duration: 0.32)) { panel = next }
+        } else if pages.indices.contains(currentPage + delta) {
+            backward = delta < 0
+            ready = false
+            panels = []
+            panel = 0
+            currentPage += delta
+        }
+    }
+
+    private static func detect(_ image: UIImage) -> [CGRect] {
+        guard let cg = image.cgImage else { return [] }
+        let request = VNDetectRectanglesRequest()
+        request.maximumObservations = 32
+        request.minimumConfidence = 0.65
+        request.minimumSize = 0.12
+        request.minimumAspectRatio = 0.15
+        request.maximumAspectRatio = 1
+        request.quadratureTolerance = 25
+        do { try VNImageRequestHandler(cgImage: cg).perform([request]) }
+        catch { return [] }
+        let candidates = (request.results ?? []).map { observation in
+            let r = observation.boundingBox
+            return CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
+        }.filter { $0.width * $0.height > 0.045 && $0.width * $0.height < 0.85 }
+        let ordered = candidates.sorted { $0.width * $0.height > $1.width * $1.height }
+        var kept: [CGRect] = []
+        for r in ordered {
+            if !kept.contains(where: { other in
+                let overlap = other.intersection(r)
+                return !overlap.isNull && overlap.width * overlap.height > r.width * r.height * 0.55
+            }) { kept.append(r) }
+        }
+        guard kept.count > 1 else { return [] }
+        // Avoid skipping large portions of a page when only a few internal rectangles are found.
+        guard kept.reduce(CGFloat.zero, { $0 + $1.width * $1.height }) > 0.48 else { return [] }
+        var rows: [[CGRect]] = []
+        for r in kept.sorted(by: { $0.minY < $1.minY }) {
+            if let i = rows.firstIndex(where: { abs(($0.first?.minY ?? 0) - r.minY) < 0.07 }) {
+                rows[i].append(r)
+            } else { rows.append([r]) }
+        }
+        return rows.flatMap { $0.sorted(by: { $0.minX < $1.minX }) }
     }
 }
