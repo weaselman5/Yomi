@@ -12,11 +12,11 @@ jobs:
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
-      KEIYOUSHI_POC_WORK: ${{ runner.temp }}/keiyoushi
     steps:
       - uses: actions/checkout@v4
       - name: Prepare runtime
         run: |
+          export KEIYOUSHI_POC_WORK="$RUNNER_TEMP/keiyoushi"
           cp Yomi/Config/AppSecrets.swift.template Yomi/Config/AppSecrets.swift
           bash scripts/keiyoushi-poc/setup.sh
           bash scripts/keiyoushi-poc/build-runtime-framework.sh
