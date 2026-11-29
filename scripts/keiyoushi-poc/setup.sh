@@ -28,6 +28,10 @@ if [ ! -d M-Extension-Server ]; then
 fi
 if ! ls M-Extension-Server/server/build/MExtensionServer-*.jar >/dev/null 2>&1; then
   (cd M-Extension-Server && ./AndroidCompat/getAndroid.sh && \
+   # The published Suwayomi android-stubs jar omits Android API classes used by
+   # KcefWebViewProvider. Add the freshly generated full API stub jar as an
+   # additional compile-only dependency for the AndroidCompat Kotlin compiler.
+   python3 -c 'from pathlib import Path; p=Path("AndroidCompat/build.gradle.kts"); s=p.read_text(); needle="    implementation(libs.android.stubs)"; assert needle in s; s=s.replace(needle, needle+"\\n    compileOnly(files(\\\"lib/android.jar\\\"))"); p.write_text(s)' && \
    ./gradlew :server:shadowJar -PiosRuntime=true --no-daemon --max-workers=4 -q)
 fi
 SERVER_JAR=$(ls M-Extension-Server/server/build/MExtensionServer-*.jar | head -1)
