@@ -8,6 +8,7 @@ on:
       - 'Yomi/Core/CoverImage.swift'
       - 'Yomi/YomiApp.swift'
       - 'Yomi/Features/Library/**'
+      - 'Yomi/Features/Browse/**'
       - 'scripts/panelpunk-brand.swift'
       - 'Yomi/Info.plist'
       - 'Yomi/AppSettings.swift'

@@ -158,6 +158,17 @@ struct LibraryView: View {
                             typeSwitch
                             categoryTabBar
                             if !isSelecting { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels) }
+                            if !isSelecting && showsManga && viewModel.searchText.isEmpty {
+                                NavigationLink {
+                                    PanelPunkCollectionsView(titles: viewModel.mangas)
+                                } label: {
+                                    Label("Explore Collections", systemImage: "square.grid.2x2")
+                                        .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(14).background(canvas.surface1, in: RoundedRectangle(cornerRadius: 12))
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.horizontal, YomiTokens.Layout.screenMargin).padding(.vertical, 8)
+                            }
                             if !shownManga.isEmpty {
                                 // Show "Manga" header only when novels are also present
                                 if !shownNovels.isEmpty {
@@ -1055,5 +1066,125 @@ private struct PanelPunkCoverRepairView: View {
             checked += 1
             try? await Task.sleep(for: .milliseconds(350))
         }
+    }
+}
+
+
+// Shared collection taxonomy. Source metadata is read-only; no library migration required.
+struct PanelPunkCollectionsView: View {
+    let titles: [Manga]
+    @Environment(\.yomiCanvas) private var canvas
+    @State private var kind: Kind = .publisher
+    @State private var filter = ""
+    enum Kind: String, CaseIterable, Identifiable {
+        case publisher = "Publishers", writer = "Writers", artist = "Artists", genre = "Genres"
+        var id: String { rawValue }
+        var icon: String {
+            switch self {
+            case .publisher: "building.2"
+            case .writer: "pencil.line"
+            case .artist: "paintbrush"
+            case .genre: "tag"
+            }
+        }
+    }
+    static let publishers: [String] = ["Marvel", "DC Comics", "Image Comics", "Dark Horse Comics", "BOOM! Studios", "IDW Publishing", "Dynamite Entertainment", "Valiant", "Vertigo", "AfterShock Comics", "Oni Press", "Archie Comics", "Titan Comics", "AWA Studios", "Fantagraphics", "Top Cow", "Skybound", "Black Mask Studios", "Mad Cave Studios"]
+    static func publisher(_ tag: String) -> String? {
+        let key = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let aliases = ["marvel comics": "Marvel", "dc": "DC Comics", "image": "Image Comics", "dark horse": "Dark Horse Comics", "boom": "BOOM! Studios", "boom studios": "BOOM! Studios", "boom!": "BOOM! Studios", "idw": "IDW Publishing", "dynamite": "Dynamite Entertainment", "valiant comics": "Valiant"]
+        return aliases[key] ?? publishers.first { $0.lowercased() == key }
+    }
+    static func names(_ value: String?) -> [String] {
+        (value ?? "").components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !["unknown", "n/a", "-"].contains($0.lowercased()) }
+    }
+    func labels(_ manga: Manga) -> [String] {
+        switch kind {
+        case .publisher: manga.genres.compactMap(Self.publisher)
+        case .writer: Self.names(manga.author)
+        case .artist: Self.names(manga.artist)
+        case .genre: manga.genres.filter { Self.publisher($0) == nil }
+        }
+    }
+    struct Collection: Identifiable {
+        let name: String
+        let titles: [Manga]
+        var id: String { name.lowercased() }
+    }
+    var collections: [Collection] {
+        var grouped: [String: [Manga]] = [:]
+        var display: [String: String] = [:]
+        for title in titles {
+            var seen = Set<String>()
+            for label in labels(title) {
+                let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = name.lowercased()
+                guard !key.isEmpty, seen.insert(key).inserted else { continue }
+                display[key] = display[key] ?? name
+                grouped[key, default: []].append(title)
+            }
+        }
+        return grouped.map { Collection(name: display[$0.key] ?? $0.key, titles: $0.value) }
+            .filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+    var body: some View {
+        VStack(spacing: 12) {
+            Picker("Collection", selection: $kind) {
+                ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).padding(.horizontal)
+            ScrollView {
+                let entries = collections
+                if entries.isEmpty {
+                    ContentUnavailableView("No collections yet", systemImage: kind.icon, description: Text("Collections appear when your library contains matching source metadata."))
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
+                    ForEach(entries) { entry in
+                        NavigationLink {
+                            PanelPunkCollectionTitles(name: entry.name, titles: entry.titles)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ZStack(alignment: .bottomLeading) {
+                                    Rectangle().fill(canvas.surface1)
+                                    if let cover = entry.titles.first(where: { $0.coverURL != nil }) {
+                                        CoverImage(url: cover.coverURL).frame(width: 70, height: 105)
+                                            .frame(maxWidth: .infinity, alignment: .trailing).opacity(0.65)
+                                    }
+                                    Image(systemName: kind.icon).font(.title2).padding(10)
+                                }.frame(height: 105).clipped()
+                                Text(entry.name).font(.headline).lineLimit(2)
+                                Text("\(entry.titles.count) titles").font(.caption).foregroundStyle(canvas.textSecondary)
+                            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(canvas.surface1, in: RoundedRectangle(cornerRadius: 12))
+                        }.buttonStyle(.plain)
+                    }
+                }.padding()
+            }
+        }
+        .background(canvas.bg)
+        .navigationTitle("Collections")
+        .searchable(text: $filter, prompt: "Find a collection")
+    }
+}
+
+private struct PanelPunkCollectionTitles: View {
+    let name: String
+    let titles: [Manga]
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
+                ForEach(titles.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }) { title in
+                    NavigationLink {
+                        MangaDetailView(manga: title)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            CoverImage(url: title.coverURL).clipShape(RoundedRectangle(cornerRadius: 8))
+                            Text(title.title).font(.caption).lineLimit(2)
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }.padding()
+        }.navigationTitle(name)
     }
 }

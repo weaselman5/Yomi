@@ -33,6 +33,7 @@ struct BrowseView: View {
 
     enum BrowseTab: String, CaseIterable {
         case sources = "Sources"
+        case collections = "Explore"
         case extensions = "Extensions"
         case migrate = "Migrate"
     }
@@ -46,6 +47,7 @@ struct BrowseView: View {
                 tabStrip
                 switch tab {
                 case .sources: sourcesTab
+                case .collections: PanelPunkBrowseCollections()
                 case .extensions: PluginsView(embedded: true)
                 case .migrate: MigrateView(embedded: true)
                 }
@@ -1626,5 +1628,41 @@ enum ExtensionUpdates {
         async let js: Void = PluginCatalogService.shared.fetchCatalog()
         async let kei: Void = KeiyoushiRepository.shared.refreshIfStale()
         _ = await (js, kei)
+    }
+}
+
+
+// Discovery is explicitly title-search based until a metadata catalog is integrated.
+private struct PanelPunkBrowseCollections: View {
+    @Environment(\.yomiCanvas) private var canvas
+    @State private var titles: [Manga] = []
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Explore Publishers").font(.title2.bold())
+                Text("Search installed sources by publisher name. Results depend on each source's search support.").font(.footnote).foregroundStyle(canvas.textSecondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
+                    ForEach(PanelPunkCollectionsView.publishers, id: \.self) { name in
+                        NavigationLink {
+                            SearchScreen(seed: name).id(name)
+                        } label: {
+                            VStack(spacing: 8) {
+                                Image(systemName: "building.2").font(.title2)
+                                Text(name).font(.headline).multilineTextAlignment(.center)
+                            }.frame(maxWidth: .infinity).frame(height: 100)
+                                .background(canvas.surface1, in: RoundedRectangle(cornerRadius: 12))
+                        }.buttonStyle(.plain)
+                    }
+                }
+                NavigationLink {
+                    PanelPunkCollectionsView(titles: titles)
+                } label: {
+                    Label("Explore Library Creators & Genres", systemImage: "books.vertical")
+                }
+                Text("Full publisher, creator and genre discovery will require an independent metadata catalog.").font(.footnote).foregroundStyle(canvas.textSecondary)
+            }.padding()
+        }.task {
+            titles = await Task.detached { (try? MangaQueries.fetchLibrary()) ?? [] }.value
+        }
     }
 }
