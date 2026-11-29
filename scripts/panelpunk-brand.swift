@@ -22,7 +22,7 @@ func bubble(x: CGFloat, y: CGFloat, scale: CGFloat, outline: NSColor) {
     polygon([p(44,48),p(51,78),p(122,85),p(114,51),p(63,44),p(38,29)], red)
 }
 func render(_ w: Int, _ h: Int, background: NSColor?, _ draw: () -> Void) -> Data {
-    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: background == nil ? 4 : 3, hasAlpha: background == nil, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
     if let background { background.setFill(); NSBezierPath(rect: CGRect(x: 0,y: 0,width: w,height: h)).fill() }
@@ -35,7 +35,7 @@ func save(_ data: Data, _ path: String) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try data.write(to: url)
 }
-let icon = render(1024,1024,background: black) {
+let renderedIcon = render(1024,1024,background: black) {
     for x in stride(from: 24, to: 1024, by: 32) {
         for y in stride(from: 24, to: 1024, by: 32) where x+y < 500 || x+y > 1550 {
             NSColor(white: 0.16, alpha: 1).setFill()
@@ -47,6 +47,29 @@ let icon = render(1024,1024,background: black) {
     label("PANEL", x: 190,y: 485,size: 204,color: .white)
     label("PUNK", x: 155,y: 275,size: 235,color: red)
 }
+// Flatten the known-good RGBA drawing into an opaque RGB PNG using Core Graphics.
+guard let source = NSBitmapImageRep(data: renderedIcon),
+      let image = source.cgImage,
+      let context = CGContext(data: nil, width: 1024, height: 1024,
+                              bitsPerComponent: 8, bytesPerRow: 4096,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+    fatalError("Cannot initialize opaque app icon")
+}
+context.setFillColor(black.cgColor)
+context.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+context.draw(image, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+let flattened = NSBitmapImageRep(cgImage: context.makeImage()!)
+let icon = flattened.representation(using: .png, properties: [:])!
+guard let check = NSBitmapImageRep(data: icon) else { fatalError("Invalid app icon PNG") }
+var bright = 0
+for y in stride(from: 0, to: 1024, by: 16) {
+    for x in stride(from: 0, to: 1024, by: 16) {
+        if let c = check.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+           max(c.redComponent, max(c.greenComponent, c.blueComponent)) > 0.6 { bright += 1 }
+    }
+}
+guard bright > 100 else { fatalError("App icon is blank or too dark") }
 try save(icon,"AppIcon.appiconset/AppIcon-Ink-1024.png")
 try save(icon,"AppIcon-Paper.appiconset/AppIcon-Paper-1024.png")
 try save(icon,"OnboardingIcon.imageset/AppIcon-Ink-1024.png")
