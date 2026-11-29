@@ -328,6 +328,7 @@ struct MigrateTargetView: View {
 
     @Environment(\.yomiCanvas) private var canvas
     @State private var available: [MigrationTarget] = []
+    @State private var destinationId = ""
     @State private var options = MigrationService.Options()
     @State private var isLoading = true
     @State private var showReview = false
@@ -342,6 +343,14 @@ struct MigrateTargetView: View {
             } else {
                 CalmList {
                     Section {
+                        Picker("Destination", selection: $destinationId) {
+                            Text("All installed sources").tag("")
+                            ForEach(available) { target in
+                                Text(target.name).tag(target.id)
+                            }
+                        }
+                    } header: { CalmSectionHeader("Destination source") }
+                    Section {
                         Toggle("Read chapters", isOn: $options.chapters)
                         Toggle("Categories", isOn: $options.categories)
                         Toggle("Custom cover", isOn: $options.customCover)
@@ -349,7 +358,7 @@ struct MigrateTargetView: View {
                         Toggle("Tracking", isOn: $options.tracking)
                         Toggle("Remove downloads", isOn: $options.removeDownloads)
                     } header: { CalmSectionHeader("Carry over") } footer: {
-                        Text("Yomi searches every other manga source on this iPhone and suggests the match with the most chapters. At the end you choose Copy (the titles stay in the Library from \(sourceName) too) or Migrate (they leave it, but stay saved).")
+                        Text("PanelPunk searches the selected destination (or all installed sources). Only unambiguous matching titles and publication years are suggested automatically. At the end you choose Copy (the titles stay in the Library from \(sourceName) too) or Migrate (they leave it, but stay saved).")
                             .font(.footnote)
                             .foregroundStyle(canvas.textSecondary)
                     }
@@ -367,7 +376,8 @@ struct MigrateTargetView: View {
         .safeAreaInset(edge: .bottom) {
             if !available.isEmpty {
                 Button {
-                    let model = MassMigration(titles: titles, targets: available, options: options)
+                    let chosenTargets = available.filter { destinationId.isEmpty || $0.id == destinationId }
+                    let model = MassMigration(titles: titles, targets: chosenTargets, options: options)
                     run?.cancel()
                     run = model
                     model.start()
@@ -422,7 +432,7 @@ struct MigrationReviewView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
-                .disabled(model.readyCount == 0 || model.isMigrating)
+                .disabled(model.readyCount == 0 || model.isMigrating || model.isSearching)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
             }
@@ -802,7 +812,7 @@ struct MigrateSourcePickerView: View {
         await withTaskGroup(of: MatchSection?.self) { group in
             for target in sources {
                 group.addTask {
-                    let items = await target.search(query).filter { $0.path != oldPath }
+                    let items = await target.search(query).filter { target.id != oldManga.sourceId || $0.path != oldPath }
                     return items.isEmpty ? nil : MatchSection(target: target, matches: items)
                 }
             }

@@ -64,6 +64,7 @@ enum MigrationService {
             // The target may already be saved (in the Library, or browsed before) — merge into it, never replace.
             let existing = try Manga.fetchOne(db, key: newManga.id)
             var target = existing ?? newManga
+            if let freshCover = newManga.coverURL { target.coverURL = freshCover }
             target.inLibrary = true
             if target.readingStatus == .none { target.readingStatus = oldManga.readingStatus }
             if options.notes, let notes = oldManga.notes, !notes.isEmpty {

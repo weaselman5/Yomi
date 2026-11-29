@@ -211,12 +211,13 @@ final class MassMigration {
         items[i].state = .searching
         let title = items[i].old.title
         let oldPath = items[i].old.path
+        let oldSource = items[i].old.sourceId
         let targets = targets
         var hits: [(Int, Manga, [Chapter])] = []
         await withTaskGroup(of: (Int, Manga, [Chapter])?.self) { group in
             for (n, target) in targets.enumerated() {
                 group.addTask {
-                    guard !Task.isCancelled, let match = await Self.find(title, on: target, excludingPath: oldPath),
+                    guard !Task.isCancelled, let match = await Self.find(title, on: target, excludingPath: target.id == oldSource ? oldPath : ""),
                           let chapters = try? await target.chapters(for: match), !chapters.isEmpty else { return nil }
                     return (n, match, chapters)
                 }
@@ -236,10 +237,21 @@ final class MassMigration {
 
     nonisolated static func find(_ title: String, on target: MigrationTarget, excludingPath: String) async -> Manga? {
         let first = await target.search(title).filter { $0.path != excludingPath }
-        if let hit = TitleMatch.best(for: title, in: first) { return hit }
+        if let hit = exactComicMatch(title, candidates: first) { return hit }
         let cleaned = TitleMatch.clean(title)
         guard cleaned != title.lowercased(), cleaned.count >= 2 else { return nil }
-        return TitleMatch.best(for: title, in: await target.search(cleaned).filter { $0.path != excludingPath })
+        return exactComicMatch(title, candidates: await target.search(cleaned).filter { $0.path != excludingPath })
+    }
+
+    // Never automatically choose a different publication year or ambiguous edition.
+    nonisolated static func exactComicMatch(_ title: String, candidates: [Manga]) -> Manga? {
+        func year(_ value: String) -> String? {
+            value.range(of: #"\b(?:19|20)\d{2}\b"#, options: .regularExpression).map { String(value[$0]) }
+        }
+        let matches = candidates.filter {
+            TitleMatch.clean($0.title) == TitleMatch.clean(title) && year($0.title) == year(title)
+        }
+        return matches.count == 1 ? matches.first : nil
     }
 
     nonisolated static func latest(_ chapters: [Chapter]) -> Double {
@@ -266,6 +278,7 @@ final class MassMigration {
         var summary = Summary()
         let options = options
         for item in items {
+            if Task.isCancelled { break }
             guard case .found(let match, _, let chapters) = item.state, !item.migrated else { continue }
             let old = item.old
             do {
