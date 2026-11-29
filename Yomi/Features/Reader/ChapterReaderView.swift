@@ -35,6 +35,7 @@ struct ChapterReaderView: View {
     @State private var errorMessage: String? = nil
     @State private var readerMode: ReaderMode
     @State private var showOverlay = true
+    @State private var guidedView = false
     @State private var currentPage = 0
     /// The overlay's page slider is being dragged (see `WebtoonReaderView.isScrubbing`).
     @State private var isScrubbing = false
@@ -143,6 +144,9 @@ struct ChapterReaderView: View {
                     .multilineTextAlignment(.center)
                     .padding()
             } else if !pages.isEmpty {
+                if guidedView {
+                    GuidedComicReader(pages: pages, currentPage: $currentPage, showOverlay: $showOverlay)
+                } else {
                 switch readerMode {
                 case .horizontalRTL:
                     MangaReaderView(
@@ -204,6 +208,7 @@ struct ChapterReaderView: View {
                         onCrossedIntoNextChapter: { crossIntoPreloadedChapter(atLocalIndex: $0) }
                     )
                 }
+                }
             }
 
             if showFinishedBanner {
@@ -236,6 +241,22 @@ struct ChapterReaderView: View {
                 currentPageURL: pages.indices.contains(currentPage) ? pages[currentPage] : nil,
                 onScrubbingChanged: { isScrubbing = $0 }
             )
+            if showOverlay && !pages.isEmpty && !isLoading {
+                VStack {
+                    Spacer()
+                    Button {
+                        guidedView.toggle()
+                        showOverlay = false
+                    } label: {
+                        Label(guidedView ? "Full Page" : "Guided View", systemImage: "viewfinder")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(12)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 110)
+                }
+            }
         }
         .environment(\.readerCanOpenWebView, sourceURL != nil)
         .onReceive(NotificationCenter.default.publisher(for: PageRetry.openWebViewNote)) { _ in showPageWebView = true }
@@ -309,7 +330,7 @@ struct ChapterReaderView: View {
             if pages.count > 0 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             // #264: the banner is the paged modes' Next button, so it waits for the last page. Continuous modes
             // never show it (their chapter boundary card does the job; tall strip pages made it pop up mid-read).
-            if !isContinuousReaderMode && pages.count > 0 && newPage == pages.count - 1 {
+            if !guidedView && !isContinuousReaderMode && pages.count > 0 && newPage == pages.count - 1 {
                 withMotion(.spring(duration: 0.4)) { showFinishedBanner = true }
             }
             if !AppSettings.shared.isIncognito && pages.count > 0 && newPage >= pages.count - 2 {
