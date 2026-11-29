@@ -136,6 +136,19 @@ enum MangaQueries {
         if changed { markCloudDirty(.manga, key: source.id) }
     }
 
+    /// Cover repair updates only artwork, never source identity or reading state.
+    nonisolated static func repairCover(id: String, expected: URL?, replacement: URL) throws -> Bool {
+        let changed = try appDatabase.write { db in
+            guard var row = try Manga.fetchOne(db, key: id), row.inLibrary,
+                  row.customCoverPath == nil, row.coverURL == expected else { return false }
+            row.coverURL = replacement
+            try row.update(db)
+            return true
+        }
+        if changed { markCloudDirty(.manga, key: id) }
+        return changed
+    }
+
     /// Adds reading time atomically. The reader used to fetch the row, add, and write the whole row back on a
     /// detached task racing the progress save's `touchLastRead` — whichever wrote last won, and lastReadAt could
     /// be restored to NULL (S124).

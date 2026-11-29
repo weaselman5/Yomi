@@ -812,7 +812,11 @@ struct MigrateSourcePickerView: View {
         await withTaskGroup(of: MatchSection?.self) { group in
             for target in sources {
                 group.addTask {
-                    let items = await target.search(query).filter { target.id != oldManga.sourceId || $0.path != oldPath }
+                    var items = await target.search(query).filter { target.id != oldManga.sourceId || $0.path != oldPath }
+                    let cleaned = TitleMatch.clean(query)
+                    if items.isEmpty && cleaned.count >= 2 && cleaned != query.lowercased() {
+                        items = await target.search(cleaned).filter { target.id != oldManga.sourceId || $0.path != oldPath }
+                    }
                     return items.isEmpty ? nil : MatchSection(target: target, matches: items)
                 }
             }

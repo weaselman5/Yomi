@@ -7,6 +7,7 @@ struct LibraryView: View {
     @State private var settings = AppSettings.shared
     @Environment(\.yomiCanvas) private var canvas
     @State private var isSelecting = false
+    @State private var showCoverRepair = false
     @State private var selectedIds: Set<String> = []
     @State private var selectedNovelIds: Set<String> = []
     @State private var showNewCategorySheet = false
@@ -415,6 +416,9 @@ struct LibraryView: View {
             .navigationTitle(isSelecting
                 ? { let total = selectedIds.count + selectedNovelIds.count; return total == 0 ? "Select" : "\(total) selected" }()
                 : "Library")
+            .sheet(isPresented: $showCoverRepair, onDismiss: { Task { await viewModel.loadLibrary() } }) {
+                NavigationStack { PanelPunkCoverRepairView(titles: viewModel.mangas) }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $viewModel.searchText, prompt: "Search library")
             .toolbar {
@@ -486,6 +490,7 @@ struct LibraryView: View {
                                     }
                                 }
                             }
+                            Button("Repair Missing Covers", systemImage: "photo.badge.arrow.down") { showCoverRepair = true }
                             sourceFilterMenu
                             Divider()
                             Button {
@@ -985,4 +990,70 @@ private struct NovelLibraryCoverCell: View {
 
 #Preview {
     LibraryView()
+}
+
+
+// A deliberately bounded, opt-in repair pass. Only missing or expired bridge URLs
+// are candidates; no chapter or source migration is performed.
+private struct PanelPunkCoverRepairView: View {
+    let titles: [Manga]
+    @Environment(\.dismiss) private var dismiss
+    @State private var running = false
+    @State private var finished = false
+    @State private var checked = 0
+    @State private var repaired = 0
+    @State private var total = 0
+    @State private var job: Task<Void, Never>?
+    var body: some View {
+        VStack(spacing: 18) {
+            Text("Repair Missing Covers").font(.title2.bold())
+            Text("Checks titles with missing or expired cover addresses against their installed original source. Your chapters and reading progress stay unchanged.")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary)
+            if running || finished {
+                ProgressView(value: Double(checked), total: Double(max(total, 1)))
+                Text("\(checked) of \(total) checked · \(repaired) repaired")
+                if finished { Text("Unmatched titles were left unchanged.").foregroundStyle(.secondary) }
+            }
+            if running {
+                Button("Stop", role: .cancel) { job?.cancel() }
+            } else if !finished {
+                Button("Start Repair") { job = Task { await repair() } }.buttonStyle(.borderedProminent)
+            } else {
+                Button("Done") { dismiss() }.buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(24)
+        .navigationTitle("Cover Repair")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { job?.cancel(); dismiss() } } }
+        .onDisappear { job?.cancel() }
+    }
+
+    private func repair() async {
+        running = true
+        defer { running = false; finished = true }
+        let candidates = titles.filter {
+            $0.customCoverPath == nil && ($0.coverURL == nil || KeiyoushiCovers.isProxyURL($0.coverURL))
+                && !$0.isLocal
+        }
+        total = candidates.count
+        let sources = await MigrationTarget.available(excluding: nil)
+        for title in candidates {
+            if Task.isCancelled { break }
+            if let target = sources.first(where: { $0.id == title.sourceId }),
+               let match = await MassMigration.find(title.title, on: target, excludingPath: ""),
+               match.path == title.path,
+               let cover = match.coverURL, !KeiyoushiCovers.isProxyURL(cover),
+               !Task.isCancelled {
+                let id = title.id
+                let old = title.coverURL
+                let changed = await Task.detached {
+                    (try? MangaQueries.repairCover(id: id, expected: old, replacement: cover)) ?? false
+                }.value
+                if changed { repaired += 1 }
+            }
+            checked += 1
+            try? await Task.sleep(for: .milliseconds(350))
+        }
+    }
 }

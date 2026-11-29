@@ -105,6 +105,8 @@ struct MangaDetailView: View {
     @State private var scrolledPastHeader = false
     @State private var isAddingSource = false
     @State private var showMigratePicker = false
+    @State private var recoveryOffered = false
+    @State private var showRecovery = false
     /// E15: library titles that look like the one being added (Mihon's duplicate dialog).
     @State private var duplicates: [(manga: Manga, chapterCount: Int)] = []
     @State private var showDuplicateDialog = false
@@ -403,6 +405,16 @@ struct MangaDetailView: View {
         .task {
             await adoptSavedState()
             await loadChaptersPassingCloudflare()
+            if manga.inLibrary && !SourceStatus.isInstalled(manga) && !recoveryOffered && !Task.isCancelled {
+                recoveryOffered = true
+                showRecovery = true
+            }
+        }
+        .alert("Source unavailable", isPresented: $showRecovery) {
+            Button("Find Another Source") { showMigratePicker = true }
+            Button("Not Now", role: .cancel) {}
+        } message: {
+            Text("Search your installed sources for this comic. Nothing changes until you confirm a match.")
         }
         .task { await loadCategories() }
         .task { computeStorageSize() }
