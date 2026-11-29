@@ -4,7 +4,7 @@ on:
     paths:
       - '.github/workflows/panelpunk-ipa.yml'
       - 'scripts/keiyoushi-poc/setup.sh'
-      - 'Yomi/Features/Reader/TextReaderView.swift'
+      - 'Yomi/Features/Reader/**'
   workflow_dispatch:
 permissions:
   contents: read
