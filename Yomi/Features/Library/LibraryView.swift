@@ -1363,15 +1363,44 @@ struct PanelPunkPaperBackground: View {
         ZStack {
             canvas.bg
             if texture {
-                LinearGradient(colors: [Color(red: 0.70, green: 0.55, blue: 0.35).opacity(scheme == .dark ? 0.025 : 0.065), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
                 Canvas { context, size in
+                    let w = size.width, h = size.height
+                    let dark = scheme == .dark
+                    let red = Color(red: 0.78, green: 0.23, blue: 0.28)
+                    let blue = Color(red: 0.24, green: 0.43, blue: 0.65)
+                    var top = Path()
+                    top.move(to: .zero)
+                    top.addLine(to: CGPoint(x: w, y: 0))
+                    top.addLine(to: CGPoint(x: 0, y: h * 0.38))
+                    top.closeSubpath()
+                    context.fill(top, with: .color(red.opacity(dark ? 0.075 : 0.065)))
+                    var bottom = Path()
+                    bottom.move(to: CGPoint(x: w, y: h))
+                    bottom.addLine(to: CGPoint(x: 0, y: h))
+                    bottom.addLine(to: CGPoint(x: w, y: h * 0.56))
+                    bottom.closeSubpath()
+                    context.fill(bottom, with: .color(blue.opacity(dark ? 0.085 : 0.065)))
                     var dots = Path()
-                    for y in stride(from: CGFloat(4), to: size.height, by: 12) {
-                        for x in stride(from: CGFloat(4), to: size.width, by: 12) {
-                            dots.addEllipse(in: CGRect(x: x, y: y, width: 1.3, height: 1.3))
+                    for y in stride(from: CGFloat(4), to: h, by: 10) {
+                        for x in stride(from: CGFloat(4), to: w, by: 10) {
+                            let topCorner = max(0, 1 - hypot((w-x)/max(w*0.55,1), y/max(h*0.48,1)))
+                            let bottomCorner = max(0, 1 - hypot(x/max(w*0.55,1), (h-y)/max(h*0.48,1)))
+                            let density = max(topCorner, bottomCorner)
+                            if density > 0.02 {
+                                let d = 0.7 + density * 3.1
+                                dots.addEllipse(in: CGRect(x: x-d/2, y: y-d/2, width: d, height: d))
+                            }
                         }
                     }
-                    context.fill(dots, with: .color(canvas.textPrimary.opacity(0.045)))
+                    context.fill(dots, with: .color(canvas.textPrimary.opacity(dark ? 0.09 : 0.085)))
+                    var lines = Path()
+                    for offset in [CGFloat(0), 9] {
+                        lines.move(to: CGPoint(x: 0, y: h*0.38+offset))
+                        lines.addLine(to: CGPoint(x: w, y: offset))
+                        lines.move(to: CGPoint(x: 0, y: h-offset))
+                        lines.addLine(to: CGPoint(x: w, y: h*0.56-offset))
+                    }
+                    context.stroke(lines, with: .color(canvas.textPrimary.opacity(0.045)), lineWidth: 1)
                 }
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
