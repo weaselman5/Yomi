@@ -183,7 +183,11 @@ struct TextReaderView: View {
 
     // MARK: - Body
 
-    var body: some View {
+    // Keep the reader's overlay tree separate from the long chain of
+    // lifecycle and settings modifiers. Swift 6 otherwise struggles to
+    // type-check the entire ViewBuilder in a single expression.
+    @ViewBuilder private var readerContents: some View {
+
         ZStack {
             Color(shownTheme.uiColor)
                 .ignoresSafeArea()
@@ -300,6 +304,10 @@ struct TextReaderView: View {
                 .transition(.opacity)
             }
         }
+    }
+
+    var body: some View {
+        readerContents
         .navigationBarHidden(true)
         .swipeBackEnabled()
         .navigationBarStaysHidden(true)   // #206: opened while a search was active
