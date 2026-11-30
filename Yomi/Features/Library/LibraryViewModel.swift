@@ -33,6 +33,7 @@ final class LibraryViewModel {
     var novels: [Novel] = [] { didSet { rebuildDisplayed() } }
     var unreadCounts: [String: Int] = [:] { didSet { rebuildDisplayed() } }
     var novelUnreadCounts: [String: Int] = [:] { didSet { rebuildDisplayed() } }
+    var libraryAddedDates: [String: Double] = [:]
     var searchText: String = "" { didSet { rebuildDisplayed() } }
     var isLoading: Bool = false
     /// False until the first read of the library finished. Before that the lists are empty only because nothing
@@ -319,9 +320,9 @@ final class LibraryViewModel {
                 let n = try NovelQueries.fetchLibrary()
                 let uc = (try? ChapterQueries.fetchUnreadCountsByManga()) ?? [:]
                 let nuc = (try? NovelQueries.fetchUnreadCountsByNovel()) ?? [:]
-                return (m, n, uc, nuc, nil as String?)
+                return (m, n, uc, nuc, (try? MangaQueries.fetchLibraryAddedDates()) ?? [:], nil as String?)
             } catch {
-                return ([], [], [:], [:], error.localizedDescription)
+                return ([], [], [:], [:], [String: Double](), error.localizedDescription)
             }
         }.value
         // Safe Mode (S179): hidden titles leave every count, filter, shelf and the widget, not just the grid.
@@ -330,7 +331,8 @@ final class LibraryViewModel {
         loadCategories()   // again, now that the library is known (Safe Mode + the per-type counts filter by it)
         unreadCounts = result.2
         novelUnreadCounts = result.3
-        if let err = result.4 { errorMessage = err }
+        libraryAddedDates = result.4
+        if let err = result.5 { errorMessage = err }
         hasLoaded = true
         await Self.writeWidgetData(mangas: mangas, novels: novels)
         isLoading = false

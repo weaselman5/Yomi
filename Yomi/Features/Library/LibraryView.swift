@@ -157,15 +157,37 @@ struct LibraryView: View {
                         VStack(spacing: 0) {
                             typeSwitch
                             categoryTabBar
-                            if !isSelecting { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels) }
-                            if !isSelecting && showsManga && viewModel.searchText.isEmpty {
+                            if !isSelecting && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels) }
+                            if !isSelecting && showsManga && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil {
+                                let dates = viewModel.libraryAddedDates
+                                let recent = Array(shownManga.filter { dates[$0.id] != nil }.sorted {
+                                    (dates[$0.id] ?? 0) > (dates[$1.id] ?? 0)
+                                }.prefix(20))
+                                if !recent.isEmpty {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text("Recently Added").font(.title2.bold())
+                                            .padding(.horizontal, YomiTokens.Layout.screenMargin)
+                                        ScrollView(.horizontal, showsIndicators: false) {
+                                            LazyHStack(alignment: .top, spacing: 12) {
+                                                ForEach(recent) { manga in
+                                                    NavigationLink(destination: MangaDetailView(manga: manga)) {
+                                                        VStack(alignment: .leading, spacing: 4) {
+                                                            CoverImage(url: manga.coverURL)
+                                                                .frame(width: 105, height: 156)
+                                                                .clipped()
+                                                            Text(manga.title).font(.caption).lineLimit(2)
+                                                        }.frame(width: 105, alignment: .leading)
+                                                    }.buttonStyle(.plain)
+                                                }
+                                            }.padding(.horizontal, YomiTokens.Layout.screenMargin)
+                                        }
+                                    }.padding(.vertical, 10)
+                                }
                                 PanelPunkInlineCollections(titles: viewModel.mangas)
                             }
                             if !shownManga.isEmpty {
                                 // Show "Manga" header only when novels are also present
-                                if !shownNovels.isEmpty {
-                                    LibrarySectionHeader(title: "Manga", count: shownManga.count)
-                                }
+                                LibrarySectionHeader(title: viewModel.selectedCategoryId == nil && viewModel.searchText.isEmpty ? "All Comics" : "Comics", count: shownManga.count)
                                 if settings.libraryDisplayMode == "list" {
                                     LazyVStack(spacing: 0) {
                                         ForEach(shownManga) { manga in
@@ -511,7 +533,7 @@ struct LibraryView: View {
                                 }
                             }
                         } label: {
-                            let active = viewModel.sortOrder != .lastRead || viewModel.statusFilter != nil
+                            let active = viewModel.sortOrder != .alphabetical || viewModel.statusFilter != nil
                                 || viewModel.sourceFilterActive
                             Image(systemName: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         }

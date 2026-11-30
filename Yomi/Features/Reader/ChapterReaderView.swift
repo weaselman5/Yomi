@@ -46,6 +46,8 @@ struct ChapterReaderView: View {
     @State private var showSourceSheet = false
     /// A failed page's "Open in WebView" (A7): the chapter's page in the verify sheet, then every failed page retries.
     @State private var showPageWebView = false
+    @State private var failedImageHost: String? = nil
+    @State private var showFailureDetails = false
     @State private var showFinishedBanner = false
     @State private var didMarkCurrentChapterRead = false
     @State private var toastMessage: String? = nil
@@ -334,7 +336,12 @@ struct ChapterReaderView: View {
         }
         .onChange(of: pages) { prefetchAhead() }
         .onReceive(NotificationCenter.default.publisher(for: PageRetry.pageFailed)) { note in
-            if let url = note.object as? String { refreshCachedList(afterFailing: url) }
+            if let url = note.object as? String {
+                if pages.contains(url) {
+                    failedImageHost = URL(string: url)?.host() ?? "Unavailable"
+                }
+                refreshCachedList(afterFailing: url)
+            }
         }
         .onChange(of: nextPreload?.pages ?? []) { prefetchAhead() }
         .onChange(of: currentPage) { _, newPage in
@@ -398,6 +405,37 @@ struct ChapterReaderView: View {
                     bridge?.clearCFBlock()
                     PageRetry.retryAll()
                 }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if failedImageHost != nil && showOverlay {
+                Button {
+                    showFailureDetails = true
+                } label: {
+                    Label("Page diagnostics", systemImage: "exclamationmark.triangle")
+                        .font(.caption).padding(10)
+                        .background(.regularMaterial, in: Capsule())
+                }.padding(.top, 64).padding(.trailing, 12)
+            }
+        }
+        .sheet(isPresented: $showFailureDetails) {
+            NavigationStack {
+                Form {
+                    Section("Failed page") {
+                        LabeledContent("Image host", value: failedImageHost ?? "Unknown")
+                        LabeledContent("Source host", value: sourceURL?.host() ?? "Unknown")
+                        LabeledContent("Page count", value: String(pages.count))
+                        Text("The image loader reported a failure. HTTP status and response type are not yet captured.")
+                    }
+                    Section("Recovery") {
+                        Button("Retry pages") { PageRetry.retryAll(); showFailureDetails = false }
+                        Button("Return to comic details") { showFailureDetails = false; dismiss() }
+                    }
+                }
+                .navigationTitle("Reader Diagnostics")
+                .toolbar { ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showFailureDetails = false }
+                } }
             }
         }
         .sheet(isPresented: $showPageWebView) {

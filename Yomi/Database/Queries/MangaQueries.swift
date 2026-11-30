@@ -29,6 +29,18 @@ enum MangaQueries {
         }
     }
 
+    nonisolated static func fetchLibraryAddedDates() throws -> [String: Double] {
+        try appDatabase.read { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT id, libraryAddedAt FROM manga WHERE inLibrary = 1 AND libraryAddedAt IS NOT NULL")
+            var dates: [String: Double] = [:]
+            for row in rows {
+                let id: String = row["id"]
+                dates[id] = row["libraryAddedAt"] as Double
+            }
+            return dates
+        }
+    }
+
     /// Returns manga with lastReadAt != nil, ordered by read date descending
     nonisolated static func fetchHistory() throws -> [Manga] {
         try appDatabase.read { db in

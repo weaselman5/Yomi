@@ -533,6 +533,21 @@ final class DatabaseManager {
             try db.alter(table: "manga") { t in t.add(column: "readerMode", .text) }
         }
 
+        migrator.registerMigration("v35_panelpunk_library_added") { db in
+            try db.alter(table: "manga") { t in t.add(column: "libraryAddedAt", .double) }
+            try db.execute(sql: """
+                CREATE TRIGGER panelpunk_added_insert AFTER INSERT ON manga
+                WHEN NEW.inLibrary = 1 BEGIN
+                    UPDATE manga SET libraryAddedAt = julianday('now') WHERE id = NEW.id;
+                END
+                """)
+            try db.execute(sql: """
+                CREATE TRIGGER panelpunk_added_update AFTER UPDATE OF inLibrary ON manga
+                WHEN NEW.inLibrary = 1 AND OLD.inLibrary = 0 BEGIN
+                    UPDATE manga SET libraryAddedAt = julianday('now') WHERE id = NEW.id;
+                END
+                """)
+        }
         return migrator
     }
 
