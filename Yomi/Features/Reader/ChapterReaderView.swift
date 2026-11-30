@@ -49,6 +49,7 @@ struct ChapterReaderView: View {
     @State private var failedImageHost: String? = nil
     @State private var failureDetails: [String: String] = [:]
     @State private var showFailureDetails = false
+    @State private var showReaderSourcePicker = false
     @State private var showFinishedBanner = false
     @State private var didMarkCurrentChapterRead = false
     @State private var toastMessage: String? = nil
@@ -460,6 +461,7 @@ struct ChapterReaderView: View {
                     }
                     Section("Recovery") {
                         Button("Retry pages") { PageRetry.retryAll(); showFailureDetails = false }
+                        Button("Find Another Source") { showFailureDetails = false; showReaderSourcePicker = true }
                         Button("Return to comic details") { showFailureDetails = false; dismiss() }
                     }
                 }
@@ -468,6 +470,9 @@ struct ChapterReaderView: View {
                     Button("Done") { showFailureDetails = false }
                 } }
             }
+        }
+        .sheet(isPresented: $showReaderSourcePicker) {
+            NavigationStack { MigrateSourcePickerView(oldManga: manga) }
         }
         .sheet(isPresented: $showPageWebView) {
             if let url = sourceURL {

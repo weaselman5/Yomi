@@ -55,6 +55,16 @@ struct MigrationTarget: Identifiable, Hashable, Sendable {
         }
     }
 
+    func diagnosticSearch(_ query: String) async throws -> [Manga] {
+        switch kind {
+        case .js:
+            return await search(query)
+        case .keiyoushi(let mihonId):
+            let page = try await KeiyoushiBridge.shared.search(sourceId: mihonId, query: query, page: 1)
+            return (page.mangas ?? []).map { KeiyoushiMapping.manga(from: $0, sourceId: mihonId) }
+        }
+    }
+
     func chapters(for manga: Manga) async throws -> [Chapter] {
         switch kind {
         case .js(let ext):

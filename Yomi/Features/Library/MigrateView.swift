@@ -595,6 +595,8 @@ struct MigrateSourcePickerView: View {
     @Environment(\.yomiCanvas) private var canvas
     @State private var query: String
     @State private var sections: [MatchSection] = []
+    @State private var searchedQuery = ""
+    @State private var remembered: [String: [Manga]] = [:]
     @State private var pendingCount = 0
     @State private var isSearching = false
     @State private var searchGeneration = 0
@@ -608,6 +610,8 @@ struct MigrateSourcePickerView: View {
     struct MatchSection: Identifiable {
         let target: MigrationTarget
         let matches: [Manga]
+        var issue: String? = nil
+        var cached = false
         var id: String { target.id }
     }
 
@@ -704,12 +708,19 @@ struct MigrateSourcePickerView: View {
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(canvas.textPrimary)
                             Spacer()
-                            Text("\(section.matches.count) match\(section.matches.count == 1 ? "" : "es")")
+                            Text(section.cached ? "Previous results" : section.matches.isEmpty ? (section.issue ?? "No results returned") : "\(section.matches.count) match\(section.matches.count == 1 ? "" : "es")")
                                 .font(.footnote)
                                 .foregroundStyle(canvas.textSecondary)
                         }
                         .padding(.horizontal, 16)
 
+                        if let issue = section.issue {
+                            Text(issue).font(.caption).foregroundStyle(canvas.textSecondary).padding(.horizontal, 16)
+                        }
+                        if section.matches.isEmpty || section.cached {
+                            Button("Retry source") { retrySource(section.target) }
+                                .font(.footnote).padding(.horizontal, 16).disabled(isSearching)
+                        }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(alignment: .top, spacing: 12) {
                                 ForEach(section.matches) { match in
@@ -795,6 +806,8 @@ struct MigrateSourcePickerView: View {
     private func runSearch() {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard trimmed.count >= 2 else { return }
+        if searchedQuery != trimmed { remembered = [:] }
+        searchedQuery = trimmed
         sections = []
         searchGeneration += 1
         let generation = searchGeneration
@@ -809,24 +822,61 @@ struct MigrateSourcePickerView: View {
         pendingCount = sources.count
         let oldPath = oldManga.path
 
-        await withTaskGroup(of: MatchSection?.self) { group in
+        await withTaskGroup(of: MatchSection.self) { group in
             for target in sources {
                 group.addTask {
-                    var items = await target.search(query).filter { target.id != oldManga.sourceId || $0.path != oldPath }
-                    let cleaned = TitleMatch.clean(query)
-                    if items.isEmpty && cleaned.count >= 2 && cleaned != query.lowercased() {
-                        items = await target.search(cleaned).filter { target.id != oldManga.sourceId || $0.path != oldPath }
-                    }
-                    return items.isEmpty ? nil : MatchSection(target: target, matches: items)
+                    await Self.searchSection(target, query: query, oldSource: oldManga.sourceId, oldPath: oldPath)
                 }
             }
             for await result in group {
                 guard generation == searchGeneration else { continue }
                 pendingCount = max(0, pendingCount - 1)
-                if let section = result { sections.append(section) }
+                accept(result)
             }
         }
         if generation == searchGeneration { isSearching = false }
+    }
+
+    private nonisolated static func searchSection(_ target: MigrationTarget, query: String, oldSource: String, oldPath: String) async -> MatchSection {
+        do {
+            var items = try await target.diagnosticSearch(query).filter { target.id != oldSource || $0.path != oldPath }
+            let cleaned = TitleMatch.clean(query)
+            if items.isEmpty && cleaned.count >= 2 && cleaned != query.lowercased() {
+                items = try await target.diagnosticSearch(cleaned).filter { target.id != oldSource || $0.path != oldPath }
+            }
+            return MatchSection(target: target, matches: items)
+        } catch {
+            let e = error as NSError
+            return MatchSection(target: target, matches: [], issue: "Search failed (\(e.domain), \(e.code)). Check the source in Browse.")
+        }
+    }
+
+    private func accept(_ result: MatchSection) {
+        var section = result
+        if !result.matches.isEmpty {
+            remembered[result.id] = result.matches
+        } else if let previous = remembered[result.id], !previous.isEmpty {
+            section.cached = true
+            section = MatchSection(target: result.target, matches: previous, issue: result.issue ?? "No current results returned; showing earlier matches.", cached: true)
+        }
+        sections.removeAll { $0.id == result.id }
+        sections.append(section)
+        sections.sort {
+            if $0.matches.isEmpty != $1.matches.isEmpty { return !$0.matches.isEmpty }
+            return $0.target.name.localizedCaseInsensitiveCompare($1.target.name) == .orderedAscending
+        }
+    }
+
+    private func retrySource(_ target: MigrationTarget) {
+        let generation = searchGeneration
+        let q = searchedQuery
+        isSearching = true
+        Task {
+            let result = await Self.searchSection(target, query: q, oldSource: oldManga.sourceId, oldPath: oldManga.path)
+            guard generation == searchGeneration else { return }
+            accept(result)
+            isSearching = false
+        }
     }
 
     // MARK: - Confirm

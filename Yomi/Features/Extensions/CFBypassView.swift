@@ -21,6 +21,7 @@ struct CFBypassView: View {
     @State private var committed = false
     @State private var bypassed: [String] = []
     @State private var browserStatus = "Waiting for page"
+    @State private var browserEvents: [String] = []
     /// The page's web view, for saving its localStorage/sessionStorage to the plugin when the sheet closes.
     @State private var webBox = WebViewBox()
 
@@ -44,12 +45,19 @@ struct CFBypassView: View {
                 }
                 Text(browserStatus).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                Button("Copy Browser Diagnostics") {
+                    UIPasteboard.general.string = browserEvents.joined(separator: "\n")
+                }.font(.caption).padding(.bottom, 8)
                 CFWebViewRepresentable(
                     urlText:   $urlText,
                     committed: $committed,
                     cookieJar: cookieJar,
                     webBox: webBox,
-                    onStatus: { browserStatus = $0 },
+                    onStatus: { event in
+                        browserStatus = event
+                        browserEvents.append(event)
+                        if browserEvents.count > 100 { browserEvents.removeFirst() }
+                    },
                     onBypassed: { host in
                         bypassed.append(host)
                     }
@@ -282,6 +290,7 @@ private struct CFWebViewRepresentable: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             onStatus("Page loaded — source access not yet confirmed")
+            if let title = webView.title { onStatus("Page title: " + String(title.prefix(160))) }
             startPolling(webView: webView)
         }
 
@@ -293,6 +302,14 @@ private struct CFWebViewRepresentable: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             let e = error as NSError
             onStatus("Browser error: \(e.domain) (\(e.code))")
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            if navigationResponse.isForMainFrame, let response = navigationResponse.response as? HTTPURLResponse {
+                onStatus("HTTP \(response.statusCode) — \(response.url?.host() ?? "Unknown")")
+            }
+            decisionHandler(.allow)
         }
 
         // Start (or restart) polling for cf_clearance cookies after every page load.
