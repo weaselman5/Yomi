@@ -200,7 +200,7 @@ private struct CFWebViewRepresentable: UIViewRepresentable {
     func updateUIView(_ wv: WKWebView, context: Context) {
         guard context.coordinator.lastCommit != committed else { return }
         context.coordinator.lastCommit = committed
-        navigate(wv)
+        navigate(wv, coordinator: context.coordinator)
     }
 
     func makeCoordinator() -> Coordinator {
