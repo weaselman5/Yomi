@@ -1,5 +1,10 @@
 name: PanelPunk IPA
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/panelpunk-ipa.yml'
+      - 'Yomi/Features/Extensions/CFBypassView.swift'
   workflow_dispatch:
 permissions:
   contents: read
