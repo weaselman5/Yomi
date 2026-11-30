@@ -152,6 +152,30 @@ private enum PanelPunkWebProtection {
         return config
     }
 
+    // Compile before navigation so advertising scripts cannot run during initial page load.
+    @MainActor
+    static func prepare(_ webView: WKWebView, url: URL) async -> Bool {
+        guard let host = url.host()?.lowercased(),
+              ["comichubfree.com", "xoxocomic.com", "xoxocomics.com"].contains(where: { sameSite(host, $0) })
+        else { return true }
+        let rules = """
+        [
+          {"trigger":{"url-filter":".*","load-type":["third-party"],"resource-type":["script","media","popup"]},"action":{"type":"block"}},
+          {"trigger":{"url-filter":"^https://challenges[.]cloudflare[.]com/"},"action":{"type":"ignore-previous-rules"}}
+        ]
+        """
+        do {
+            let list = try await WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: "panelpunk-source-protection-v1", encodedContentRuleList: rules)
+            webView.configuration.userContentController.removeAllContentRuleLists()
+            webView.configuration.userContentController.add(list)
+            return true
+        } catch {
+            print("PanelPunk content filter failed: \(error)")
+            return false
+        }
+    }
+
     static func allows(_ action: WKNavigationAction, host: String?) -> Bool {
         guard let url = action.request.url,
               let scheme = url.scheme?.lowercased(),
@@ -212,7 +236,12 @@ private struct CFWebViewRepresentable: UIViewRepresentable {
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), let host = url.host() else { return }
         coordinator.allowedHost = host
-        wv.load(URLRequest(url: url))
+        wv.stopLoading()
+        Task { @MainActor in
+            guard await PanelPunkWebProtection.prepare(wv, url: url),
+                  coordinator.allowedHost == host else { return }
+            wv.load(URLRequest(url: url))
+        }
     }
 
     // MARK: Coordinator
@@ -254,7 +283,8 @@ private struct CFWebViewRepresentable: UIViewRepresentable {
                     for cookie in cookies where CFBypassConstants.clearanceCookieNames.contains(cookie.name) {
                         let raw    = cookie.domain
                         let domain = raw.hasPrefix(".") ? String(raw.dropFirst()) : raw
-                        guard !self.bypassed.contains(domain) else { continue }
+                        guard PanelPunkWebProtection.sameSite(domain, self.allowedHost),
+                              !self.bypassed.contains(domain) else { continue }
                         self.bypassed.insert(domain)
 
                         // Copy all cookies for this domain to the plugin's jar and the shared store.
@@ -344,6 +374,7 @@ private final class AutoBypassHelper: NSObject, WKNavigationDelegate {
         wv.navigationDelegate = self
         webView = wv
         self.url = url
+        guard await PanelPunkWebProtection.prepare(wv, url: url) else { return false }
         window.addSubview(wv)
         wv.load(URLRequest(url: url))
 
