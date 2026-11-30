@@ -443,6 +443,21 @@ struct ChapterReaderView: View {
                             Text("No HTTP response status was supplied by the image loader.")
                         }
                     }
+                    Section("Share diagnostics") {
+                        Button {
+                            let fields = [
+                                "Image host: " + (failedImageHost ?? "Unknown"),
+                                "Source host: " + (sourceURL?.host() ?? "Unknown"),
+                                "Page count: " + String(pages.count)
+                            ] + failureDetails.keys.sorted().map { key in
+                                key + ": " + (failureDetails[key] ?? "Unknown")
+                            }
+                            UIPasteboard.general.string = fields.joined(separator: "\n")
+                        } label: {
+                            Label("Copy Diagnostics", systemImage: "doc.on.doc")
+                        }
+                        Text("Review paths before sharing; query strings and URL credentials are omitted. The response body is not captured.")
+                    }
                     Section("Recovery") {
                         Button("Retry pages") { PageRetry.retryAll(); showFailureDetails = false }
                         Button("Return to comic details") { showFailureDetails = false; dismiss() }

@@ -473,6 +473,7 @@ enum PageRetry {
     // Report the original loader error, without making another network request or exposing URLs with tokens.
     static func report(_ error: Error, url: String) {
         var details = ["Error code": String((error as NSError).code), "Error domain": (error as NSError).domain]
+        if let path = URLComponents(string: url)?.percentEncodedPath { details["Requested path"] = path }
         if let kf = error as? KingfisherError {
             switch kf {
             case .responseError(let reason):
@@ -481,6 +482,7 @@ enum PageRetry {
                     details["HTTP status"] = String(response.statusCode)
                     details["Content type"] = response.mimeType ?? "Unknown"
                     details["Response host"] = response.url?.host() ?? "Unknown"
+                    details["Response path"] = response.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath } ?? "Unknown"
                 case .URLSessionError(let underlying):
                     let e = underlying as NSError
                     details["Network error"] = "\(e.domain) (\(e.code))"
