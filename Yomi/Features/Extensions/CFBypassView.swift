@@ -165,14 +165,17 @@ private enum PanelPunkWebProtection {
         ]
         """
         do {
-            let list = try await WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "panelpunk-source-protection-v1", encodedContentRuleList: rules)
+            guard let list = try await WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: "panelpunk-source-protection-v1", encodedContentRuleList: rules) else {
+                print("PanelPunk content filter returned no rule list; loading without filter")
+                return true
+            }
             webView.configuration.userContentController.removeAllContentRuleLists()
             webView.configuration.userContentController.add(list)
             return true
         } catch {
-            print("PanelPunk content filter failed: \(error)")
-            return false
+            print("PanelPunk content filter failed: \(error); loading without filter")
+            return true
         }
     }
 
