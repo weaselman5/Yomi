@@ -45,6 +45,9 @@ struct CFBypassView: View {
                 }
                 Text(browserStatus).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                Button("Open in Safari") {
+                    if let url = URL(string: initialURL), ["http", "https"].contains(url.scheme?.lowercased() ?? "") { UIApplication.shared.open(url) }
+                }.font(.caption).padding(.bottom, 8)
                 Button("Copy Browser Diagnostics") {
                     UIPasteboard.general.string = browserEvents.joined(separator: "\n")
                 }.font(.caption).padding(.bottom, 8)
@@ -283,7 +286,8 @@ private struct CFWebViewRepresentable: UIViewRepresentable {
             let allowed = PanelPunkWebProtection.allows(navigationAction, host: allowedHost)
             if !allowed {
                 let host = navigationAction.request.url?.host() ?? navigationAction.request.url?.scheme ?? "Unknown"
-                onStatus("Navigation blocked: \(host)")
+                let frame = navigationAction.targetFrame.map { $0.isMainFrame ? "main frame" : "subframe" } ?? "new window"
+                onStatus("Navigation blocked: \(host) (\(frame))")
             }
             decisionHandler(allowed ? .allow : .cancel)
         }

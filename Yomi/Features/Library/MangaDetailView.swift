@@ -276,6 +276,9 @@ struct MangaDetailView: View {
 
     // MARK: - Body
 
+    @State private var showPanelPunkActions = false
+    @State private var showPanelPunkLinks = false
+
     var body: some View {
         List {
             headerSection
@@ -544,7 +547,13 @@ struct MangaDetailView: View {
             .glassChip()
             .accessibilityLabel(manga.inLibrary ? "Remove from library" : "Add to library")
 
-            Menu {
+            Button { showPanelPunkActions = true } label: {
+                Image(systemName: "ellipsis").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("More")
+            .popover(isPresented: $showPanelPunkActions) {
+                VStack(alignment: .leading, spacing: 12) {
                 if manga.inLibrary {
                     Picker(selection: Binding(
                         get: { manga.readingStatus },
@@ -560,6 +569,7 @@ struct MangaDetailView: View {
                 }
 
                 Button {
+                    showPanelPunkActions = false
                     showCategorySheet = true
                 } label: {
                     Label("Edit categories", systemImage: "tag")
@@ -567,6 +577,7 @@ struct MangaDetailView: View {
                 .disabled(!manga.inLibrary)
 
                 Button {
+                    showPanelPunkActions = false
                     notesText = manga.notes ?? ""
                     showNotesSheet = true
                 } label: {
@@ -574,6 +585,7 @@ struct MangaDetailView: View {
                 }
 
                 Button {
+                    showPanelPunkActions = false
                     showCoverPicker = true
                 } label: {
                     Label("Change cover", systemImage: "photo")
@@ -582,13 +594,15 @@ struct MangaDetailView: View {
                 if !manga.isLocal {
                     // Tachimanga parity (S149): migrate / copy one title from its own page.
                     Button {
-                        showMigratePicker = true
+                        showPanelPunkActions = false
+                    showMigratePicker = true
                     } label: {
                         Label("Migrate", systemImage: "arrow.left.arrow.right")
                     }
                 }
 
                 Button {
+                    showPanelPunkActions = false
                     withMotion(.spring(duration: 0.2)) {
                         isSelectingChapters = true
                         selectedChapterIds = []
@@ -601,21 +615,25 @@ struct MangaDetailView: View {
                 if !chapters.isEmpty {
                     Divider()
                     Button {
-                        confirmMarkAll = true
+                        showPanelPunkActions = false
+                    confirmMarkAll = true
                     } label: {
                         Label("Mark all as read", systemImage: "checkmark.circle.fill")
                     }
                     Button {
-                        confirmMarkAll = false
+                        showPanelPunkActions = false
+                    confirmMarkAll = false
                     } label: {
                         Label("Mark all as unread", systemImage: "circle")
                     }
                 }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .accessibilityLabel("More")
+                Button("Alternate website links") { showPanelPunkActions = false; showPanelPunkLinks = true }
+                Button("Close") { showPanelPunkActions = false }
+                }.padding(20).frame(minWidth: 260).buttonStyle(.plain)
             }
-            .glassChip()
+            .sheet(isPresented: $showPanelPunkLinks) {
+                NavigationStack { PanelPunkWebLinksView(storageKey: "panelpunk.webLinks." + manga.id) }
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

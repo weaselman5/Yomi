@@ -708,14 +708,14 @@ struct MigrateSourcePickerView: View {
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(canvas.textPrimary)
                             Spacer()
-                            Text(section.cached ? "Previous results" : section.matches.isEmpty ? (section.issue ?? "No results returned") : "\(section.matches.count) match\(section.matches.count == 1 ? "" : "es")")
+                            Text(section.cached ? "Previous results" : section.matches.isEmpty ? (section.issue == nil ? "No results returned" : "Search failed") : "\(section.matches.count) match\(section.matches.count == 1 ? "" : "es")")
                                 .font(.footnote)
                                 .foregroundStyle(canvas.textSecondary)
                         }
                         .padding(.horizontal, 16)
 
                         if let issue = section.issue {
-                            Text(issue).font(.caption).foregroundStyle(canvas.textSecondary).padding(.horizontal, 16)
+                            Text(issue).font(.footnote).foregroundStyle(canvas.textPrimary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16)
                         }
                         if section.matches.isEmpty || section.cached {
                             Button("Retry source") { retrySource(section.target) }
@@ -847,7 +847,7 @@ struct MigrateSourcePickerView: View {
             return MatchSection(target: target, matches: items)
         } catch {
             let e = error as NSError
-            return MatchSection(target: target, matches: [], issue: "Search failed (\(e.domain), \(e.code)). Check the source in Browse.")
+            return MatchSection(target: target, matches: [], issue: "Search failed (\(e.domain), \(e.code)): " + String(error.localizedDescription.prefix(500)))
         }
     }
 

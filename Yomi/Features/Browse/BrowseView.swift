@@ -34,6 +34,7 @@ struct BrowseView: View {
     enum BrowseTab: String, CaseIterable {
         case sources = "Sources"
         case collections = "Explore"
+        case web = "Web Sources"
         case extensions = "Extensions"
         case migrate = "Migrate"
     }
@@ -48,6 +49,7 @@ struct BrowseView: View {
                 switch tab {
                 case .sources: sourcesTab
                 case .collections: PanelPunkBrowseCollections()
+                case .web: PanelPunkWebLinksView(storageKey: "panelpunk.webSources")
                 case .extensions: PluginsView(embedded: true)
                 case .migrate: MigrateView(embedded: true)
                 }
@@ -1669,4 +1671,50 @@ private struct PanelPunkBrowseCollections: View {
             titles = await Task.detached { (try? MangaQueries.fetchLibrary()) ?? [] }.value
         }
     }
+}
+
+
+// User-managed bookmarks only; open ordinary web pages in the system browser.
+struct PanelPunkWebLinksView: View {
+    let storageKey: String
+    @State private var links: [String] = []
+    @State private var draft = ""
+    @Environment(\.openURL) private var openURL
+
+    private var validURL: URL? {
+        guard let url = URL(string: draft.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host() != nil,
+              url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+
+    var body: some View {
+        List {
+            Section("Add website") {
+                TextField("https://example.com", text: $draft)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Save link") {
+                    guard let url = validURL else { return }
+                    if !links.contains(url.absoluteString) { links.append(url.absoluteString); save() }
+                    draft = ""
+                }.disabled(validURL == nil)
+            }
+            Section("Saved links") {
+                ForEach(links, id: \.self) { link in
+                    Button {
+                        if let url = URL(string: link) { openURL(url) }
+                    } label: {
+                        Label(link, systemImage: "safari").lineLimit(2)
+                    }
+                }.onDelete { offsets in links.remove(atOffsets: offsets); save() }
+            }
+            Section {
+                Text("Links open in your browser. They do not migrate comics or change reading progress.").font(.footnote)
+            }
+        }
+        .navigationTitle("Web Sources")
+        .onAppear { links = UserDefaults.standard.stringArray(forKey: storageKey) ?? [] }
+    }
+
+    private func save() { UserDefaults.standard.set(links, forKey: storageKey) }
 }
