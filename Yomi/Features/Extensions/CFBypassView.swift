@@ -142,6 +142,37 @@ struct CFBypassView: View {
     }
 }
 
+// Restrict source browsers to web URLs, same-site navigation and explicit address-bar loads.
+private enum PanelPunkWebProtection {
+    static func configuration() -> WKWebViewConfiguration {
+        let config = WKWebViewConfiguration()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        config.allowsInlineMediaPlayback = false
+        return config
+    }
+
+    static func allows(_ action: WKNavigationAction, host: String?) -> Bool {
+        guard let url = action.request.url,
+              let scheme = url.scheme?.lowercased(),
+              ["https", "http"].contains(scheme),
+              let destination = url.host()?.lowercased(),
+              let frame = action.targetFrame else { return false }
+        guard frame.isMainFrame else {
+            // Keep challenge frames available; reject other third-party frame navigations.
+            return sameSite(destination, host) || destination == "challenges.cloudflare.com"
+        }
+        return sameSite(destination, host)
+    }
+
+    static func sameSite(_ destination: String, _ host: String?) -> Bool {
+        guard let host = host?.lowercased() else { return false }
+        let a = destination.hasPrefix("www.") ? String(destination.dropFirst(4)) : destination
+        let b = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return a == b || a.hasSuffix("." + b)
+    }
+}
+
 // MARK: - CFWebViewRepresentable
 
 /// Lets the sheet reach its web view (to read the page's web storage on close).
@@ -157,12 +188,12 @@ private struct CFWebViewRepresentable: UIViewRepresentable {
     var onBypassed: (String) -> Void
 
     func makeUIView(context: Context) -> WKWebView {
-        let wv = WKWebView()
+        let wv = WKWebView(frame: .zero, configuration: PanelPunkWebProtection.configuration())
         wv.customUserAgent = CFBypassConstants.userAgent
         wv.navigationDelegate = context.coordinator
         context.coordinator.webView = wv
         webBox.webView = wv
-        navigate(wv)
+        navigate(wv, coordinator: context.coordinator)
         return wv
     }
 
@@ -176,9 +207,11 @@ private struct CFWebViewRepresentable: UIViewRepresentable {
         Coordinator(cookieJar: cookieJar, onBypassed: onBypassed)
     }
 
-    private func navigate(_ wv: WKWebView) {
+    private func navigate(_ wv: WKWebView, coordinator: Coordinator) {
         let trimmed = urlText.trimmingCharacters(in: .whitespaces)
-        guard let url = URL(string: trimmed), url.scheme != nil else { return }
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), let host = url.host() else { return }
+        coordinator.allowedHost = host
         wv.load(URLRequest(url: url))
     }
 
@@ -189,12 +222,18 @@ private struct CFWebViewRepresentable: UIViewRepresentable {
         let cookieJar: PluginCookieJar?
         var onBypassed: (String) -> Void
         var lastCommit = false
+        var allowedHost: String?
         private var pollTimer: Timer?
         private var bypassed = Set<String>()
 
         init(cookieJar: PluginCookieJar?, onBypassed: @escaping (String) -> Void) {
             self.cookieJar = cookieJar
             self.onBypassed = onBypassed
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(PanelPunkWebProtection.allows(navigationAction, host: allowedHost) ? .allow : .cancel)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -299,7 +338,7 @@ private final class AutoBypassHelper: NSObject, WKNavigationDelegate {
         let screenBounds = windowScene?.screen.bounds ?? window.bounds
         let frame = CGRect(x: 0, y: screenBounds.height + 1,
                            width: screenBounds.width, height: screenBounds.height)
-        let wv = WKWebView(frame: frame)
+        let wv = WKWebView(frame: frame, configuration: PanelPunkWebProtection.configuration())
         // UA must match CFBypassConstants.userAgent — cf_clearance is bound to the UA that solved the challenge.
         wv.customUserAgent = CFBypassConstants.userAgent
         wv.navigationDelegate = self
@@ -319,6 +358,11 @@ private final class AutoBypassHelper: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         startPolling(webView: webView)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(PanelPunkWebProtection.allows(navigationAction, host: url?.host()) ? .allow : .cancel)
     }
 
     // Also restart polling on server redirects (CF sometimes redirects before didFinish).
