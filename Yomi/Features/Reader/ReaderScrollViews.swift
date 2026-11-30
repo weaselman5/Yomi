@@ -468,6 +468,35 @@ struct ContinuousHorizontalReaderView: View {
 enum PageRetry {
     /// Posted with the page URL on a page's first failure; the reader refetches the list if it came from the cache.
     static let pageFailed = Notification.Name("YomiReaderPageFailed")
+    static let diagnosticNote = Notification.Name("PanelPunkPageDiagnostic")
+
+    // Report the original loader error, without making another network request or exposing URLs with tokens.
+    static func report(_ error: Error, url: String) {
+        var details = ["Error code": String((error as NSError).code), "Error domain": (error as NSError).domain]
+        if let kf = error as? KingfisherError {
+            switch kf {
+            case .responseError(let reason):
+                switch reason {
+                case .invalidHTTPStatusCode(let response):
+                    details["HTTP status"] = String(response.statusCode)
+                    details["Content type"] = response.mimeType ?? "Unknown"
+                    details["Response host"] = response.url?.host() ?? "Unknown"
+                case .URLSessionError(let underlying):
+                    let e = underlying as NSError
+                    details["Network error"] = "\(e.domain) (\(e.code))"
+                default:
+                    details["Failure type"] = "Image response error"
+                }
+            case .processorError:
+                details["Failure type"] = "Image decoding or processing failed"
+            case .requestError:
+                details["Failure type"] = "Image request failed"
+            default:
+                details["Failure type"] = "Image loader error"
+            }
+        }
+        NotificationCenter.default.post(name: diagnosticNote, object: url, userInfo: details)
+    }
     /// Every page showing Retry loads again (A7).
     static let retryAllNote = Notification.Name("YomiReaderRetryAllPages")
     /// A failed page's "Open in WebView" (A7).
@@ -639,6 +668,7 @@ private struct StripPageImage: View {
             pieces = cut ?? [image]
         } catch {
             if Task.isCancelled { return }   // scrolled away; .task starts again when the page comes back
+            PageRetry.report(error, url: url)
             if await PageRetry.shouldRetry(url, attempt: attempt) { attempt += 1 } else { failed = true }
         }
     }

@@ -5,7 +5,7 @@ on:
     paths:
       - '.github/workflows/panelpunk-ipa.yml'
       - 'Yomi/Features/Extensions/CFBypassView.swift'
-      - 'Yomi/Features/Reader/ChapterReaderView.swift'
+      - 'Yomi/Features/Reader/**'
       - 'Yomi/Features/Library/**'
       - 'Yomi/Database/**'
   workflow_dispatch:

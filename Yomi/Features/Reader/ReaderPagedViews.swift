@@ -195,7 +195,8 @@ private struct MangaPageView: View {
                                 measuring = false
                             }
                         }
-                        .onFailure { _ in
+                        .onFailure { error in
+                            PageRetry.report(error, url: url)
                             Task {
                                 if await PageRetry.shouldRetry(url, attempt: attempt) { attempt += 1 } else { loadFailed = true }
                             }
@@ -391,7 +392,7 @@ struct GuidedComicReader: View {
                             }
                         } else { ready = true }
                     }
-                    .onFailure { _ in failed = true }
+                    .onFailure { error in PageRetry.report(error, url: url); failed = true }
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: width, height: height)
