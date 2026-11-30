@@ -42,7 +42,14 @@ final class LibraryViewModel {
     /// The sort of the category being shown — each category keeps its own (S170, Tachimanga v4.1). "All" is the
     /// old global `librarySortOrder`, and the fallback for a category never sorted on its own.
     var sortOrder: SortOrder = {
-        SortOrder(rawValue: UserDefaults.standard.string(forKey: "librarySortOrder") ?? "") ?? .lastRead
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "panelpunkAZDefaultApplied") {
+            defaults.set(true, forKey: "panelpunkAZDefaultApplied")
+            if defaults.string(forKey: "librarySortOrder") == nil || defaults.string(forKey: "librarySortOrder") == SortOrder.lastRead.rawValue {
+                defaults.set(SortOrder.alphabetical.rawValue, forKey: "librarySortOrder")
+            }
+        }
+        return SortOrder(rawValue: defaults.string(forKey: "librarySortOrder") ?? "") ?? .alphabetical
     }() {
         didSet {
             if !isLoadingCategorySort {
@@ -68,7 +75,7 @@ final class LibraryViewModel {
     var categoryHasOwnSort: Bool { selectedCategoryId.map { Self.categorySorts[$0] != nil } ?? false }
 
     private func loadCategorySort() {
-        let global = SortOrder(rawValue: UserDefaults.standard.string(forKey: "librarySortOrder") ?? "") ?? .lastRead
+        let global = SortOrder(rawValue: UserDefaults.standard.string(forKey: "librarySortOrder") ?? "") ?? .alphabetical
         let own = selectedCategoryId.flatMap { Self.categorySorts[$0] }.flatMap(SortOrder.init(rawValue:))
         isLoadingCategorySort = true
         sortOrder = own ?? global
