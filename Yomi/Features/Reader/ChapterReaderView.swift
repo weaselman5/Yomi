@@ -394,7 +394,10 @@ struct ChapterReaderView: View {
         }
         .sheet(isPresented: $showSourceSheet) {
             if let url = sourceURL {
-                DiscussWebSheet(url: url, title: String(localized: "Source"))
+                CFBypassView(initialURL: url.absoluteString, isWebsite: true, cookieJar: bridge?.cookieJar) {
+                    bridge?.clearCFBlock()
+                    PageRetry.retryAll()
+                }
             }
         }
         .sheet(isPresented: $showPageWebView) {
