@@ -246,22 +246,17 @@ final class MassMigration {
     }
 
     nonisolated static func find(_ title: String, on target: MigrationTarget, excludingPath: String) async -> Manga? {
-        let first = await target.search(title).filter { $0.path != excludingPath }
-        if let hit = exactComicMatch(title, candidates: first) { return hit }
-        let cleaned = TitleMatch.clean(title)
-        guard cleaned != title.lowercased(), cleaned.count >= 2 else { return nil }
-        return exactComicMatch(title, candidates: await target.search(cleaned).filter { $0.path != excludingPath })
-    }
-
-    // Never automatically choose a different publication year or ambiguous edition.
-    nonisolated static func exactComicMatch(_ title: String, candidates: [Manga]) -> Manga? {
-        func year(_ value: String) -> String? {
-            value.range(of: #"\b(?:19|20)\d{2}\b"#, options: .regularExpression).map { String(value[$0]) }
+        let lookup = ComicMigrationMatch(title)
+        var candidates: [Manga] = []
+        var seen = Set<String>()
+        for query in lookup.queries {
+            guard !Task.isCancelled else { return nil }
+            let results = await target.search(query)
+            candidates.append(contentsOf: results.filter {
+                $0.path != excludingPath && seen.insert($0.id).inserted
+            })
         }
-        let matches = candidates.filter {
-            TitleMatch.clean($0.title) == TitleMatch.clean(title) && year($0.title) == year(title)
-        }
-        return matches.count == 1 ? matches.first : nil
+        return lookup.bestIndex(in: candidates.map(\.title)).map { candidates[$0] }
     }
 
     nonisolated static func latest(_ chapters: [Chapter]) -> Double {

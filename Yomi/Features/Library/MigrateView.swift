@@ -358,7 +358,7 @@ struct MigrateTargetView: View {
                         Toggle("Tracking", isOn: $options.tracking)
                         Toggle("Remove downloads", isOn: $options.removeDownloads)
                     } header: { CalmSectionHeader("Carry over") } footer: {
-                        Text("PanelPunk searches the selected destination (or all installed sources). Only unambiguous matching titles and publication years are suggested automatically. At the end you choose Copy (the titles stay in the Library from \(sourceName) too) or Migrate (they leave it, but stay saved).")
+                        Text("PanelPunk searches the selected destination (or all installed sources). Matching ignores punctuation and optional year suffixes. When the original title includes a year, the suggestion must match that year. At the end you choose Copy (the titles stay in the Library from \(sourceName) too) or Migrate (they leave it, but stay saved).")
                             .font(.footnote)
                             .foregroundStyle(canvas.textSecondary)
                     }
@@ -836,10 +836,11 @@ struct MigrateSourcePickerView: View {
 
     private nonisolated static func searchSection(_ target: MigrationTarget, query: String, oldSource: String, oldPath: String) async -> MatchSection {
         do {
-            var items = try await target.diagnosticSearch(query).filter { target.id != oldSource || $0.path != oldPath }
-            let cleaned = TitleMatch.clean(query)
-            if items.isEmpty && cleaned.count >= 2 && cleaned != query.lowercased() {
-                items = try await target.diagnosticSearch(cleaned).filter { target.id != oldSource || $0.path != oldPath }
+            var items: [Manga] = []
+            let lookup = ComicMigrationMatch(query)
+            for search in lookup.queries {
+                items = try await target.diagnosticSearch(search).filter { target.id != oldSource || $0.path != oldPath }
+                if !items.isEmpty { break }
             }
             return MatchSection(target: target, matches: items)
         } catch {
