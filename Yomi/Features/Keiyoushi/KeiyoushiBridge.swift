@@ -448,6 +448,9 @@ final class KeiyoushiBridge {
                 continue
             default:
                 let err = try? JSONDecoder().decode(BridgeErrorBody.self, from: reply.data)
+                if err?.code == 429 || reply.status == 429 {
+                    throw KeiyoushiError.bridge("HTTP 429: The source is limiting requests.")
+                }
                 if err?.code == 403 || reply.status == 403, let homeURL {
                     throw KeiyoushiError.bridge("CLOUDFLARE:\(homeURL)")
                 }

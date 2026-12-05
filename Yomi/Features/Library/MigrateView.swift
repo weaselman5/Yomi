@@ -432,7 +432,7 @@ struct MigrationReviewView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
-                .disabled(model.readyCount == 0 || model.isMigrating || model.isSearching)
+                .disabled(model.readyCount == 0 || model.isMigrating || model.isSearching || model.pausedSource != nil)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
             }
@@ -474,7 +474,18 @@ struct MigrationReviewView: View {
                         .disabled(model.isMigrating || item.migrated)
                 }
             } header: {
-                if model.isSearching {
+                if let source = model.pausedSource {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Search paused · \(source)").font(.headline)
+                        Text("The source blocked or limited requests. Matches are kept while this review stays open. Resume once the source is accepting searches again.")
+                            .font(.footnote)
+                            .foregroundStyle(canvas.textSecondary)
+                        Button("Resume Search") { model.start() }
+                            .buttonStyle(.bordered)
+                    }
+                    .textCase(nil)
+                    .padding(.vertical, 8)
+                } else if model.isSearching {
                     HStack(spacing: 8) {
                         ProgressView()
                         Text("Searching \(model.searchedCount) of \(model.items.count)…")

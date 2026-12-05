@@ -170,6 +170,11 @@ final class MassMigration {
     private(set) var isMigrating = false
     private(set) var migratedCount = 0
     var summary: Summary?
+    private(set) var pausedSource: String?
+
+    private struct SourcePause: Error {
+        let name: String
+    }
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
 
@@ -182,32 +187,34 @@ final class MassMigration {
     var searchedCount: Int {
         items.filter { if case .waiting = $0.state { return false }; if case .searching = $0.state { return false }; return true }.count
     }
-    var isSearching: Bool { searchedCount < items.count }
+    var isSearching: Bool { pausedSource == nil && searchedCount < items.count }
     var readyCount: Int { items.filter { if case .found = $0.state { return !$0.migrated }; return false }.count }
 
     // MARK: Search
 
-    /// Two titles at a time; each title asks all its sources at once (like the manual search screen).
+    /// Finish one title before queueing the next. A blocked source stops the batch at the current title.
     func start() {
         guard searchTask == nil else { return }
-        let ids = items.map(\.id)
-        for i in items.indices {
-            items[i].oldLatest = (try? ChapterQueries.fetchAll(mangaId: items[i].id))?.compactMap(\.chapterNumber).max()
+        pausedSource = nil
+        let ids = items.compactMap { item -> String? in
+            if case .waiting = item.state { return item.id }
+            return nil
         }
         searchTask = Task { [weak self] in
-            await withTaskGroup(of: Void.self) { group in
-                var next = 0
-                func addNext() {
-                    guard next < ids.count, let self else { return }
-                    let id = ids[next]
-                    next += 1
-                    group.addTask { await self.search(itemId: id) }
+            guard let self else { return }
+            defer { self.searchTask = nil }
+            for (offset, id) in ids.enumerated() {
+                if offset > 0 {
+                    do { try await Task.sleep(for: .seconds(1)) }
+                    catch { return }
                 }
-                for _ in 0..<2 { addNext() }
-                for await _ in group {
-                    if Task.isCancelled { break }
-                    addNext()
+                guard !Task.isCancelled else { return }
+                if let index = self.index(id) {
+                    self.items[index].oldLatest = (try? ChapterQueries.fetchAll(mangaId: id))?
+                        .compactMap(\.chapterNumber).max()
                 }
+                await self.search(itemId: id)
+                if self.pausedSource != nil { return }
             }
         }
     }
@@ -224,34 +231,63 @@ final class MassMigration {
         let oldSource = items[i].old.sourceId
         let targets = targets
         var hits: [(Int, Manga, [Chapter])] = []
-        await withTaskGroup(of: (Int, Manga, [Chapter])?.self) { group in
-            for (n, target) in targets.enumerated() {
-                group.addTask {
-                    guard !Task.isCancelled, let match = await Self.find(title, on: target, excludingPath: target.id == oldSource ? oldPath : ""),
-                          let chapters = try? await target.chapters(for: match), !chapters.isEmpty else { return nil }
-                    return (n, match, chapters)
+        do {
+            try await withThrowingTaskGroup(of: (Int, Manga, [Chapter])?.self) { group in
+                for (n, target) in targets.enumerated() {
+                    group.addTask {
+                        do {
+                            guard let match = try await Self.findForMigration(
+                                title, on: target, excludingPath: target.id == oldSource ? oldPath : ""
+                            ) else { return nil }
+                            try Task.checkCancellation()
+                            let chapters = try await target.chapters(for: match)
+                            return chapters.isEmpty ? nil : (n, match, chapters)
+                        } catch {
+                            let message = error.localizedDescription
+                            if message.hasPrefix("CLOUDFLARE:") || message.hasPrefix("HTTP 429") {
+                                throw SourcePause(name: target.name)
+                            }
+                            return nil
+                        }
+                    }
                 }
+                for try await hit in group { if let hit { hits.append(hit) } }
             }
-            for await hit in group { if let hit { hits.append(hit) } }
+        } catch {
+            if let i = index(itemId), case .searching = items[i].state { items[i].state = .waiting }
+            if !Task.isCancelled, let pause = error as? SourcePause { pausedSource = pause.name }
+            return
         }
-        if Task.isCancelled { return }
+        guard !Task.isCancelled else {
+            if let i = index(itemId), case .searching = items[i].state { items[i].state = .waiting }
+            return
+        }
         // Highest chapter wins; a tie goes to the source that comes first by name (stable between runs).
         let best = hits.sorted { $0.0 < $1.0 }
             .reduce(nil as (Manga, MigrationTarget, [Chapter])?) { best, hit in
                 if let best, Self.latest(hit.2) <= Self.latest(best.2) { return best }
                 return (hit.1, targets[hit.0], hit.2)
             }
-        guard let i = index(itemId) else { return }
+        guard let i = index(itemId), case .searching = items[i].state else { return }
         items[i].state = best.map { .found(match: $0.0, target: $0.1, chapters: $0.2) } ?? .notFound
     }
 
     nonisolated static func find(_ title: String, on target: MigrationTarget, excludingPath: String) async -> Manga? {
+        try? await findForMigration(title, on: target, excludingPath: excludingPath)
+    }
+
+    private nonisolated static func findForMigration(
+        _ title: String, on target: MigrationTarget, excludingPath: String
+    ) async throws -> Manga? {
         let lookup = ComicMigrationMatch(title)
         var candidates: [Manga] = []
         var seen = Set<String>()
-        for query in lookup.queries {
-            guard !Task.isCancelled else { return nil }
-            let results = await target.search(query)
+        let queries = lookup.queries
+        let fallback = lookup.fallbackQuery
+        for query in queries + (fallback.map { [$0] } ?? []) {
+            if query == fallback, lookup.hasCompatibleTitle(in: candidates.map(\.title)) { break }
+            try Task.checkCancellation()
+            let results = try await target.diagnosticSearch(query)
             candidates.append(contentsOf: results.filter {
                 $0.path != excludingPath && seen.insert($0.id).inserted
             })
