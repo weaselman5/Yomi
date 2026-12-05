@@ -25,6 +25,11 @@ jobs:
           exec > >(tee "$RUNNER_TEMP/runtime.log") 2>&1
           export KEIYOUSHI_POC_WORK="$RUNNER_TEMP/keiyoushi"
           cp Yomi/Config/AppSecrets.swift.template Yomi/Config/AppSecrets.swift
+          # actions/checkout credentials are scoped to the checked-out repository;
+          # Keiyoushi setup clones another public GitHub repository.
+          # Install the GitHub CLI credential helper before that clone.
+          gh auth setup-git
+          git ls-remote https://github.com/1Selxo/M-Extension-Server.git HEAD
           bash scripts/keiyoushi-poc/setup.sh
           bash scripts/keiyoushi-poc/build-runtime-framework.sh
           bash scripts/keiyoushi/stage-vendor.sh
