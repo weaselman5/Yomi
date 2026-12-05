@@ -599,6 +599,7 @@ struct MigrateSourcePickerView: View {
     @State private var pendingCount = 0
     @State private var isSearching = false
     @State private var searchGeneration = 0
+    @State private var verifyingSource: MatchSection?
 
     @State private var chosen: (manga: Manga, target: MigrationTarget)? = nil
     @State private var lastKeptOld = false
@@ -610,6 +611,7 @@ struct MigrateSourcePickerView: View {
         let target: MigrationTarget
         let matches: [Manga]
         var issue: String? = nil
+        var verificationURL: URL? = nil
         var id: String { target.id }
     }
 
@@ -678,6 +680,13 @@ struct MigrateSourcePickerView: View {
                 }
             }
         }
+        .sheet(item: $verifyingSource) { section in
+            if let url = section.verificationURL {
+                CFBypassView(initialURL: url.absoluteString, isWebsite: true) {
+                    retrySource(section.target)
+                }
+            }
+        }
         .overlay {
             if isWorking {
                 ZStack {
@@ -714,6 +723,10 @@ struct MigrateSourcePickerView: View {
 
                         if let issue = section.issue {
                             Text(issue).font(.footnote).foregroundStyle(canvas.textPrimary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16)
+                        }
+                        if section.verificationURL != nil {
+                            Button("Open Source Verification") { verifyingSource = section }
+                                .font(.footnote).padding(.horizontal, 16).disabled(isSearching)
                         }
                         if section.matches.isEmpty {
                             Button("Retry source") { retrySource(section.target) }
@@ -844,6 +857,18 @@ struct MigrateSourcePickerView: View {
             }
             return MatchSection(target: target, matches: items)
         } catch {
+            let message = error.localizedDescription
+            let verificationPrefix = "CLOUDFLARE:"
+            if message.hasPrefix(verificationPrefix),
+               let url = URL(string: String(message.dropFirst(verificationPrefix.count))),
+               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+               url.host != nil {
+                return MatchSection(
+                    target: target, matches: [],
+                    issue: String(localized: "The source blocked this search. Open its verification page, complete any check it shows, then tap Done to retry."),
+                    verificationURL: url
+                )
+            }
             let e = error as NSError
             return MatchSection(target: target, matches: [], issue: "Search failed (\(e.domain), \(e.code)): " + String(error.localizedDescription.prefix(500)))
         }
