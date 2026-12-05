@@ -34,9 +34,12 @@ enum MigrationService {
 
     enum MigrationError: LocalizedError {
         case noChaptersFromNewSource
+        case invalidDestination
 
         var errorDescription: String? {
             switch self {
+            case .invalidDestination:
+                return String(localized: "The selected result and returned chapters have different source identities.")
             case .noChaptersFromNewSource:
                 return String(localized: "The new source returned no chapters. Nothing was changed — your original entry is untouched. The source may be temporarily blocked or unreachable.")
             }
@@ -56,6 +59,14 @@ enum MigrationService {
         options: Options = Options()
     ) throws -> Result {
         guard !newChapters.isEmpty else { throw MigrationError.noChaptersFromNewSource }
+        guard oldManga.id != newManga.id, newChapters.allSatisfy({ chapter in
+            guard chapter.mangaId == newManga.id else { return false }
+            if KeiyoushiMapping.isKeiyoushiSourceId(newManga.sourceId) {
+                return KeiyoushiMapping.chapterRef(from: chapter.path)?.sourceId
+                    == KeiyoushiMapping.mihonSourceId(newManga.sourceId)
+            }
+            return KeiyoushiMapping.chapterRef(from: chapter.path) == nil
+        }) else { throw MigrationError.invalidDestination }
         let coverPath = options.customCover ? copyCustomCover(from: oldManga, to: newManga.id) : nil
 
         var categoryKeys: [String] = []
@@ -64,6 +75,8 @@ enum MigrationService {
             // The target may already be saved (in the Library, or browsed before) — merge into it, never replace.
             let existing = try Manga.fetchOne(db, key: newManga.id)
             var target = existing ?? newManga
+            guard target.sourceId == newManga.sourceId else { throw MigrationError.invalidDestination }
+            target.path = newManga.path
             if let freshCover = newManga.coverURL { target.coverURL = freshCover }
             target.inLibrary = true
             if target.readingStatus == .none { target.readingStatus = oldManga.readingStatus }
@@ -82,6 +95,7 @@ enum MigrationService {
             try target.save(db)
 
             for chapter in newChapters { try chapter.insert(db, onConflict: .ignore) }
+            try ChapterQueries.refreshPaths(newChapters, db: db)
             try CloudSyncManager.applyPendingChapterStates(newChapters, db: db)
 
             if options.categories {
@@ -98,7 +112,9 @@ enum MigrationService {
             let readOld = oldChapters.filter(\.isRead)
             var marked = 0
             if options.chapters {
+                let currentIds = Set(newChapters.map(\.id))
                 let fresh = try Chapter.filter(Column("mangaId") == newManga.id).fetchAll(db)
+                    .filter { currentIds.contains($0.id) }
                 let plan = readStatePlan(old: oldChapters, new: fresh)
                 for update in plan {
                     try db.execute(
@@ -121,9 +137,8 @@ enum MigrationService {
                                arguments: [oldManga.id])
             }
 
-            let newCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM chapter WHERE mangaId = ?",
-                                            arguments: [newManga.id]) ?? 0
-            return Result(readChapters: marked, oldReadChapters: readOld.count, newChapterCount: newCount)
+            return Result(readChapters: marked, oldReadChapters: readOld.count,
+                          newChapterCount: Set(newChapters.map(\.id)).count)
         }
 
         if options.removeDownloads {

@@ -596,7 +596,6 @@ struct MigrateSourcePickerView: View {
     @State private var query: String
     @State private var sections: [MatchSection] = []
     @State private var searchedQuery = ""
-    @State private var remembered: [String: [Manga]] = [:]
     @State private var pendingCount = 0
     @State private var isSearching = false
     @State private var searchGeneration = 0
@@ -611,7 +610,6 @@ struct MigrateSourcePickerView: View {
         let target: MigrationTarget
         let matches: [Manga]
         var issue: String? = nil
-        var cached = false
         var id: String { target.id }
     }
 
@@ -708,7 +706,7 @@ struct MigrateSourcePickerView: View {
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(canvas.textPrimary)
                             Spacer()
-                            Text(section.cached ? "Previous results" : section.matches.isEmpty ? (section.issue == nil ? "No results returned" : "Search failed") : "\(section.matches.count) match\(section.matches.count == 1 ? "" : "es")")
+                            Text(section.matches.isEmpty ? (section.issue == nil ? "No results returned" : "Search failed") : "\(section.matches.count) match\(section.matches.count == 1 ? "" : "es")")
                                 .font(.footnote)
                                 .foregroundStyle(canvas.textSecondary)
                         }
@@ -717,7 +715,7 @@ struct MigrateSourcePickerView: View {
                         if let issue = section.issue {
                             Text(issue).font(.footnote).foregroundStyle(canvas.textPrimary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16)
                         }
-                        if section.matches.isEmpty || section.cached {
+                        if section.matches.isEmpty {
                             Button("Retry source") { retrySource(section.target) }
                                 .font(.footnote).padding(.horizontal, 16).disabled(isSearching)
                         }
@@ -806,7 +804,6 @@ struct MigrateSourcePickerView: View {
     private func runSearch() {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard trimmed.count >= 2 else { return }
-        if searchedQuery != trimmed { remembered = [:] }
         searchedQuery = trimmed
         sections = []
         searchGeneration += 1
@@ -852,15 +849,8 @@ struct MigrateSourcePickerView: View {
     }
 
     private func accept(_ result: MatchSection) {
-        var section = result
-        if !result.matches.isEmpty {
-            remembered[result.id] = result.matches
-        } else if let previous = remembered[result.id], !previous.isEmpty {
-            section.cached = true
-            section = MatchSection(target: result.target, matches: previous, issue: result.issue ?? "No current results returned; showing earlier matches.", cached: true)
-        }
         sections.removeAll { $0.id == result.id }
-        sections.append(section)
+        sections.append(result)
         sections.sort {
             if $0.matches.isEmpty != $1.matches.isEmpty { return !$0.matches.isEmpty }
             return $0.target.name.localizedCaseInsensitiveCompare($1.target.name) == .orderedAscending

@@ -3,7 +3,7 @@ import Foundation
 /// Represents a chapter of a work
 struct Chapter: Identifiable, Codable, Hashable {
     /// Local unique identifier
-    let id: String
+    var id: String
     /// ID of the manga this chapter belongs to
     let mangaId: String
     /// Relative path within the source (used to fetch pages)
@@ -30,4 +30,17 @@ struct Chapter: Identifiable, Codable, Hashable {
     var scanlator: String? = nil
     /// Bookmarked by the user (v28). Read from the row, never written by a whole-row save — `setBookmarked` only.
     var isBookmarked: Bool = false
+
+    nonisolated static func pluginID(mangaId: String, rawID: String) -> String {
+        pluginPrefix(mangaId) + rawID
+    }
+
+    nonisolated static func pluginIDAlias(mangaId: String, id: String) -> String {
+        let prefix = pluginPrefix(mangaId)
+        return id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : prefix + id
+    }
+
+    nonisolated private static func pluginPrefix(_ mangaId: String) -> String {
+        "plugin-chapter:\(Data(mangaId.utf8).base64EncodedString()):"
+    }
 }

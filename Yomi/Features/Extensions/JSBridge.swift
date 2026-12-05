@@ -1626,7 +1626,7 @@ final class JSBridge {
     }
 
     nonisolated func getChapterList(mangaPath: String, mangaId: String) -> [Chapter] {
-        callLock.run([]) {
+        let raw: [Chapter] = callLock.run([]) {
             if isMangayomiPlugin {
                 context.setObject(mangaPath as AnyObject, forKeyedSubscript: "__mgy_url" as NSString)
                 // getDetail → extract chapters in JS to avoid toDictionary() type-cast failures
@@ -1692,6 +1692,19 @@ final class JSBridge {
                 .objectForKeyedSubscript("getChapterList")?
                 .call(withArguments: [mangaPath])
             return JSBridge.parseChapterArray(result, mangaId: mangaId)
+        }
+        guard !raw.isEmpty else { return [] }
+        // Keep existing primary keys for downloads and reader state. New chapters can share
+        // extension-provided IDs with other titles, so scope their IDs to the persisted manga.
+        let savedIDs = (try? ChapterQueries.chapterIDs(mangaId: mangaId)) ?? []
+        var seen = Set<String>()
+        return raw.compactMap { chapter in
+            guard seen.insert(chapter.id).inserted else { return nil }
+            let scoped = Chapter.pluginID(mangaId: mangaId, rawID: chapter.id)
+            if !savedIDs.contains(scoped), savedIDs.contains(chapter.id) { return chapter }
+            var result = chapter
+            result.id = scoped
+            return result
         }
     }
 

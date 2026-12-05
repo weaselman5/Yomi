@@ -134,7 +134,8 @@ enum MangaQueries {
     /// History). No-op if the row doesn't exist yet.
     nonisolated static func updateSourceMetadata(_ source: Manga) throws {
         let changed: Bool = try appDatabase.write { db in
-            guard var row = try Manga.fetchOne(db, key: source.id) else { return false }
+            guard var row = try Manga.fetchOne(db, key: source.id), row.sourceId == source.sourceId else { return false }
+            row.path = source.path
             row.title = source.title
             if let cover = source.coverURL { row.coverURL = cover }
             if let summary = source.summary, !summary.isEmpty { row.summary = summary }

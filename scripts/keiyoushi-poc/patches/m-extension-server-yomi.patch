@@ -651,17 +651,30 @@ index 51a2baf..5301cee 100644
  import okhttp3.Cache
  import okhttp3.OkHttpClient
  import java.nio.file.Files
-@@ -35,7 +37,8 @@ class NetworkHelper(
+@@ -35,7 +37,21 @@ class NetworkHelper(
                          ::setUA,
                          cookieJar::addAll,
                      ),
 -                ).connectTimeout(30, TimeUnit.SECONDS)
-+                ).addNetworkInterceptor(NoZstdInterceptor())
++                ).addInterceptor { chain ->
++                    // BatCave APKs before the route fix omit the final slash on text search.
++                    val request = chain.request()
++                    val url = request.url
++                    val segments = url.pathSegments
++                    if (request.method == "GET" && url.host == "batcave.biz" &&
++                        segments.size == 2 && segments[0] == "search" && segments[1].isNotEmpty()
++                    ) {
++                        val fixed = url.newBuilder().addPathSegment("").build()
++                        chain.proceed(request.newBuilder().url(fixed).build())
++                    } else {
++                        chain.proceed(request)
++                    }
++                }.addNetworkInterceptor(NoZstdInterceptor())
 +                .connectTimeout(30, TimeUnit.SECONDS)
                  .readTimeout(30, TimeUnit.SECONDS)
                  .callTimeout(2, TimeUnit.MINUTES)
                  .cache(
-@@ -44,6 +47,7 @@ class NetworkHelper(
+@@ -44,6 +61,7 @@ class NetworkHelper(
                          maxSize = 5L * 1024 * 1024, // 5 MiB
                      ),
                  )

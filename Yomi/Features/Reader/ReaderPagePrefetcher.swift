@@ -80,28 +80,31 @@ import Kingfisher
     }
 }
 
-/// Keiyoushi pages are `127.0.0.1:<port>/image/<random token>` — a new address every launch, so anything saved under
-/// it never matched again: shapes (a resumed chapter met one-screen boxes above the saved page that grew as they
-/// loaded — PacoDealer, S182: "glitches for a second" on resume), looks (crop), and Kingfisher's disk cache (every page
-/// downloaded again after each launch). Those pages are named chapter + index instead, and every per-page store uses
-/// the name (S182 shapes; S183 looks + the image cache). Other pages keep their URL.
+/// Reader URLs carry their cache identity in a fragment. HTTP requests omit it, and the
+/// JNI bridge reads only the URL host. Each chapter owns its key even when sources share a CDN URL.
 @MainActor enum PageNames {
-    private static var names: [String: String] = [:]
+    private static let prefix = "panelpunk-page-v2-"
 
-    static func name(_ urls: [String], chapterId: String) {
-        if names.count > 5000 { names.removeAll() }
-        for (index, url) in urls.enumerated() where KeiyoushiBridge.isBridgeImage(URL(string: url)) {
-            names[url] = "\(chapterId)#\(index)"
+    static func scoped(_ urls: [String], to chapter: PageListCache.Key) -> [String] {
+        let digest = chapter.digest
+        return urls.enumerated().map { index, url in
+            guard var components = URLComponents(string: url),
+                  let scheme = components.scheme,
+                  ["http", "https", KeiyoushiBridge.imageScheme].contains(scheme) else { return url }
+            components.fragment = "\(prefix)\(digest)-\(index)"
+            return components.string ?? url
         }
     }
 
-    /// The key for `PageShapes` / `PageLooks`.
-    static func key(_ url: String) -> String { names[url] ?? url }
+    static func key(_ url: String) -> String { cacheKey(url) ?? url }
 
-    /// Kingfisher's cache key for a named page; nil = the URL's own (Kingfisher's default).
-    static func cacheKey(_ url: String) -> String? { names[url].map { "keiyoushi-page/\($0)" } }
+    static func cacheKey(_ url: String) -> String? {
+        guard let address = URL(string: url), let fragment = address.fragment,
+              fragment.hasPrefix(prefix) else { return nil }
+        if KeiyoushiBridge.isBridgeImage(address) { return fragment }
+        return url
+    }
 
-    /// What Kingfisher loads a page from: its URL, cached under the page's name.
     static func source(_ url: String) -> Source? {
         URL(string: url)?.convertToSource(overrideCacheKey: cacheKey(url))
     }

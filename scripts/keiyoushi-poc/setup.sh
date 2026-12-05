@@ -22,7 +22,8 @@ cd "$WORK"
 
 # 1. M-Extension-Server at the pinned commit + Yomi patch, built in iOS mode.
 if [ ! -d M-Extension-Server ]; then
-  git clone -q https://github.com/kodjodevf/M-Extension-Server.git
+  # The maintained fork retains the exact pinned upstream commit.
+  git clone -q https://github.com/1Selxo/M-Extension-Server.git
   git -C M-Extension-Server checkout -q "$MES_COMMIT"
   git -C M-Extension-Server apply "$HERE/patches/m-extension-server-yomi.patch"
 fi

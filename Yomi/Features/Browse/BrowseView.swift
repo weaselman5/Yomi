@@ -855,7 +855,7 @@ private struct GlobalSearchView: View {
         let isNovel: Bool
         var mangas: [Manga]
         let novels: [NovelItem]
-        let bridge: JSBridge
+        let bridge: JSBridge?
     }
 
     var body: some View {
@@ -1018,7 +1018,7 @@ private struct GlobalSearchView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
-                    if section.isNovel {
+                    if section.isNovel, let bridge = section.bridge {
                         ForEach(section.novels, id: \.path) { item in
                             let novel = Novel(
                                 id: "\(section.id)_\(item.path)", path: item.path, sourceId: section.id,
@@ -1029,7 +1029,7 @@ private struct GlobalSearchView: View {
                                 lastUpdatedAt: nil, readingSeconds: 0,
                                 readingStatus: .none, notes: nil
                             )
-                            NovelCoverCell(novel: novel, bridge: section.bridge)
+                            NovelCoverCell(novel: novel, bridge: bridge)
                                 .frame(width: 108)
                         }
                     } else {
@@ -1074,7 +1074,13 @@ private struct GlobalSearchView: View {
         let safe = SafeMode.filter
         let off = Set(AppSettings.shared.turnedOffSourceIds)
         let sources = extensionManager.installed.filter { !safe.hidesSource($0.id) && !off.contains($0.id) }
-        await MainActor.run { pendingCount = sources.count }
+        let keiyoushi = KeiyoushiJVMHost.isAvailable ? KeiyoushiRepository.shared.installedSources.map(\.source)
+            .filter {
+                let id = KeiyoushiMapping.sourcePrefix + $0.id
+                return !safe.hidesSource(id) && !off.contains(id)
+            } : []
+        guard !Task.isCancelled, searchQuery == query || linkFallbackWords == query else { return }
+        pendingCount = sources.count + keiyoushi.count
 
         await withTaskGroup(of: SearchSection?.self) { group in
             for ext in sources {
@@ -1101,7 +1107,22 @@ private struct GlobalSearchView: View {
                     }.value
                 }
             }
+            for source in keiyoushi {
+                let id = source.id
+                let name = source.name
+                group.addTask {
+                    guard let page = try? await KeiyoushiBridge.shared.search(sourceId: id, query: query, page: 1)
+                    else { return nil }
+                    var seen = Set<String>()
+                    let mangas = (page.mangas ?? []).map { KeiyoushiMapping.manga(from: $0, sourceId: id) }
+                        .filter { seen.insert($0.id).inserted }
+                    guard !mangas.isEmpty else { return nil }
+                    return SearchSection(id: KeiyoushiMapping.sourcePrefix + id, sourceName: name,
+                                         isNovel: false, mangas: mangas, novels: [], bridge: nil)
+                }
+            }
             for await result in group {
+                guard !Task.isCancelled, searchQuery == query || linkFallbackWords == query else { group.cancelAll(); return }
                 await MainActor.run {
                     pendingCount = max(0, pendingCount - 1)
                     if var section = result {

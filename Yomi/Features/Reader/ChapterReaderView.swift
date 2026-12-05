@@ -29,9 +29,12 @@ struct ChapterReaderView: View {
     @State private var settings = AppSettings.shared
     @State private var shouldRequestReview = false
     @State private var currentChapterIndex: Int
-    /// Named for `PageNames` as they come in: Keiyoushi pages get a new address every launch (S182).
-    @State private var pages: [String] = [] { didSet { PageNames.name(pages, chapterId: activeChapter.id) } }
+    @State private var pages: [String] = []
     @State private var isLoading = true
+    @State private var isReloadingSource = false
+    @State private var reloadGeneration = 0
+    @State private var pageListStatus: [String: String] = [:]
+    @State private var failedImageURL: String?
     @State private var errorMessage: String? = nil
     @State private var readerMode: ReaderMode
     @State private var showOverlay = true
@@ -55,9 +58,7 @@ struct ChapterReaderView: View {
     @State private var toastMessage: String? = nil
     /// Non-error banner (page menu: "Saved to Photos", "Page copied").
     @State private var infoMessage: String? = nil
-    @State private var nextPreload: (chapter: Chapter, pages: [String], sources: [Int]?)? = nil {
-        didSet { if let nextPreload { PageNames.name(nextPreload.pages, chapterId: nextPreload.chapter.id) } }
-    }
+    @State private var nextPreload: (chapter: Chapter, pages: [String], sources: [Int]?)? = nil
     /// Source page of each entry in `pages` when a downloaded chapter has tall pages stored as parts (D12); nil = the
     /// same index. Saved progress (`lastPageRead`) is always in source pages.
     @State private var pageSources: [Int]? = nil
@@ -95,6 +96,12 @@ struct ChapterReaderView: View {
     // MARK: - Computed
 
     private var activeChapter: Chapter { chapters[currentChapterIndex] }
+    private func cacheKey(for chapter: Chapter) -> PageListCache.Key {
+        .init(sourceId: manga.sourceId, chapterId: chapter.id, path: chapter.path)
+    }
+
+    private var canReloadSource: Bool { !manga.isLocal && !isLoading && !isReloadingSource }
+
     private var hasPrevChapter: Bool { currentChapterIndex > 0 }
     private var hasNextChapter: Bool { currentChapterIndex < chapters.count - 1 }
     private var isActiveBookmarked: Bool { bookmarkOverrides[activeChapter.id] ?? activeChapter.isBookmarked }
@@ -339,12 +346,14 @@ struct ChapterReaderView: View {
         .onChange(of: pages) { prefetchAhead() }
         .onReceive(NotificationCenter.default.publisher(for: PageRetry.diagnosticNote)) { note in
             if let url = note.object as? String, pages.contains(url) {
+                failedImageURL = url
                 failedImageHost = URL(string: url)?.host() ?? "Unavailable"
                 failureDetails = note.userInfo as? [String: String] ?? [:]
             }
         }
         .onChange(of: currentChapterIndex) { _, _ in
             failedImageHost = nil
+            failedImageURL = nil
             failureDetails = [:]
         }
         .onReceive(NotificationCenter.default.publisher(for: PageRetry.pageFailed)) { note in
@@ -387,6 +396,8 @@ struct ChapterReaderView: View {
         .task { await loadPages() }
         .task(id: activeChapter.id) {
             let path = activeChapter.path
+            sourceURL = nil
+            discussURL = nil
             // No bridge means a Suwayomi-sourced chapter: neither a discussion URL nor a plugin
             // BASE_URL exists to resolve, so both icons stay hidden.
             guard let b = bridge else {
@@ -415,16 +426,17 @@ struct ChapterReaderView: View {
             if let url = sourceURL {
                 CFBypassView(initialURL: url.absoluteString, isWebsite: true, cookieJar: bridge?.cookieJar) {
                     bridge?.clearCFBlock()
-                    PageRetry.retryAll()
+                    if canReloadSource { Task { await reloadFromSource() } }
                 }
             }
         }
         .overlay(alignment: .topTrailing) {
-            if failedImageHost != nil && showOverlay {
+            if showOverlay && !isLoading {
                 Button {
                     showFailureDetails = true
                 } label: {
-                    Label("Page diagnostics", systemImage: "exclamationmark.triangle")
+                    Label("Reader Diagnostics", systemImage: failedImageHost == nil ? "info.circle" : "exclamationmark.triangle")
+                        .labelStyle(.iconOnly)
                         .font(.caption).padding(10)
                         .background(.regularMaterial, in: Capsule())
                 }.padding(.top, 64).padding(.trailing, 12)
@@ -433,33 +445,28 @@ struct ChapterReaderView: View {
         .sheet(isPresented: $showFailureDetails) {
             NavigationStack {
                 Form {
-                    Section("Failed page") {
-                        LabeledContent("Image host", value: failedImageHost ?? "Unknown")
-                        LabeledContent("Source host", value: sourceURL?.host() ?? "Unknown")
-                        LabeledContent("Page count", value: String(pages.count))
-                        ForEach(failureDetails.keys.sorted(), id: \.self) { key in
-                            LabeledContent(key, value: failureDetails[key] ?? "Unknown")
-                        }
-                        if failureDetails["HTTP status"] == nil {
-                            Text("No HTTP response status was supplied by the image loader.")
+                    Section("Source and cache") {
+                        let fields = diagnosticFields
+                        ForEach(fields.indices, id: \.self) { index in
+                            LabeledContent(fields[index].label, value: fields[index].value)
                         }
                     }
                     Section("Share diagnostics") {
                         Button {
-                            let fields = [
-                                "Image host: " + (failedImageHost ?? "Unknown"),
-                                "Source host: " + (sourceURL?.host() ?? "Unknown"),
-                                "Page count: " + String(pages.count)
-                            ] + failureDetails.keys.sorted().map { key in
-                                key + ": " + (failureDetails[key] ?? "Unknown")
-                            }
-                            UIPasteboard.general.string = fields.joined(separator: "\n")
+                            UIPasteboard.general.string = diagnosticFields.map {
+                                "\($0.label): \($0.value)"
+                            }.joined(separator: "\n")
                         } label: {
                             Label("Copy Diagnostics", systemImage: "doc.on.doc")
                         }
                         Text("Review paths before sharing; query strings and URL credentials are omitted. The response body is not captured.")
                     }
                     Section("Recovery") {
+                        Button("Reload from Source") {
+                            showFailureDetails = false
+                            Task { await reloadFromSource() }
+                        }
+                        .disabled(!canReloadSource)
                         Button("Retry pages") { PageRetry.retryAll(); showFailureDetails = false }
                         Button("Find Another Source") { showFailureDetails = false; showReaderSourcePicker = true }
                         Button("Return to comic details") { showFailureDetails = false; dismiss() }
@@ -480,7 +487,7 @@ struct ChapterReaderView: View {
                 // plugin and to the store page images are fetched with.
                 CFBypassView(initialURL: url.absoluteString, isWebsite: true, cookieJar: bridge?.cookieJar) {
                     bridge?.clearCFBlock()
-                    PageRetry.retryAll()
+                    if canReloadSource { Task { await reloadFromSource() } }
                 }
             }
         }
@@ -490,6 +497,42 @@ struct ChapterReaderView: View {
     }
 
     // MARK: - Toolbar quick actions (L3c)
+
+    private var diagnosticFields: [(label: String, value: String)] {
+        let path = activeChapter.path
+        let ref = KeiyoushiMapping.chapterRef(from: path)
+        let resolvedSource = ref.map { KeiyoushiMapping.sourcePrefix + $0.sourceId } ?? manga.sourceId
+        let page = failedImageURL ?? (pages.indices.contains(currentPage) ? pages[currentPage] : nil)
+        let address = page.flatMap(URL.init(string:))
+        let chapterURL = sourceURL?.absoluteString ?? ref?.url ?? path
+        let chapterPath = URLComponents(string: chapterURL)?.percentEncodedPath
+        let imageCache: String
+        if let address, address.isFileURL {
+            imageCache = "Local file"
+        } else if let address, let page {
+            switch ImageCache.default.imageCachedType(forKey: PageNames.cacheKey(page) ?? address.cacheKey) {
+            case .memory: imageCache = "Memory"
+            case .disk: imageCache = "Disk"
+            case .none: imageCache = "Miss"
+            }
+        } else {
+            imageCache = "No image URL"
+        }
+        return [
+            ("Library source", SourceStatus.sourceName(manga.sourceId)),
+            ("Chapter source", SourceStatus.sourceName(resolvedSource)),
+            ("Chapter source ID", resolvedSource),
+            ("Source host", sourceURL?.host() ?? URL(string: chapterURL)?.host() ?? "Unavailable"),
+            ("Chapter path", address?.isFileURL == true && manga.isLocal ? "Local archive" : chapterPath ?? "Unavailable"),
+            ("Page list", pageListStatus[activeChapter.id] ?? "Unavailable"),
+            ("Page count", String(pages.count)),
+            ("Image route", KeiyoushiBridge.isBridgeImage(address) ? "Keiyoushi image bridge" : address?.scheme ?? "Unavailable"),
+            ("Image host", address?.host() ?? "Unavailable"),
+            ("Image cache", imageCache)
+        ] + failureDetails.keys.sorted().compactMap { label in
+            failureDetails[label].map { (label, $0) }
+        }
+    }
 
     private func toggleBookmark() {
         let id = activeChapter.id, mangaId = manga.id, bookmarked = !isActiveBookmarked
@@ -607,12 +650,14 @@ struct ChapterReaderView: View {
         // network timeout below trying and failing to reach the network, silently degrading
         // the seamless-crossing feature for the offline case it matters most in. See #90.
         if next.isDownloaded, let local = DownloadManager.shared.localPages(for: next) {
+            pageListStatus[next.id] = "Offline download"
             nextPreload = (next, local.urls.map(\.absoluteString), local.sourcePages)
             return
         }
 
         isPreloadingNextChapter = true
-        let path = next.path
+        let key = cacheKey(for: next)
+        let path = key.path
         let b = bridge
 
         // SOURCE._fetchSync (JSBridge.swift) blocks synchronously on a DispatchSemaphore with no
@@ -624,7 +669,7 @@ struct ChapterReaderView: View {
         // until it eventually resolves; it just no longer holds up the preload state machine.
         Task {
             let result: (pages: [String], fromCache: Bool)? = await withTaskGroup(of: (pages: [String], fromCache: Bool)?.self) { group in
-                group.addTask { await Self.readerPages(bridge: b, path: path) }
+                group.addTask { await Self.readerPages(bridge: b, key: key) }
                 group.addTask {
                     try? await Task.sleep(for: .seconds(12))
                     return nil
@@ -636,6 +681,7 @@ struct ChapterReaderView: View {
             guard isPreloadingNextChapter, nextPreload == nil,
                   hasNextChapter, chapters[currentChapterIndex + 1].id == next.id else { return }
             if let result, !result.pages.isEmpty {
+                pageListStatus[next.id] = result.fromCache ? "Cache hit" : "Fetched from source"
                 nextPreload = (next, result.pages, nil)
                 if result.fromCache { cachedListPaths.insert(path) }
             }
@@ -705,6 +751,7 @@ struct ChapterReaderView: View {
 
         // A downloaded chapter opens from its files, offline too (it went to the network before D12).
         if chapters[index].isDownloaded, let local = DownloadManager.shared.localPages(for: chapters[index]) {
+            pageListStatus[chapters[index].id] = "Offline download"
             pages = local.urls.map(\.absoluteString)
             pageSources = local.sourcePages
             isLoading = false
@@ -712,15 +759,17 @@ struct ChapterReaderView: View {
             return
         }
 
-        let path = chapters[index].path
+        let key = cacheKey(for: chapters[index])
+        let path = key.path
         let b = bridge
         Task {
-            let result = await Self.readerPages(bridge: b, path: path)
+            let result = await Self.readerPages(bridge: b, key: key)
             // A second, faster navigateToChapter() call (rapid double-tap, or two picks from
             // the Chapters sheet in quick succession) may have already moved past `index` by
             // the time this resolves — applying it now would overwrite the newer chapter's
             // pages with a stale result. See finding #88.
-            guard currentChapterIndex == index else { return }
+            guard currentChapterIndex == index, !Task.isCancelled else { return }
+            pageListStatus[chapters[index].id] = result.fromCache ? "Cache hit" : result.pages.isEmpty ? "Source returned no pages" : "Fetched from source"
             pages = result.pages
             if result.fromCache { cachedListPaths.insert(path) }
             isLoading = false
@@ -742,32 +791,74 @@ struct ChapterReaderView: View {
         }.value
     }
 
-    /// A page of a cached list failed to load (D12b): its URLs may have gone stale. Fetch the list again — once per
-    /// chapter — keep it, and swap it in if it changed. Same index = same source page, so progress means the same.
+    /// A stale cached list gets one automatic refresh. Leave the current pages visible if that fails.
     private func refreshCachedList(afterFailing url: String) {
-        let path: String
-        if cachedListPaths.contains(activeChapter.path), pageSources == nil, pages.contains(url) {
-            path = activeChapter.path
-        } else if let preload = nextPreload, cachedListPaths.contains(preload.chapter.path), preload.pages.contains(url) {
-            path = preload.chapter.path
+        let chapter: Chapter
+        if !isReloadingSource, pageSources == nil, pages.contains(url) {
+            chapter = activeChapter
+        } else if let preload = nextPreload, preload.pages.contains(url) {
+            chapter = preload.chapter
         } else { return }
-        cachedListPaths.remove(path)
-        let b = bridge
+        guard cachedListPaths.remove(chapter.path) != nil else { return }
+        let key = cacheKey(for: chapter)
+        let revision = reloadGeneration
         Task {
-            let fresh = await Self.fetchPages(bridge: b, path: path)
-            #if DEBUG
-            print("[PageListCache] page failed, list fetched again for \(path): \(fresh.count) pages")
-            #endif
-            guard !fresh.isEmpty else { return }   // offline: keep what we have, its pages may still be in Kingfisher
-            Task.detached(priority: .utility) { PageListCache.store(fresh, for: path) }
-            if activeChapter.path == path, pageSources == nil {
-                guard fresh != pages else { return }
-                pages = fresh
-                currentPage = min(currentPage, fresh.count - 1)
-            } else if let preload = nextPreload, preload.chapter.path == path, fresh != preload.pages {
-                nextPreload = (preload.chapter, fresh, nil)
+            let result = await Self.readerPages(bridge: bridge, key: key, bypassCache: true)
+            guard !result.pages.isEmpty, reloadGeneration == revision else { return }
+            if activeChapter.id == chapter.id, !isReloadingSource {
+                pageListStatus[chapter.id] = "Refetched from source"
+                if result.pages != pages {
+                    currentPage = min(currentPage, result.pages.count - 1)
+                    pages = result.pages
+                }
+            } else if nextPreload?.chapter.id == chapter.id {
+                pageListStatus[chapter.id] = "Refetched from source"
+                nextPreload = (chapter, result.pages, nil)
             }
         }
+    }
+
+    private func reloadFromSource() async {
+        guard canReloadSource else { return }
+        isReloadingSource = true
+        reloadGeneration += 1
+        defer { isReloadingSource = false }
+        let chapter = activeChapter
+        let key = cacheKey(for: chapter)
+        let result = await Self.readerPages(bridge: bridge, key: key, bypassCache: true)
+        guard !Task.isCancelled, activeChapter.id == chapter.id else { return }
+        guard !result.pages.isEmpty else {
+            pageListStatus[chapter.id] = "Reload failed · kept existing pages"
+            infoMessage = String(localized: "The source returned no pages.")
+            return
+        }
+        let position = sourcePage(currentPage)
+        let previousPages = pages
+        pagePrefetcher.stop()
+        isLoading = true
+        for page in Set(previousPages + result.pages) {
+            guard let url = URL(string: page), !url.isFileURL else { continue }
+            var requestURL = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            requestURL?.fragment = nil
+            URLCache.shared.removeCachedResponse(for: URLRequest(url: requestURL?.url ?? url))
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                ImageCache.default.removeImage(forKey: PageNames.cacheKey(page) ?? url.cacheKey) {
+                    continuation.resume()
+                }
+            }
+        }
+        guard activeChapter.id == chapter.id else { return }
+        cachedListPaths.remove(chapter.path)
+        pageListStatus[chapter.id] = "Reloaded from source"
+        failedImageHost = nil
+        failedImageURL = nil
+        failureDetails = [:]
+        errorMessage = nil
+        pageSources = nil
+        currentPage = min(position, result.pages.count - 1)
+        pages = result.pages
+        isLoading = false
+        prefetchAhead()
     }
 
     // MARK: - Page Source
@@ -822,29 +913,29 @@ struct ChapterReaderView: View {
         }.value
     }
 
-    /// The reader's page list: the one kept in `PageListCache` while it is fresh (D12b — no plugin or JVM call), else
-    /// `fetchPages`, kept for the next time. Downloads keep calling `fetchPages` directly.
-    static func readerPages(bridge: JSBridge?, path: String) async -> (pages: [String], fromCache: Bool) {
-        if let kept = await Task.detached(priority: .userInitiated, operation: { PageListCache.pages(for: path) }).value {
-            #if DEBUG
-            print("[PageListCache] hit \(path): \(kept.count) pages, no plugin call")
-            #endif
-            return (kept, true)
+    /// Cached lists are scoped to the selected source, and keep the original, untagged URLs.
+    static func readerPages(bridge: JSBridge?, key: PageListCache.Key,
+                            bypassCache: Bool = false) async -> (pages: [String], fromCache: Bool) {
+        let path = key.path
+        let chapterSource = KeiyoushiMapping.chapterRef(from: path)?.sourceId
+        if KeiyoushiMapping.isKeiyoushiSourceId(key.sourceId) {
+            guard chapterSource == KeiyoushiMapping.mihonSourceId(key.sourceId) else { return ([], false) }
+        } else if chapterSource != nil {
+            return ([], false)
         }
-        let start = Date()
+        if !bypassCache,
+           let kept = await Task.detached(priority: .userInitiated, operation: { PageListCache.pages(for: key) }).value {
+            return (PageNames.scoped(kept, to: key), true)
+        }
         var (fetched, cloudflare) = await fetchPagesReportingCloudflare(bridge: bridge, path: path)
-        // Blocked by a Cloudflare check: pass it in a hidden web view once and ask again (A5, S209) — before, the
-        // reader said "No pages found" until the user went back and solved it on the title's page.
         if fetched.isEmpty, let cloudflare,
            await CFBypassManager.autoBypass(url: cloudflare, cookieJar: bridge?.cookieJar) {
             bridge?.clearCFBlock()
             fetched = await fetchPages(bridge: bridge, path: path)
         }
-        #if DEBUG
-        print("[PageListCache] miss \(path): fetched \(fetched.count) pages in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-        #endif
-        Task.detached(priority: .utility) { PageListCache.store(fetched, for: path) }
-        return (fetched, false)
+        let rawPages = fetched
+        await Task.detached(priority: .utility) { PageListCache.store(rawPages, for: key) }.value
+        return (PageNames.scoped(rawPages, to: key), false)
     }
 
     // MARK: - Page numbers
@@ -871,12 +962,14 @@ struct ChapterReaderView: View {
 
         let result: [String]
         if activeChapter.isDownloaded, let local = DownloadManager.shared.localPages(for: activeChapter) {
+            pageListStatus[activeChapter.id] = "Offline download"
             result = local.urls.map(\.absoluteString)
             pageSources = local.sourcePages
         } else {
             let path = activeChapter.path
-            let loaded = await Self.readerPages(bridge: bridge, path: path)
-            guard currentChapterIndex == startIndex else { return }
+            let loaded = await Self.readerPages(bridge: bridge, key: cacheKey(for: activeChapter))
+            guard currentChapterIndex == startIndex, !Task.isCancelled else { return }
+            pageListStatus[activeChapter.id] = loaded.fromCache ? "Cache hit" : loaded.pages.isEmpty ? "Source returned no pages" : "Fetched from source"
             result = loaded.pages
             pageSources = nil
             if loaded.fromCache { cachedListPaths.insert(path) }

@@ -1528,7 +1528,8 @@ struct MangaDetailView: View {
         isLoadingChapters = true
 
         let loadedBridge = await ExtensionManager.shared.loadBridge(for: ext)
-        if await skipsSource(force: force) {
+        if await skipsSource(force: force),
+           let saved = try? MangaQueries.fetchOne(id: mangaId), saved.path == mangaPath {
             bridge = loadedBridge
             chapters = await savedChapters(mangaId: mangaId)
             isLoadingChapters = false
@@ -1563,6 +1564,7 @@ struct MangaDetailView: View {
         await Task.detached(priority: .userInitiated) {
             _ = try? ChapterQueries.carryOverMovedChapters(mangaId: mangaSnapshot.id, remote: loadedChapters) // #208 — before the insert
             try? ChapterQueries.insertMangaAndChapters(manga: mangaSnapshot, chapters: loadedChapters)
+            if !loadedChapters.isEmpty { try? MangaQueries.updateSourceMetadata(mangaSnapshot) }
         }.value
 
         bridge = loadedBridge
@@ -1731,7 +1733,8 @@ struct MangaDetailView: View {
             return
         }
 
-        if await skipsSource(force: force) {
+        if await skipsSource(force: force),
+           let saved = try? MangaQueries.fetchOne(id: mangaId), saved.path == mangaURL {
             chapters = await savedChapters(mangaId: mangaId)
             isLoadingChapters = false
             return
@@ -1780,7 +1783,6 @@ struct MangaDetailView: View {
         await Task.detached(priority: .userInitiated) {
             _ = try? ChapterQueries.carryOverMovedChapters(mangaId: mangaSnapshot.id, remote: fetched) // #208 — before the insert
             try? ChapterQueries.insertMangaAndChapters(manga: mangaSnapshot, chapters: fetched)
-            try? ChapterQueries.refreshPaths(fetched)
             try? UpdateScheduleQueries.setUploadDates(uploadDates)
             try? MangaQueries.updateSourceMetadata(mangaSnapshot)
             if !fetched.isEmpty { try? UpdateScheduleQueries.markChecked(.manga, id: mangaId) }

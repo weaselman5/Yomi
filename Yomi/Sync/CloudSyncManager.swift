@@ -677,7 +677,8 @@ private extension CloudSyncManager {
             populate(base, from: category)
         case .mangaChapterState:
             let parts = mapping.key.split(separator: "|", maxSplits: 1).map(String.init)
-            guard parts.count == 2, let chapter = try? ChapterQueries.fetchOne(id: parts[1]) else { return nil }
+            guard parts.count == 2, let chapter = try? ChapterQueries.fetchOne(id: parts[1]),
+                  chapter.mangaId == parts[0] else { return nil }
             populate(base, mangaId: parts[0], from: chapter)
             base["stateChangedAt"] = stateChangedAt(table: "chapter", id: chapter.id)
         case .novelChapterState:
@@ -904,7 +905,7 @@ extension CloudSyncManager {
 
         case .mangaChapterState:
             guard let mangaId = record["mangaId"] as? String,
-                  let chapterId = record["chapterId"] as? String else { return nil }
+                  let incomingID = record["chapterId"] as? String else { return nil }
             let isRead = record["isRead"] as? Bool ?? false
             let progress = record["progress"] as? Double ?? 0
             let lastPageRead = Int(record["lastPageRead"] as? Int64 ?? 0)
@@ -912,13 +913,17 @@ extension CloudSyncManager {
             let readingSeconds = Int(record["readingSeconds"] as? Int64 ?? 0)
             let isBookmarked = record["isBookmarked"] as? Bool ?? false
             let remoteAt = remoteChangedAt(record)
-            let local = try Row.fetchOne(db, sql: "SELECT stateChangedAt FROM chapter WHERE id = ? AND mangaId = ?",
-                                         arguments: [chapterId, mangaId])
+            let alias = Chapter.pluginIDAlias(mangaId: mangaId, id: incomingID)
+            let local = try Row.fetchOne(db, sql: """
+                SELECT id, stateChangedAt FROM chapter WHERE mangaId = ? AND id IN (?, ?)
+                ORDER BY id = ? DESC LIMIT 1
+                """, arguments: [mangaId, incomingID, alias, incomingID])
+            let chapterId = (local?["id"] as String?) ?? incomingID
             if let local, !ChapterStateConflict.remoteWins(localChangedAt: local["stateChangedAt"], remoteChangedAt: remoteAt) {
                 // This device changed it later (#242): keep it, only never lower the reading time.
                 try db.execute(sql: "UPDATE chapter SET readingSeconds = MAX(readingSeconds, ?) WHERE id = ? AND mangaId = ?",
                                arguments: [readingSeconds, chapterId, mangaId])
-                return (.mangaChapterState, "\(mangaId)|\(chapterId)")
+                return (.mangaChapterState, "\(mangaId)|\(incomingID)")
             }
             try db.execute(
                 sql: """
@@ -1084,14 +1089,19 @@ extension CloudSyncManager {
 
     nonisolated static func applyPendingChapterStates(_ chapters: [Chapter], db: Database) throws {
         for chapter in chapters {
+            let alias = Chapter.pluginIDAlias(mangaId: chapter.mangaId, id: chapter.id)
             guard let row = try Row.fetchOne(
                 db,
-                sql: "SELECT isRead, progress, lastPageRead, readAt, readingSeconds, isBookmarked, stateChangedAt FROM pending_chapter_state WHERE mangaId = ? AND chapterId = ?",
-                arguments: [chapter.mangaId, chapter.id]
+                sql: """
+                    SELECT isRead, progress, lastPageRead, readAt, readingSeconds, isBookmarked, stateChangedAt
+                    FROM pending_chapter_state WHERE mangaId = ? AND chapterId IN (?, ?)
+                    ORDER BY stateChangedAt DESC, chapterId = ? DESC LIMIT 1
+                    """,
+                arguments: [chapter.mangaId, chapter.id, alias, chapter.id]
             ) else { continue }
             try db.execute(
-                sql: "DELETE FROM pending_chapter_state WHERE mangaId = ? AND chapterId = ?",
-                arguments: [chapter.mangaId, chapter.id]
+                sql: "DELETE FROM pending_chapter_state WHERE mangaId = ? AND chapterId IN (?, ?)",
+                arguments: [chapter.mangaId, chapter.id, alias]
             )
             // The row may have existed already, changed here later than the stash (#242).
             let localAt = try Double.fetchOne(db, sql: "SELECT stateChangedAt FROM chapter WHERE id = ?", arguments: [chapter.id])

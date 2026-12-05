@@ -43,7 +43,7 @@ enum ReadingStatus: String, Codable, CaseIterable, Identifiable {
 
 struct Manga: Identifiable, Codable {
     let id: String
-    let path: String
+    var path: String
     let sourceId: String
     var title: String
     var coverURL: URL?

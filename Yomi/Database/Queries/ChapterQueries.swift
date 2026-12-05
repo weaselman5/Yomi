@@ -16,6 +16,12 @@ enum ChapterQueries {
         }
     }
 
+    nonisolated static func chapterIDs(mangaId: String) throws -> Set<String> {
+        try appDatabase.read { db in
+            Set(try String.fetchAll(db, sql: "SELECT id FROM chapter WHERE mangaId = ?", arguments: [mangaId]))
+        }
+    }
+
     /// Returns the chapter with the given id, or nil if not found.
     nonisolated static func fetchOne(id: String) throws -> Chapter? {
         try appDatabase.read { db in
@@ -155,14 +161,16 @@ enum ChapterQueries {
     /// e.g. "Group 2 Chapter 387" saved as 2); a number is never cleared. Read state stays.
     nonisolated static func refreshPaths(_ chapters: [Chapter]) throws {
         guard !chapters.isEmpty else { return }
-        _ = try appDatabase.write { db in
-            for chapter in chapters {
-                try db.execute(sql: "UPDATE chapter SET path = ? WHERE id = ? AND path != ?",
-                               arguments: [chapter.path, chapter.id, chapter.path])
-                guard let number = chapter.chapterNumber else { continue }
-                try db.execute(sql: "UPDATE chapter SET chapterNumber = ? WHERE id = ? AND chapterNumber IS NOT ?",
-                               arguments: [number, chapter.id, number])
-            }
+        try appDatabase.write { db in try refreshPaths(chapters, db: db) }
+    }
+
+    nonisolated static func refreshPaths(_ chapters: [Chapter], db: Database) throws {
+        for chapter in chapters {
+            try db.execute(sql: """
+                UPDATE chapter SET path = ?, chapterNumber = COALESCE(?, chapterNumber)
+                WHERE id = ? AND mangaId = ? AND (path != ? OR (? IS NOT NULL AND chapterNumber IS NOT ?))
+                """, arguments: [chapter.path, chapter.chapterNumber, chapter.id, chapter.mangaId,
+                                  chapter.path, chapter.chapterNumber, chapter.chapterNumber])
         }
     }
 
@@ -224,6 +232,7 @@ enum ChapterQueries {
                 try chapter.insert(db, onConflict: .ignore)
                 if db.changesCount > 0 { added.append(chapter.id) }
             }
+            try refreshPaths(chapters, db: db)
             let inLibrary = try Bool.fetchOne(db, sql: "SELECT inLibrary FROM manga WHERE id = ?",
                                               arguments: [manga.id]) ?? false
             if inLibrary, savedBefore > 0, !added.isEmpty, added.count < chapters.count {

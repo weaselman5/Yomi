@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 /// A chapter's page list, kept so reopening a chapter that isn't downloaded shows its pages without asking the JS
-/// plugin or the Keiyoushi JVM again (D12b, S164; Mihon's `ChapterCache`). One JSON file per chapter path in Caches —
+/// plugin or the Keiyoushi JVM again (D12b, S164; Mihon's `ChapterCache`). One JSON file per source and chapter path in Caches —
 /// iOS may empty it under storage pressure, which only costs a fetch.
 ///
 /// Checked before building it (S164): Asura's CDN URLs are unsigned (`?v=` is an upload stamp, any value loads) and
@@ -15,6 +15,19 @@ nonisolated enum PageListCache {
     /// Old enough that a scanlator's fixed re-upload is picked up, long enough to cover a chapter left half-read.
     static let maxAge: TimeInterval = 7 * 24 * 3600
 
+    struct Key: Codable, Sendable {
+        let sourceId: String
+        let chapterId: String
+        let path: String
+
+        var digest: String {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            let data = (try? encoder.encode(self)) ?? Data()
+            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+    }
+
     private struct Entry: Codable {
         let path: String
         let pages: [String]
@@ -25,11 +38,11 @@ nonisolated enum PageListCache {
         .appendingPathComponent("PageLists", isDirectory: true)
 
     /// The kept list for `path`, nil when there is none or it is older than `maxAge`.
-    static func pages(for path: String) -> [String]? {
+    static func pages(for key: Key) -> [String]? {
         _ = pruned
-        guard let data = try? Data(contentsOf: file(for: path)),
+        guard let data = try? Data(contentsOf: file(for: key)),
               let entry = try? JSONDecoder().decode(Entry.self, from: data),
-              entry.path == path, !entry.pages.isEmpty,
+              entry.path == key.path, !entry.pages.isEmpty,
               Date().timeIntervalSince(entry.savedAt) < maxAge else { return nil }
         #if DEBUG
         // `-yomiStalePageList`: every kept URL points at a file that isn't there, to watch the reader recover.
@@ -44,21 +57,17 @@ nonisolated enum PageListCache {
     }
 
     /// Keeps a freshly fetched list. Local files, Suwayomi and lists with bridge-proxied pages are skipped.
-    static func store(_ pages: [String], for path: String) {
+    static func store(_ pages: [String], for key: Key) {
+        let path = key.path
         guard !pages.isEmpty, !path.hasPrefix(LocalLibrary.mangaScheme), SuwayomiService.chapterRef(from: path) == nil,
               !pages.contains(where: { KeiyoushiBridge.isBridgeImage(URL(string: $0)) }) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let data = try? JSONEncoder().encode(Entry(path: path, pages: pages, savedAt: Date())) else { return }
-        try? data.write(to: file(for: path), options: .atomic)
+        try? data.write(to: file(for: key), options: .atomic)
     }
 
-    static func remove(path: String) {
-        try? FileManager.default.removeItem(at: file(for: path))
-    }
-
-    private static func file(for path: String) -> URL {
-        let hash = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
-        return directory.appendingPathComponent("\(hash.prefix(32)).json")
+    private static func file(for key: Key) -> URL {
+        directory.appendingPathComponent("v2-\(key.digest).json")
     }
 
     /// Once per launch: expired entries go, so the folder never grows past a week of reading.

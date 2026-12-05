@@ -663,7 +663,7 @@ enum KeiyoushiMapping {
     }
 
     nonisolated static func chapterPath(sourceId: String, url: String, name: String) -> String {
-        let payload = (try? JSONSerialization.data(withJSONObject: ["s": sourceId, "u": url, "n": name])) ?? Data()
+        let payload = (try? JSONSerialization.data(withJSONObject: ["s": sourceId, "u": url, "n": name], options: .sortedKeys)) ?? Data()
         let b64 = payload.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
