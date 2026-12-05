@@ -7,6 +7,7 @@ struct LibraryView: View {
     @State private var settings = AppSettings.shared
     @Environment(\.yomiCanvas) private var canvas
     @AppStorage("panelPunkHiddenRecent") private var hiddenRecent = ""
+    @State private var spotlightIndex = 0
     @State private var isSelecting = false
     @State private var showCoverRepair = false
     @State private var selectedIds: Set<String> = []
@@ -158,6 +159,11 @@ struct LibraryView: View {
                         VStack(spacing: 0) {
                             typeSwitch
                             categoryTabBar
+                            if !isSelecting && showsManga && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil && !shownManga.isEmpty {
+                                PanelPunkSpotlight(titles: Array(shownManga.prefix(30)), index: $spotlightIndex)
+                                    .padding(.horizontal, YomiTokens.Layout.screenMargin)
+                                    .padding(.vertical, 12)
+                            }
                             if !isSelecting && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels) }
                             if !isSelecting && showsManga && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil {
                                 let dates = viewModel.libraryAddedDates
@@ -172,10 +178,8 @@ struct LibraryView: View {
                                                 ForEach(recent) { manga in
                                                     NavigationLink(destination: MangaDetailView(manga: manga)) {
                                                         VStack(alignment: .leading, spacing: 4) {
-                                                            CoverImage(url: manga.coverURL)
-                                                                .frame(width: 105, height: 156)
-                                                                .clipped()
-                                                            Text(manga.title).font(.caption).lineLimit(2)
+                                                            PanelPunkPoster(manga: manga, unread: viewModel.unreadCounts[manga.id] ?? 0)
+                                                            Text(manga.title).font(.caption.weight(.medium)).lineLimit(2)
                                                         }.frame(width: 105, alignment: .leading)
                                                     }.buttonStyle(.plain)
                                                     .contextMenu {
@@ -188,6 +192,7 @@ struct LibraryView: View {
                                         }
                                     }.padding(.vertical, 10)
                                 }
+                                PanelPunkHomeHubs(titles: shownManga)
                                 PanelPunkInlineCollections(titles: viewModel.mangas)
                             }
                             if !shownManga.isEmpty {
@@ -442,7 +447,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .background(PanelPunkPaperBackground().ignoresSafeArea())
+            .background(PanelPunkCollage(titles: Array(shownManga.prefix(12))).ignoresSafeArea())
             .navigationTitle(isSelecting
                 ? { let total = selectedIds.count + selectedNovelIds.count; return total == 0 ? "Select" : "\(total) selected" }()
                 : "Library")
@@ -1093,7 +1098,11 @@ private struct PanelPunkCoverRepairView: View {
 struct PanelPunkCollectionsView: View {
     let titles: [Manga]
     @Environment(\.yomiCanvas) private var canvas
-    @State private var kind: Kind = .publisher
+    @State private var kind: Kind
+    init(titles: [Manga], initialKind: Kind = .publisher) {
+        self.titles = titles
+        _kind = State(initialValue: initialKind)
+    }
     @State private var filter = ""
     enum Kind: String, CaseIterable, Identifiable {
         case publisher = "Publishers", writer = "Writers", artist = "Artists", genre = "Genres"
@@ -1341,7 +1350,7 @@ struct PanelPunkCategoryCard: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(8)
                 LinearGradient(colors: [.black.opacity(0.8), .clear], startPoint: .bottom, endPoint: .top)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name.uppercased()).font(.system(size: 14, weight: .black)).lineLimit(2)
+                    Text(name.uppercased()).font(.system(size: 14, weight: .black)).lineLimit(1).minimumScaleFactor(0.65)
                     if let count { Text("\(count) titles").font(.caption2) }
                 }.foregroundStyle(.white).padding(8)
             }
@@ -1456,5 +1465,151 @@ struct PanelPunkPaperBackground: View {
                 }
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+private struct PanelPunkCollage: View {
+    let titles: [Manga]
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                PanelPunkPaperBackground()
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                    ForEach(titles) { manga in
+                        CoverImage(url: manga.coverURL)
+                            .frame(height: max(100, geo.size.width / 3))
+                            .clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+                .rotationEffect(.degrees(-12)).scaleEffect(1.2)
+                .opacity(scheme == .dark ? 0.24 : 0.12)
+            }.frame(width: geo.size.width, height: geo.size.height).clipped()
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+private struct PanelPunkPoster: View {
+    let manga: Manga
+    let unread: Int
+    var body: some View {
+        CoverImage(url: manga.coverURL)
+            .frame(width: 105, height: 156).clipped()
+            .overlay(alignment: .bottomLeading) {
+                Text(PanelPunkMetron.genres(manga).first ?? "Comic")
+                    .font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                    .padding(5).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LinearGradient(colors: [.black.opacity(0.9), .clear], startPoint: .bottom, endPoint: .top))
+            }
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: manga.readingStatus == .completed ? "checkmark.circle.fill" : "book.circle.fill")
+                    .font(.system(size: 17)).foregroundStyle(.white, .red).padding(5)
+            }
+            .foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+}
+private struct PanelPunkSpotlight: View {
+    let titles: [Manga]
+    @Binding var index: Int
+    var body: some View {
+        if !titles.isEmpty {
+            let manga = titles[index % titles.count]
+            ZStack(alignment: .bottomLeading) {
+                GeometryReader { geo in
+                    CoverImage(url: manga.coverURL)
+                        .frame(width: geo.size.width * 0.66, height: geo.size.height)
+                        .clipped().frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                LinearGradient(colors: [.black, .black.opacity(0.75), .clear], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [.black.opacity(0.85), .clear], startPoint: .bottom, endPoint: .center)
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("SPOTLIGHT", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red)
+                    Text(manga.title).font(.system(size: 32, weight: .heavy)).lineLimit(2)
+                    Text(PanelPunkMetron.publishers(manga).joined(separator: " · ")).font(.caption).lineLimit(1)
+                    if let summary = manga.summary, !summary.isEmpty {
+                        Text(Notation.plainText(summary)).font(.subheadline).lineLimit(3)
+                    }
+                    HStack {
+                        NavigationLink(destination: MangaDetailView(manga: manga)) {
+                            Label("Read", systemImage: "book").font(.subheadline.bold()).padding(.horizontal, 22).padding(.vertical, 10).background(Color.red, in: Capsule())
+                        }.buttonStyle(.plain)
+                        Button { index = (index + 1) % titles.count } label: {
+                            Image(systemName: "arrow.right").padding(12).background(.white.opacity(0.2), in: Circle())
+                        }.buttonStyle(.plain).accessibilityLabel("Next featured comic")
+                    }
+                    HStack(spacing: 4) {
+                        ForEach(0..<min(titles.count, 10), id: \.self) { i in
+                            Capsule().fill(i == index % 10 ? Color.red : Color.white.opacity(0.4)).frame(width: i == index % 10 ? 16 : 5, height: 4)
+                        }
+                    }
+                }.padding(20).frame(maxWidth: 380, alignment: .leading)
+            }.frame(height: 300).background(Color.black).foregroundStyle(.white)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+    }
+}
+private struct PanelPunkHomeHubs: View {
+    let titles: [Manga]
+    @State private var shuffled: [Manga] = []
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 4) {
+                PanelPunkVerticalShelfLabel(title: "Shuffle", icon: "shuffle", height: 190)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(shuffled) { manga in
+                            NavigationLink(destination: MangaDetailView(manga: manga)) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    PanelPunkPoster(manga: manga, unread: 0)
+                                    Text(manga.title).font(.caption).lineLimit(2)
+                                }.frame(width: 105)
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.horizontal, 12)
+                }
+            }
+            HStack(spacing: 4) {
+                PanelPunkVerticalShelfLabel(title: "My Library", icon: "books.vertical", height: 110)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        hub("All Comics", color: .red, items: titles)
+                        hub("Reading", color: .blue, items: titles.filter { $0.readingStatus == .reading || $0.lastReadAt != nil })
+                        hub("Completed", color: .orange, items: titles.filter { $0.readingStatus == .completed })
+                    }.padding(.horizontal, 12)
+                }
+            }
+            HStack(spacing: 4) {
+                PanelPunkVerticalShelfLabel(title: "Discover", icon: "safari", height: 110)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(PanelPunkCollectionsView.Kind.allCases) { kind in
+                            NavigationLink(destination: PanelPunkCollectionsView(titles: titles, initialKind: kind)) {
+                                tile(kind.rawValue, color: kind == .publisher ? .orange : kind == .genre ? .purple : .teal, items: titles)
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.horizontal, 12)
+                }
+            }
+        }.onAppear { if shuffled.isEmpty { shuffled = Array(titles.shuffled().prefix(20)) } }
+    }
+    private func hub(_ name: String, color: Color, items: [Manga]) -> some View {
+        NavigationLink(destination: PanelPunkCollectionTitles(name: name, titles: items)) {
+            tile(name, color: color, items: items)
+        }.buttonStyle(.plain)
+    }
+    private func tile(_ name: String, color: Color, items: [Manga]) -> some View {
+        HStack(spacing: 8) {
+            ZStack {
+                ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { entry in
+                    CoverImage(url: entry.element.coverURL).frame(width: 48, height: 72).clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
+                        .offset(x: CGFloat(entry.offset - 1) * 12)
+                }
+            }.frame(width: 80)
+            Text(name).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }.padding(12).frame(width: 205, height: 105)
+            .foregroundStyle(.white)
+            .background(LinearGradient(colors: [color, color.opacity(0.65), .black.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
     }
 }

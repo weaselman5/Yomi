@@ -60,7 +60,7 @@ struct ContinueReadingRow: View {
         VStack(alignment: .leading, spacing: 0) {
             if !visibleItems.isEmpty {
                 HStack(alignment: .center, spacing: 4) {
-                PanelPunkVerticalShelfLabel(title: "Resume", icon: "book.open", height: 200)
+                PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 180)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
@@ -242,7 +242,20 @@ private struct ContinueShelfLabel: View {
             .frame(width: Self.width, height: 135)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: YomiTokens.Radius.cover))
-            .coverHairline()
+            .overlay(alignment: .bottomTrailing) {
+                if !meta.isEmpty {
+                    Text(meta).font(.caption2.weight(.semibold)).lineLimit(1)
+                        .foregroundStyle(.white).padding(5)
+                        .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 5)).padding(5)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                GeometryReader { geo in
+                    Color.red.frame(width: geo.size.width * min(max(progress, 0), 1), height: 4)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 9))
             .overlay {
                 if isLoading {
                     ProgressView()
@@ -257,26 +270,6 @@ private struct ContinueShelfLabel: View {
                 .lineLimit(2, reservesSpace: true)
                 .padding(.top, 7)
 
-            // Always one line, even empty, so both shelf cells end at the same height (S141: a novel
-            // opened outside the library has no saved chapters and its bar sat a line higher).
-            Text(meta.isEmpty ? " " : meta)
-                .font(.footnote)
-                .monospacedDigit()
-                .foregroundStyle(canvas.textSecondary)
-                .lineLimit(1)
-                .padding(.top, 2)
-
-            Capsule()
-                .fill(canvas.surface2)
-                .frame(height: 3)
-                .overlay(alignment: .leading) {
-                    GeometryReader { geo in
-                        Capsule()
-                            .fill(Color.red)
-                            .frame(width: geo.size.width * min(max(progress, 0), 1))
-                    }
-                }
-                .padding(.top, 8)
         }
         .frame(width: Self.width, alignment: .leading)
         .contentShape(Rectangle())

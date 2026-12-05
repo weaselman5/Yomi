@@ -698,8 +698,9 @@ struct MangaDetailView: View {
                             chapterForNav = ch
                         }
                     } label: {
-                        Label(resumeButtonTitle, systemImage: "play.fill")
-                            .detailPillLabel()
+                        Label(resumeButtonTitle, systemImage: "book")
+                            .font(.headline).padding(.horizontal, 24).padding(.vertical, 12)
+                            .foregroundStyle(.white).background(Color.red, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(chapters.isEmpty || !canOpenReader)
@@ -714,6 +715,14 @@ struct MangaDetailView: View {
             .background(alignment: .top) {
                 backdrop
                     .frame(height: 580)
+                    .overlay {
+                        GeometryReader { geo in
+                            CoverImage(url: manga.coverURL)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped().opacity(0.32)
+                        }
+                        LinearGradient(colors: [.clear, canvas.bg], startPoint: .top, endPoint: .bottom)
+                    }
                     .clipped()
                     .allowsHitTesting(false)
             }
@@ -2057,6 +2066,11 @@ private struct ChapterRow: View {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isSelected ? Color.accentColor : canvas.textSecondary)
                     .font(.title3)
+            }
+            if let number = chapter.chapterNumber, number.isFinite {
+                Text(number.formatted(.number.precision(.fractionLength(0...2))))
+                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color.red).frame(minWidth: 48)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(Notation.chapterTitle(chapter.name, number: chapter.chapterNumber))
