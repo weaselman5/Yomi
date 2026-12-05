@@ -6,6 +6,7 @@ struct LibraryView: View {
     @State private var extensionManager = ExtensionManager.shared
     @State private var settings = AppSettings.shared
     @Environment(\.yomiCanvas) private var canvas
+    @AppStorage("panelPunkHiddenRecent") private var hiddenRecent = ""
     @State private var isSelecting = false
     @State private var showCoverRepair = false
     @State private var selectedIds: Set<String> = []
@@ -160,13 +161,12 @@ struct LibraryView: View {
                             if !isSelecting && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels) }
                             if !isSelecting && showsManga && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil {
                                 let dates = viewModel.libraryAddedDates
-                                let recent = Array(shownManga.filter { dates[$0.id] != nil }.sorted {
+                                let recent = Array(shownManga.filter { dates[$0.id] != nil && !hiddenRecent.split(separator: ",").contains(Substring(Data($0.id.utf8).base64EncodedString())) }.sorted {
                                     (dates[$0.id] ?? 0) > (dates[$1.id] ?? 0)
                                 }.prefix(20))
                                 if !recent.isEmpty {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Text("Recently Added").font(.title2.bold())
-                                            .padding(.horizontal, YomiTokens.Layout.screenMargin)
+                                    HStack(alignment: .center, spacing: 4) {
+                                        PanelPunkVerticalShelfLabel(title: "Recently Added", icon: "clock", height: 190)
                                         ScrollView(.horizontal, showsIndicators: false) {
                                             LazyHStack(alignment: .top, spacing: 12) {
                                                 ForEach(recent) { manga in
@@ -178,6 +178,11 @@ struct LibraryView: View {
                                                             Text(manga.title).font(.caption).lineLimit(2)
                                                         }.frame(width: 105, alignment: .leading)
                                                     }.buttonStyle(.plain)
+                                                    .contextMenu {
+                                                        Button("Remove from Recently Added", systemImage: "eye.slash") {
+                                                            hiddenRecent += "," + Data(manga.id.utf8).base64EncodedString()
+                                                        }
+                                                    }
                                                 }
                                             }.padding(.horizontal, YomiTokens.Layout.screenMargin)
                                         }
@@ -1382,9 +1387,8 @@ private struct PanelPunkInlineCollections: View {
     @ViewBuilder private func shelf(_ heading: String, publisher: Bool) -> some View {
         let entries = groups(publisher: publisher)
         if !entries.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(heading).font(.title2.bold()).foregroundStyle(canvas.textPrimary)
-                    .padding(.horizontal, YomiTokens.Layout.screenMargin)
+            HStack(alignment: .center, spacing: 4) {
+                PanelPunkVerticalShelfLabel(title: heading, icon: publisher ? "books.vertical" : "square.grid.2x2", height: publisher ? 112 : 84)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
                         ForEach(entries, id: \.name) { entry in

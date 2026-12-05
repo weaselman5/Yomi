@@ -44,6 +44,13 @@ struct ContinueReadingRow: View {
     var showsManga = true
     var showsNovels = true
     @State private var items: [ContinueItem] = []
+    @AppStorage("panelPunkHiddenResume") private var hiddenResume = ""
+    private func token(_ item: ContinueItem) -> String {
+        Data(item.id.utf8).base64EncodedString() + ":" + String(item.lastReadAt?.timeIntervalSince1970 ?? 0)
+    }
+    private var visibleItems: [ContinueItem] {
+        items.filter { !hiddenResume.split(separator: ",").contains(Substring(token($0))) }
+    }
     @Environment(\.yomiCanvas) private var canvas
 
     var body: some View {
@@ -51,22 +58,25 @@ struct ContinueReadingRow: View {
         // A Group containing EmptyView() has no layout presence — onAppear never fires.
         // S138: one Apple Music-style shelf replaces the hero card + "Up next" (RESEARCH §26).
         VStack(alignment: .leading, spacing: 0) {
-            if !items.isEmpty {
-                Text("Continue reading")
-                    .font(.title2.bold())
-                    .foregroundStyle(canvas.textPrimary)
-                    .padding(.horizontal, YomiTokens.Layout.screenMargin)
-                    .padding(.top, 12)
-                    .padding(.bottom, 12)
+            if !visibleItems.isEmpty {
+                HStack(alignment: .center, spacing: 4) {
+                PanelPunkVerticalShelfLabel(title: "Resume", icon: "book.open", height: 200)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
-                    ForEach(items) { item in
+                    ForEach(visibleItems) { item in
+                        Group {
                         switch item {
                         case .manga(let manga):
                             ContinueReadingCell(manga: manga)
                         case .novel(let novel):
                             ContinueReadingNovelCell(novel: novel)
+                        }
+                        }
+                        .contextMenu {
+                            Button("Remove from Continue Reading", systemImage: "eye.slash") {
+                                hiddenResume += "," + token(item)
+                            }
                         }
                     }
                 }
@@ -75,6 +85,7 @@ struct ContinueReadingRow: View {
                 // #256: the Library's VStack has spacing 0, so without this the progress bars touched the first
                 // grid row (no "Manga" header in between when the Manga | Novels switch shows one type).
                 .padding(.bottom, 24)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -261,7 +272,7 @@ private struct ContinueShelfLabel: View {
                 .overlay(alignment: .leading) {
                     GeometryReader { geo in
                         Capsule()
-                            .fill(canvas.textSecondary)
+                            .fill(Color.red)
                             .frame(width: geo.size.width * min(max(progress, 0), 1))
                     }
                 }
@@ -451,5 +462,22 @@ extension Notification.Name {
         }
         let entry = Entry(chapterId: chapterId, chapterName: chapterName, page: page, jpeg: jpeg)
         if let data = try? JSONEncoder().encode(entry) { try? data.write(to: file(id), options: .atomic) }
+    }
+}
+
+struct PanelPunkVerticalShelfLabel: View {
+    let title: String
+    let icon: String
+    let height: CGFloat
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(Color.red)
+            Text(title.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1)
+                .fixedSize().rotationEffect(.degrees(-90))
+                .frame(width: 24, height: max(50, height - 24))
+        }
+        .frame(width: 36, height: height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
     }
 }
