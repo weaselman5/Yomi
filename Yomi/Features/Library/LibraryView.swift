@@ -8,6 +8,9 @@ struct LibraryView: View {
     @Environment(\.yomiCanvas) private var canvas
     @AppStorage("panelPunkHiddenRecent") private var hiddenRecent = ""
     @State private var spotlightIndex = 0
+    @State private var featured: [Manga] = []
+    @State private var catalogOpen = false
+    private var cinematicHome: Bool { !catalogOpen && !isSelecting && showsManga && !shownManga.isEmpty && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil && viewModel.statusFilter == nil && !viewModel.sourceFilterActive }
     @State private var isSelecting = false
     @State private var showCoverRepair = false
     @State private var selectedIds: Set<String> = []
@@ -158,14 +161,19 @@ struct LibraryView: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             typeSwitch
-                            categoryTabBar
-                            if !isSelecting && showsManga && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil && !shownManga.isEmpty {
-                                PanelPunkSpotlight(titles: Array(shownManga.prefix(30)), index: $spotlightIndex)
-                                    .padding(.horizontal, YomiTokens.Layout.screenMargin)
-                                    .padding(.vertical, 12)
+                            if !cinematicHome { categoryTabBar }
+                            if cinematicHome {
+                                PanelPunkSpotlight(titles: featured.isEmpty ? Array(shownManga.prefix(10)) : featured, index: $spotlightIndex)
+                                Button { catalogOpen = true } label: {
+                                    Label("All Comics · \(shownManga.count)", systemImage: "books.vertical")
+                                        .font(.subheadline.weight(.semibold)).padding(10)
+                                        .background(.thinMaterial, in: Capsule())
+                                }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 12)
+                            } else if catalogOpen && !isSelecting {
+                                Button { catalogOpen = false } label: { Label("Home", systemImage: "chevron.left") }.padding()
                             }
-                            if !isSelecting && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels) }
-                            if !isSelecting && showsManga && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil {
+                            if cinematicHome { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels) }
+                            if cinematicHome {
                                 let dates = viewModel.libraryAddedDates
                                 let recent = Array(shownManga.filter { dates[$0.id] != nil && !hiddenRecent.split(separator: ",").contains(Substring(Data($0.id.utf8).base64EncodedString())) }.sorted {
                                     (dates[$0.id] ?? 0) > (dates[$1.id] ?? 0)
@@ -192,10 +200,9 @@ struct LibraryView: View {
                                         }
                                     }.padding(.vertical, 10)
                                 }
-                                PanelPunkHomeHubs(titles: shownManga)
-                                PanelPunkInlineCollections(titles: viewModel.mangas)
+                                PanelPunkHomeHubs(titles: shownManga, openCatalog: { catalogOpen = true })
                             }
-                            if !shownManga.isEmpty {
+                            if !cinematicHome && !shownManga.isEmpty {
                                 // Show "Manga" header only when novels are also present
                                 LibrarySectionHeader(title: viewModel.selectedCategoryId == nil && viewModel.searchText.isEmpty ? "All Comics" : "Comics", count: shownManga.count)
                                 if settings.libraryDisplayMode == "list" {
@@ -305,7 +312,7 @@ struct LibraryView: View {
                                     .padding(.horizontal, YomiTokens.Layout.screenMargin)
                                 }
                             }
-                            if !shownNovels.isEmpty {
+                            if !cinematicHome && !shownNovels.isEmpty {
                                 VStack(alignment: .leading, spacing: 0) {
                                     // Like the Manga header: only when both are on the page (the switch shows one type).
                                     if !shownManga.isEmpty {
@@ -447,7 +454,13 @@ struct LibraryView: View {
                     }
                 }
             }
-            .background(PanelPunkCollage(titles: Array(shownManga.prefix(12))).ignoresSafeArea())
+            .background(PanelPunkCollage(titles: featured.isEmpty ? Array(shownManga.prefix(10)) : featured).ignoresSafeArea())
+            .onChange(of: shownManga.map(\.id), initial: true) { _, _ in
+                if featured.isEmpty || !featured.allSatisfy({ item in shownManga.contains(where: { $0.id == item.id }) }) {
+                    featured = Array(shownManga.filter { $0.coverURL != nil }.shuffled().prefix(10))
+                    spotlightIndex = 0
+                }
+            }
             .navigationTitle(isSelecting
                 ? { let total = selectedIds.count + selectedNovelIds.count; return total == 0 ? "Select" : "\(total) selected" }()
                 : "Library")
@@ -455,6 +468,7 @@ struct LibraryView: View {
                 NavigationStack { PanelPunkCoverRepairView(titles: viewModel.mangas) }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .searchable(text: $viewModel.searchText, prompt: "Search library")
             .toolbar {
                 if !isSelecting {
@@ -493,6 +507,7 @@ struct LibraryView: View {
                 } else {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
+                            catalogOpen = true
                             settings.libraryDisplayMode = settings.libraryDisplayMode == "grid" ? "list" : "grid"
                         } label: {
                             Image(systemName: settings.libraryDisplayMode == "grid" ? "list.bullet" : "square.grid.2x2")
@@ -1473,17 +1488,24 @@ private struct PanelPunkCollage: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         GeometryReader { geo in
+            let w = max(90, geo.size.width / 4)
             ZStack {
-                PanelPunkPaperBackground()
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                    ForEach(titles) { manga in
-                        CoverImage(url: manga.coverURL)
-                            .frame(height: max(100, geo.size.width / 3))
-                            .clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+                scheme == .dark ? Color.black : Color(red: 0.89, green: 0.86, blue: 0.86)
+                VStack(spacing: 8) {
+                    ForEach(0..<5, id: \.self) { row in
+                        HStack(spacing: 8) {
+                            ForEach(0..<5, id: \.self) { col in
+                                if !titles.isEmpty {
+                                    CoverImage(url: titles[(row * 5 + col) % titles.count].coverURL)
+                                        .frame(width: w, height: w * 1.5).clipped()
+                                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                                }
+                            }
+                        }
                     }
-                }
-                .rotationEffect(.degrees(-12)).scaleEffect(1.2)
-                .opacity(scheme == .dark ? 0.24 : 0.12)
+                }.rotationEffect(.degrees(-12))
+                    .opacity(scheme == .dark ? 0.42 : 0.27)
+                LinearGradient(colors: [scheme == .dark ? .black.opacity(0.3) : .white.opacity(0.38), .clear, scheme == .dark ? .black.opacity(0.65) : .white.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
             }.frame(width: geo.size.width, height: geo.size.height).clipped()
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -1495,13 +1517,13 @@ private struct PanelPunkPoster: View {
         CoverImage(url: manga.coverURL)
             .frame(width: 105, height: 156).clipped()
             .overlay(alignment: .bottomLeading) {
-                Text(PanelPunkMetron.genres(manga).first ?? "Comic")
+                Text(PanelPunkMetron.genres(manga).first ?? PanelPunkMetron.publishers(manga).first ?? "")
                     .font(.system(size: 10, weight: .semibold)).lineLimit(1)
                     .padding(5).frame(maxWidth: .infinity, alignment: .leading)
                     .background(LinearGradient(colors: [.black.opacity(0.9), .clear], startPoint: .bottom, endPoint: .top))
             }
             .overlay(alignment: .topTrailing) {
-                Image(systemName: manga.readingStatus == .completed ? "checkmark.circle.fill" : "book.circle.fill")
+                Image(systemName: manga.readingStatus == .completed ? "checkmark.circle.fill" : (manga.lastReadAt != nil || manga.readingStatus == .reading ? "circle.lefthalf.filled" : "book.circle"))
                     .font(.system(size: 17)).foregroundStyle(.white, .red).padding(5)
             }
             .foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius: 9))
@@ -1515,12 +1537,16 @@ private struct PanelPunkSpotlight: View {
             let manga = titles[index % titles.count]
             ZStack(alignment: .bottomLeading) {
                 GeometryReader { geo in
-                    CoverImage(url: manga.coverURL)
-                        .frame(width: geo.size.width * 0.66, height: geo.size.height)
-                        .clipped().frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                LinearGradient(colors: [.black, .black.opacity(0.75), .clear], startPoint: .leading, endPoint: .trailing)
-                LinearGradient(colors: [.black.opacity(0.85), .clear], startPoint: .bottom, endPoint: .center)
+                    HStack(spacing: 8) {
+                        ForEach(0..<4, id: \.self) { offset in
+                            CoverImage(url: titles[(index + offset) % titles.count].coverURL)
+                                .frame(width: geo.size.width * 0.28, height: geo.size.height * 1.05)
+                                .clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }.rotationEffect(.degrees(-12)).offset(x: geo.size.width * 0.18)
+                }.clipped()
+                LinearGradient(colors: [.black.opacity(0.96), .black.opacity(0.82), .black.opacity(0.12)], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .bottom, endPoint: .center)
                 VStack(alignment: .leading, spacing: 10) {
                     Label("SPOTLIGHT", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red)
                     Text(manga.title).font(.system(size: 32, weight: .heavy)).lineLimit(2)
@@ -1530,7 +1556,7 @@ private struct PanelPunkSpotlight: View {
                     }
                     HStack {
                         NavigationLink(destination: MangaDetailView(manga: manga)) {
-                            Label("Read", systemImage: "book").font(.subheadline.bold()).padding(.horizontal, 22).padding(.vertical, 10).background(Color.red, in: Capsule())
+                            Label("Comic Details", systemImage: "book").font(.subheadline.bold()).padding(.horizontal, 22).padding(.vertical, 10).background(Color.red, in: Capsule())
                         }.buttonStyle(.plain)
                         Button { index = (index + 1) % titles.count } label: {
                             Image(systemName: "arrow.right").padding(12).background(.white.opacity(0.2), in: Circle())
@@ -1542,13 +1568,21 @@ private struct PanelPunkSpotlight: View {
                         }
                     }
                 }.padding(20).frame(maxWidth: 380, alignment: .leading)
-            }.frame(height: 300).background(Color.black).foregroundStyle(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+            }.frame(height: 340).foregroundStyle(.white)
+                .clipped()
+                .task(id: titles.map(\.id)) {
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(for: .seconds(9)) } catch { return }
+                        guard !Task.isCancelled, !titles.isEmpty else { return }
+                        withAnimation(.easeInOut(duration: 0.45)) { index = (index + 1) % titles.count }
+                    }
+                }
         }
     }
 }
 private struct PanelPunkHomeHubs: View {
     let titles: [Manga]
+    let openCatalog: () -> Void
     @State private var shuffled: [Manga] = []
     var body: some View {
         VStack(spacing: 14) {
@@ -1571,7 +1605,7 @@ private struct PanelPunkHomeHubs: View {
                 PanelPunkVerticalShelfLabel(title: "My Library", icon: "books.vertical", height: 110)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
-                        hub("All Comics", color: .red, items: titles)
+                        Button(action: openCatalog) { tile("All Comics", color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
                         hub("Reading", color: .blue, items: titles.filter { $0.readingStatus == .reading || $0.lastReadAt != nil })
                         hub("Completed", color: .orange, items: titles.filter { $0.readingStatus == .completed })
                     }.padding(.horizontal, 12)
@@ -1583,7 +1617,7 @@ private struct PanelPunkHomeHubs: View {
                     HStack(spacing: 12) {
                         ForEach(PanelPunkCollectionsView.Kind.allCases) { kind in
                             NavigationLink(destination: PanelPunkCollectionsView(titles: titles, initialKind: kind)) {
-                                tile(kind.rawValue, color: kind == .publisher ? .orange : kind == .genre ? .purple : .teal, items: titles)
+                                tile(kind.rawValue, color: kind == .publisher ? .orange : kind == .genre ? .purple : kind == .writer ? .blue : .teal, items: Array(titles.dropFirst((PanelPunkCollectionsView.Kind.allCases.firstIndex(of: kind) ?? 0) * 3).prefix(3)))
                             }.buttonStyle(.plain)
                         }
                     }.padding(.horizontal, 12)
@@ -1599,6 +1633,7 @@ private struct PanelPunkHomeHubs: View {
     private func tile(_ name: String, color: Color, items: [Manga]) -> some View {
         HStack(spacing: 8) {
             ZStack {
+                if items.isEmpty { Image(systemName: "books.vertical").font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
                 ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { entry in
                     CoverImage(url: entry.element.coverURL).frame(width: 48, height: 72).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 4))
@@ -1606,10 +1641,10 @@ private struct PanelPunkHomeHubs: View {
                         .offset(x: CGFloat(entry.offset - 1) * 12)
                 }
             }.frame(width: 80)
-            Text(name).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
+            Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.65)
             Spacer(minLength: 0)
         }.padding(12).frame(width: 205, height: 105)
             .foregroundStyle(.white)
-            .background(LinearGradient(colors: [color, color.opacity(0.65), .black.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
+            .background(LinearGradient(colors: [color, color.opacity(0.85), color.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
     }
 }

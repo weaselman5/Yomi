@@ -60,7 +60,7 @@ struct ContinueReadingRow: View {
         VStack(alignment: .leading, spacing: 0) {
             if !visibleItems.isEmpty {
                 HStack(alignment: .center, spacing: 4) {
-                PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 180)
+                PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
@@ -218,11 +218,14 @@ private struct ContinueShelfLabel: View {
 
     var preview: UIImage? = nil
     var pageNumber: Int? = nil
-    static let width: CGFloat = 240
+    static let width: CGFloat = 200
 
     private var meta: String {
-        let percent = progress > 0 ? Notation.progress(progress) : nil
-        return [chapterName.map(Notation.shortChapter), pageNumber.map { "Page \($0)" }, percent].compactMap { $0 }.joined(separator: " · ")
+        let chapter = chapterName.map { name -> String in
+            let stripped = name.replacingOccurrences(of: title, with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespacesAndNewlines)
+            return Notation.shortChapter(stripped.isEmpty ? name : stripped)
+        }
+        return [chapter, pageNumber.map { "Page \($0)" }].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -239,7 +242,7 @@ private struct ContinueShelfLabel: View {
                     CoverImage(url: coverURL)
                 }
             }
-            .frame(width: Self.width, height: 135)
+            .frame(width: Self.width, height: 112.5)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: YomiTokens.Radius.cover))
             .overlay(alignment: .bottomTrailing) {
@@ -463,13 +466,11 @@ struct PanelPunkVerticalShelfLabel: View {
     let icon: String
     let height: CGFloat
     var body: some View {
-        VStack(spacing: 4) {
+        HStack(spacing: 6) {
+            Text(title.uppercased()).font(.system(size: 10, weight: .bold)).tracking(0.6)
             Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(Color.red)
-            Text(title.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1)
-                .fixedSize().rotationEffect(.degrees(-90))
-                .frame(width: 24, height: max(50, height - 24))
-        }
-        .frame(width: 36, height: height)
+        }.fixedSize().rotationEffect(.degrees(-90))
+        .frame(width: 30, height: height, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
     }
