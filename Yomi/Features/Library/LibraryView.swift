@@ -1564,7 +1564,13 @@ private struct PanelPunkSpotlight: View {
     @AppStorage("ppHeroSize") private var heroSize = 1
     private func spotlightDescription(_ manga: Manga) -> String {
         let summary = Notation.plainText(manga.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !summary.isEmpty && !PanelPunkMetron.publishers(manga).contains(where: { $0.caseInsensitiveCompare(summary) == .orderedSame }) { return summary }
+        let normalized = summary.lowercased().replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let junk = ["na", "n/a", "none", "null", "unknown", "-", "no description", "no synopsis"]
+        let cleanSummary = summary.components(separatedBy: .newlines).filter { line in
+            let value = line.lowercased().replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespaces)
+            return !value.hasPrefix("original:") && !value.hasPrefix("translated:") && !value.hasPrefix("original language:") && !value.hasPrefix("translated language:")
+        }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSummary.isEmpty && !junk.contains(normalized) && !PanelPunkMetron.publishers(manga).contains(where: { $0.caseInsensitiveCompare(cleanSummary) == .orderedSame }) { return cleanSummary }
         var credits: [String] = []
         if let author = manga.author, !author.isEmpty { credits.append("Writer: " + author) }
         if let artist = manga.artist, !artist.isEmpty { credits.append("Artist: " + artist) }
@@ -1578,13 +1584,14 @@ private struct PanelPunkSpotlight: View {
                 Color.black
                 GeometryReader { geo in
                     let diameter = min(geo.size.height * 0.91, geo.size.width * 0.49)
-                    let step = diameter + 3
+                    let step = diameter + 6
                     let active = index % titles.count
                     ZStack {
                         ForEach(Array(titles.enumerated()), id: \.element.id) { entry in
                             let delta = (entry.offset - active + titles.count) % titles.count
                             let selected = delta == 0
-                            let slot = delta == 0 ? 0 : (delta % 2 == 0 ? -(delta / 2) : (delta + 1) / 2)
+                            let slots: [(CGFloat, CGFloat)] = [(0, 0), (-1, 0), (1, 0), (-0.5, -0.87), (0.5, -0.87), (-0.5, 0.87), (0.5, 0.87), (-1.5, -0.87), (-1.5, 0.87), (1.5, 0.87)]
+                            let slot = slots[delta % slots.count]
                             KFImage(entry.element.coverURL)
                                 .coverSized()
                                 .keiyoushiCoverFallback(entry.element.coverURL)
@@ -1599,13 +1606,13 @@ private struct PanelPunkSpotlight: View {
                                 .clipShape(Circle())
                                 .id(entry.element.id)
                                 .saturation(selected ? 1 : 0)
-                                .opacity(selected ? 1 : 0.55)
-                                .offset(x: selected ? 0 : CGFloat(slot) * step * 0.55, y: selected ? 0 : (slot % 2 == 0 ? -1 : 1) * step * 0.88)
+                                .opacity(ready.contains(entry.element.id) ? (selected ? 1 : 0.65) : 0)
+                                .offset(x: slot.0 * step, y: slot.1 * step)
                                 .zIndex(selected ? 2 : 0)
                         }
                     }
                     .rotationEffect(.degrees(-12))
-                    .position(x: geo.size.width * 0.77, y: geo.size.height * 0.5)
+                    .position(x: geo.size.width * 0.64, y: geo.size.height * 0.5)
                     .animation(.easeInOut(duration: 0.65), value: index)
                 }.clipped()
                 LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.88), location: 0.35), .init(color: .black.opacity(0.18), location: 0.66), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
@@ -1643,7 +1650,7 @@ private struct PanelPunkSpotlight: View {
                 .background(Color.black.ignoresSafeArea(edges: .top))
                 .task(id: titles.map(\.id)) {
                     while !Task.isCancelled {
-                        do { try await Task.sleep(for: .seconds(9)) } catch { return }
+                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
                         guard !Task.isCancelled, !titles.isEmpty else { return }
                         withAnimation(.easeInOut(duration: 0.45)) { advance() }
                     }
