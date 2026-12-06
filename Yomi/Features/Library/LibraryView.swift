@@ -1642,6 +1642,7 @@ private struct PanelPunkHomeHubs: View {
     @AppStorage("ppShuffleSize") private var shuffleSize = 1
     @AppStorage("ppLibrarySize") private var librarySize = 1
     @AppStorage("ppDiscoverSize") private var discoverSize = 1
+    @AppStorage("ppPublisherLogoSize") private var publisherLogoSize = 1
     private var shuffleWidth: CGFloat { PanelPunkShelfSize.width(shuffleSize, base: 135) }
     @State private var shuffled: [Manga] = []
     var body: some View {
@@ -1702,7 +1703,7 @@ private struct PanelPunkHomeHubs: View {
                         ZStack {
                             Color.white
                             Image("Publisher-" + entry.element).resizable().scaledToFit().padding(4)
-                        }.frame(width: 48, height: 72)
+                        }.frame(width: PanelPunkShelfSize.width(publisherLogoSize, base: 48), height: PanelPunkShelfSize.width(publisherLogoSize, base: 72))
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
                         .offset(x: CGFloat(entry.offset - 1) * 12)

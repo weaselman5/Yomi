@@ -201,7 +201,7 @@ struct MangaDetailView: View {
         // "Continue" while chapters load, so the label doesn't flash "Start" → "Chapter 25".
         if chapters.isEmpty { return String(localized: "Continue") }
         guard hasStartedReading, let ch = resumeChapter else { return String(localized: "Start") }
-        if let num = ch.chapterNumber { return Notation.chapter(num) }
+        if let num = ch.chapterNumber { return Notation.chapter(num).replacingOccurrences(of: "Chapter", with: "Issue") }
         return String(localized: "Continue")
     }
 
@@ -214,7 +214,7 @@ struct MangaDetailView: View {
         var parts: [String] = []
         if let author = manga.author, !author.isEmpty { parts.append(author) }
         if manga.status != .unknown { parts.append(Notation.status(manga.status.rawValue)) }
-        if !readingChapters.isEmpty { parts.append(String(localized: "\(readingChapters.count) chapters")) }
+        if !readingChapters.isEmpty { parts.append(String(localized: "\(readingChapters.count) issues")) }
         if let score = aniListScore { parts.append("\(score)%") }
         return parts.joined(separator: " · ")
     }

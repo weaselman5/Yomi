@@ -983,6 +983,7 @@ struct PanelPunkHomeSettings: View {
     @AppStorage("ppShuffleSize") private var shuffle = 1
     @AppStorage("ppLibrarySize") private var library = 1
     @AppStorage("ppDiscoverSize") private var discover = 1
+    @AppStorage("ppPublisherLogoSize") private var publisherLogo = 1
     @AppStorage("ppHeroSize") private var hero = 1
     var body: some View {
         Form {
@@ -991,8 +992,9 @@ struct PanelPunkHomeSettings: View {
             picker("Daily Picks", $shuffle)
             picker("My Library", $library)
             picker("Discover", $discover)
+            picker("Publisher logos", $publisherLogo)
             picker("Hero height", $hero)
-            Button("Reset sizes") { resume = 1; recent = 1; shuffle = 1; library = 1; discover = 1; hero = 1 }
+            Button("Reset sizes") { resume = 1; recent = 1; shuffle = 1; library = 1; discover = 1; publisherLogo = 1; hero = 1 }
         }.navigationTitle("Customize Home")
     }
     private func picker(_ title: String, _ value: Binding<Int>) -> some View {
