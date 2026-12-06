@@ -1553,6 +1553,14 @@ private struct PanelPunkPoster: View {
 private struct PanelPunkSpotlight: View {
     let titles: [Manga]
     @Binding var index: Int
+    @State private var ready = Set<Manga.ID>()
+    private func advance() {
+        guard !titles.isEmpty else { return }
+        for offset in 1...titles.count {
+            let next = (index + offset) % titles.count
+            if ready.contains(titles[next].id) { index = next; return }
+        }
+    }
     @AppStorage("ppHeroSize") private var heroSize = 1
     private func spotlightDescription(_ manga: Manga) -> String {
         let summary = Notation.plainText(manga.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1573,20 +1581,27 @@ private struct PanelPunkSpotlight: View {
                     let step = diameter + 3
                     let active = index % titles.count
                     ZStack {
-                        ForEach(-1...1, id: \.self) { row in
-                            ForEach(0..<titles.count, id: \.self) { n in
-                                let selected = row == 0 && n == active
-                                KFImage(titles[(n + abs(row) * 3) % titles.count].coverURL)
-                                    .coverSized()
-                                    .keiyoushiCoverFallback(titles[(n + abs(row) * 3) % titles.count].coverURL)
-                                    .placeholder { CoverImage(url: manga.coverURL).opacity(0.65) }
-                                    .resizable().scaledToFill()
-                                    .frame(width: diameter, height: diameter).clipped()
-                                    .clipShape(Circle())
-                                    .saturation(selected ? 1 : 0)
-                                    .opacity(selected ? 1 : 0.55)
-                                    .offset(x: CGFloat(n - active) * step + CGFloat(row) * step * 0.5, y: CGFloat(row) * step * 0.87)
-                            }
+                        ForEach(Array(titles.enumerated()), id: \.element.id) { entry in
+                            let delta = (entry.offset - active + titles.count) % titles.count
+                            let selected = delta == 0
+                            let slot = delta == 0 ? 0 : (delta % 2 == 0 ? -(delta / 2) : (delta + 1) / 2)
+                            KFImage(entry.element.coverURL)
+                                .coverSized()
+                                .keiyoushiCoverFallback(entry.element.coverURL)
+                                .onSuccess { _ in
+                                    ready.insert(entry.element.id)
+                                    if !ready.contains(titles[index % titles.count].id) { index = entry.offset }
+                                }
+                                .placeholder { Circle().fill(Color(white: 0.12)) }
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: diameter, height: diameter)
+                                .clipShape(Circle())
+                                .id(entry.element.id)
+                                .saturation(selected ? 1 : 0)
+                                .opacity(selected ? 1 : 0.55)
+                                .offset(x: selected ? 0 : CGFloat(slot) * step * 0.55, y: selected ? 0 : (slot % 2 == 0 ? -1 : 1) * step * 0.88)
+                                .zIndex(selected ? 2 : 0)
                         }
                     }
                     .rotationEffect(.degrees(-12))
@@ -1604,7 +1619,7 @@ private struct PanelPunkSpotlight: View {
                         NavigationLink(destination: MangaDetailView(manga: manga)) {
                             Label("Comic Details", systemImage: "book").font(.subheadline.bold()).padding(.horizontal, 22).padding(.vertical, 10).background(Color.red, in: Capsule())
                         }.buttonStyle(.plain)
-                        Button { index = (index + 1) % titles.count } label: {
+                        Button { advance() } label: {
                             Image(systemName: "arrow.right").padding(12).background(.white.opacity(0.2), in: Circle())
                         }.buttonStyle(.plain).accessibilityLabel("Next featured comic")
                     }
@@ -1630,7 +1645,7 @@ private struct PanelPunkSpotlight: View {
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(9)) } catch { return }
                         guard !Task.isCancelled, !titles.isEmpty else { return }
-                        withAnimation(.easeInOut(duration: 0.45)) { index = (index + 1) % titles.count }
+                        withAnimation(.easeInOut(duration: 0.45)) { advance() }
                     }
                 }
         }
@@ -1687,7 +1702,7 @@ private struct PanelPunkHomeHubs: View {
                     }.padding(.horizontal, 12)
                 }
             }
-        }.onAppear { if shuffled.isEmpty { shuffled = Array(titles.shuffled().prefix(20)) } }
+        }.onAppear { if shuffled.isEmpty { shuffled = Array(titles.filter { $0.coverURL != nil }.shuffled().prefix(20)) } }
     }
     private func hub(_ name: String, color: Color, items: [Manga]) -> some View {
         NavigationLink(destination: PanelPunkCollectionTitles(name: name, titles: items)) {
