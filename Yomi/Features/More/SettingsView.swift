@@ -1106,7 +1106,10 @@ struct PanelPunkOutlineNumber: View {
     static func summary(_ manga: Manga) -> String? {
         PanelPunkMetron.cache[PanelPunkMetron.key(manga)]?.series?.desc ?? metadata[PanelPunkMetron.key(manga)]?.volume?.description
     }
-    static var nextCV = Date.distantPast
+    static var nextCV: Date {
+        get { UserDefaults.standard.object(forKey: "PanelPunk.ComicVine.NextRequest") as? Date ?? .distantPast }
+        set { UserDefaults.standard.set(newValue, forKey: "PanelPunk.ComicVine.NextRequest") }
+    }
     static var attempted = Set<String>()
     static var covers: [String: [String: String]] = {
         (try? JSONDecoder().decode([String: [String: String]].self, from: Data(contentsOf: file))) ?? [:]
@@ -1246,17 +1249,25 @@ struct PanelPunkOutlineNumber: View {
         processed = keys.filter { PanelPunkArtwork.metadata[$0] != nil }.count
         matched = keys.filter { PanelPunkArtwork.metadata[$0]?.volume != nil }.count
     }
-    func pause() { task?.cancel() }
+    private let enabledKey = "PanelPunk.ComicVine.AutoEnrich"
+    private var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    func pause() { UserDefaults.standard.set(false, forKey: enabledKey); task?.cancel() }
+    func resume() { if enabled { run() } }
+    func start() { UserDefaults.standard.set(true, forKey: enabledKey); run() }
+    private func run() {
+        guard appDatabase != nil else { return }
+        begin()
+    }
     func test() async {
         guard !running else { return }
         running = true
-        defer { running = false }
+        defer { running = false; resume() }
         do {
             let _: [PanelPunkArtwork.CVVolume] = try await PanelPunkArtwork.cv("volumes/", [.init(name: "filter", value: "name:Deadly Class"), .init(name: "field_list", value: "id,name,start_year")])
             status = "Comic Vine connected."
         } catch { status = "Comic Vine connection failed: " + error.localizedDescription }
     }
-    func start() {
+    private func begin() {
         guard !running, !PanelPunkArtwork.apiKey().isEmpty else { return }
         running = true
         task = Task {

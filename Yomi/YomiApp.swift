@@ -259,7 +259,7 @@ struct YomiApp: App {
                     }
                 }
             }
-                .task(id: databaseOpen) { if databaseOpen { PanelPunkMetronQueue.shared.resume() } }
+                .task(id: databaseOpen) { if databaseOpen { PanelPunkMetronQueue.shared.resume(); PanelPunkCVQueue.shared.resume() } }
                 .preferredColorScheme(settings.colorScheme)
                 .tint(Color(hex: settings.accentColor))
                 .fullScreenCover(isPresented: Binding(
@@ -292,6 +292,7 @@ struct YomiApp: App {
             guard databaseOpen else { return }
             if phase == .active {
                 PanelPunkMetronQueue.shared.resume()
+                PanelPunkCVQueue.shared.resume()
                 Task { await KeiyoushiBridge.shared.resumeIfPaused() }
                 Task { await NotificationManager.shared.checkAuthorizationStatus() }
                 NotificationManager.shared.cancelReadingReminder()

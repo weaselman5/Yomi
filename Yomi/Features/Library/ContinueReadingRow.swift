@@ -100,8 +100,8 @@ struct ContinueReadingRow: View {
                         }
                     }
                 }
-                .padding(.bottom, branded ? 18 : 24)
-                .padding(.top, branded ? 12 : 0)
+                .padding(.bottom, branded ? 15 : 24)
+                .padding(.top, branded ? 15 : 0)
                 .environment(\.panelPunkResumeBranded, branded)
                 .background {
                     if branded {
