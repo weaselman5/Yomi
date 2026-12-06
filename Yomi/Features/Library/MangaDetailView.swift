@@ -39,6 +39,8 @@ struct MangaDetailView: View {
     @State private var showCategorySheet = false
 
     // Feature 2 — Chapter pagination + filter
+    @AppStorage("ppIssueCoverLayout") private var issueCoverLayout = true
+    @State private var issueRange: Int? = nil
     @State private var displayedChapterCount: Int = 50
     @State private var chaptersDescending: Bool = true
     @State private var chapterFilter: ChapterFilter = .all
@@ -926,6 +928,9 @@ struct MangaDetailView: View {
                     .listRowSeparator(.hidden)
                 }
                 let filtered = displayedChapters
+                if issueCoverLayout && !isSelectingChapters && !filtered.isEmpty {
+                    issueCarousel(filtered)
+                } else {
                 let shown = Array(filtered.prefix(displayedChapterCount))
                 // "N chapters missing" between neighbours (A15 #32, Mihon) — only on the whole list: a filter or a
                 // search leaves holes on purpose.
@@ -961,6 +966,123 @@ struct MangaDetailView: View {
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
+                }
+            }
+        }
+    }
+
+    private func issueLayoutButton(_ icon: String, label: String, covers: Bool) -> some View {
+        Button {
+            issueCoverLayout = covers
+        } label: {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .padding(8)
+                .foregroundStyle(issueCoverLayout == covers ? Color.white : canvas.textSecondary)
+                .background(issueCoverLayout == covers ? Color.accentColor : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func issueRangeLabel(_ items: [Chapter], start: Int) -> String {
+        let end = min(start + 25, items.count) - 1
+        if let first = items[start].chapterNumber, let last = items[end].chapterNumber,
+           first.isFinite, last.isFinite {
+            return "\(min(first, last).formatted(.number.precision(.fractionLength(0...2))))–\(max(first, last).formatted(.number.precision(.fractionLength(0...2))))"
+        }
+        return "\(start + 1)–\(end + 1)"
+    }
+
+    private func issueCarousel(_ items: [Chapter]) -> some View {
+        let count = (items.count + 24) / 25
+        let resumeIndex = items.firstIndex(where: { $0.id == resumeChapter?.id }) ?? 0
+        let selected = min(max(0, issueRange ?? (resumeIndex / 25)), count - 1)
+        let subset = Array(items.dropFirst(selected * 25).prefix(25))
+        return VStack(alignment: .leading, spacing: 12) {
+            if count > 1 {
+                HStack {
+                    Menu {
+                        ForEach(0..<count, id: \.self) { range in
+                            Button(issueRangeLabel(items, start: range * 25)) { issueRange = range }
+                        }
+                    } label: {
+                        Label("Issues " + issueRangeLabel(items, start: selected * 25), systemImage: "chevron.down")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    Spacer()
+                    Button { issueRange = max(0, selected - 1) } label: { Image(systemName: "chevron.left") }
+                        .disabled(selected == 0)
+                    Button { issueRange = min(count - 1, selected + 1) } label: { Image(systemName: "chevron.right") }
+                        .disabled(selected == count - 1)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(subset) { chapter in
+                        issueCoverCard(chapter)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .id(selected)
+        }
+        .onChange(of: chapterSearchText) { _, _ in issueRange = nil }
+        .onChange(of: chapterFilter) { _, _ in issueRange = nil }
+        .onChange(of: chaptersDescending) { _, _ in issueRange = nil }
+        .listRowInsets(EdgeInsets(top: 4, leading: YomiTokens.Layout.screenMargin, bottom: 12, trailing: YomiTokens.Layout.screenMargin))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private func issueCoverCard(_ chapter: Chapter) -> some View {
+        let width: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 132 : 104
+        return Button {
+            if canOpenReader { chapterForNav = chapter }
+        } label: {
+            VStack(spacing: 6) {
+                PanelPunkIssueCover(chapter: chapter, manga: manga, bridge: bridge, width: width)
+                    .overlay(alignment: .topTrailing) {
+                        if !chapter.isRead {
+                            Circle().fill(Color.accentColor).frame(width: 9, height: 9).padding(7)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if chapter.progress > 0 && !chapter.isRead {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(.black.opacity(0.65))
+                                    Capsule().fill(Color.accentColor).frame(width: geo.size.width * CGFloat(min(1, max(0, chapter.progress))))
+                                }
+                            }.frame(height: 4).padding(5)
+                        }
+                    }
+                if let number = chapter.chapterNumber, number.isFinite {
+                    PanelPunkOutlineNumber(value: number.formatted(.number.precision(.fractionLength(0...2))), size: 25)
+                } else {
+                    Text(chapter.name).font(.caption).lineLimit(1)
+                }
+            }
+            .frame(width: width)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                let read = !chapter.isRead
+                let id = chapter.id
+                let mangaId = manga.id
+                Task.detached { try? ChapterQueries.setRead(chapterId: id, mangaId: mangaId, isRead: read) }
+                if let i = chapters.firstIndex(where: { $0.id == id }) { chapters[i].isRead = read }
+            } label: { Label(chapter.isRead ? "Mark unread" : "Mark read", systemImage: "checkmark.circle") }
+            Button { setBookmarked([chapter.id], !chapter.isBookmarked) } label: {
+                Label(chapter.isBookmarked ? "Unbookmark" : "Bookmark", systemImage: "bookmark")
+            }
+            if !chapter.isDownloaded && DownloadManager.canDownload(manga, bridge: bridge) {
+                Button { DownloadManager.shared.enqueue(chapter, manga: manga, bridge: bridge) } label: {
+                    Label("Download", systemImage: "arrow.down.circle")
+                }
             }
         }
     }
@@ -1040,6 +1162,14 @@ struct MangaDetailView: View {
                     .foregroundStyle(canvas.textSecondary)
             }
             Spacer()
+            if !chapters.isEmpty && !isSelectingChapters {
+                HStack(spacing: 2) {
+                    issueLayoutButton("square.grid.2x2", label: "Covers", covers: true)
+                    issueLayoutButton("list.bullet", label: "List", covers: false)
+                }
+                .padding(3)
+                .background(canvas.surface1, in: Capsule())
+            }
             if !chapters.isEmpty {
                 Menu {
                     Picker("Show", selection: Binding(
@@ -2314,6 +2444,7 @@ private struct PanelPunkIssueCover: View {
     let chapter: Chapter
     let manga: Manga
     let bridge: JSBridge?
+    var width: CGFloat = 52
     @State private var page: String?
     private var key: String { PageListCache.Key(sourceId: manga.sourceId, chapterId: chapter.id, path: chapter.path).digest }
 
@@ -2332,7 +2463,7 @@ private struct PanelPunkIssueCover: View {
                 }
             }
         }
-        .frame(width: 52, height: 78)
+        .frame(width: width, height: width * 1.5)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .accessibilityHidden(true)
         .task(id: key + String(bridge != nil)) {
