@@ -60,46 +60,51 @@ struct ContinueReadingRow: View {
         // S138: one Apple Music-style shelf replaces the hero card + "Up next" (RESEARCH §26).
         VStack(alignment: .leading, spacing: 0) {
             if !visibleItems.isEmpty {
-                HStack(alignment: .top, spacing: 4) {
-                if branded {
-                    Text("RESUME").font(.system(size: 13, weight: .black).italic())
-                        .foregroundStyle(.black).padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(Color(red: 0.98, green: 0.95, blue: 0.86))
-                        .overlay { Rectangle().strokeBorder(.black, lineWidth: 2) }
-                        .rotationEffect(.degrees(-90)).frame(width: 48, height: 150)
-                } else {
-                    PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150, branded: false)
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: branded ? 5 : YomiTokens.Layout.coverGutter) {
-                    ForEach(visibleItems) { item in
-                        Group {
-                        switch item {
-                        case .manga(let manga):
-                            ContinueReadingCell(manga: manga)
-                        case .novel(let novel):
-                            ContinueReadingNovelCell(novel: novel)
+                VStack(alignment: .leading, spacing: 6) {
+                    if branded {
+                        Text("RESUME").font(.system(size: 15, weight: .black).italic())
+                            .foregroundStyle(.black).fixedSize()
+                            .padding(.horizontal, 14).padding(.vertical, 5)
+                            .background(Color(red: 0.98, green: 0.95, blue: 0.86))
+                            .overlay { Rectangle().strokeBorder(.black, lineWidth: 2) }
+                            .rotationEffect(.degrees(-3))
+                            .padding(.leading, YomiTokens.Layout.screenMargin)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 5) {
+                                if let first = visibleItems.first {
+                                    resumeCell(first)
+                                        .environment(\.panelPunkStoryboardRole, 1)
+                                }
+                                ForEach(Array(stride(from: 1, to: visibleItems.count, by: 2)), id: \.self) { index in
+                                    VStack(spacing: 5) {
+                                        resumeCell(visibleItems[index])
+                                        if index + 1 < visibleItems.count {
+                                            resumeCell(visibleItems[index + 1])
+                                        }
+                                    }
+                                    .environment(\.panelPunkStoryboardRole, 2)
+                                }
+                            }
+                            .padding(.horizontal, YomiTokens.Layout.screenMargin)
                         }
-                        }
-                        .contextMenu {
-                            Button("Remove from Continue Reading", systemImage: "eye.slash") {
-                                hiddenResume += "," + token(item)
+                    } else {
+                        HStack(alignment: .top, spacing: 4) {
+                            PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150, branded: false)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
+                                    ForEach(visibleItems) { item in resumeCell(item) }
+                                }
+                                .padding(.horizontal, YomiTokens.Layout.screenMargin)
                             }
                         }
                     }
                 }
-                .padding(.horizontal, YomiTokens.Layout.screenMargin)
-                }
-                // #256: the Library's VStack has spacing 0, so without this the progress bars touched the first
-                // grid row (no "Manga" header in between when the Manga | Novels switch shows one type).
                 .padding(.bottom, branded ? 10 : 24)
-                }
                 .padding(.top, branded ? 12 : 0)
                 .environment(\.panelPunkResumeBranded, branded)
                 .background {
                     if branded {
-                        Color(red: 0.12, green: 0.025, blue: 0.035)
+                        Color(red: 0.67, green: 0.055, blue: 0.13)
                             .overlay {
                                 Canvas { context, size in
                                     for i in 0..<Int(size.width / 26 + 8) {
@@ -107,7 +112,7 @@ struct ContinueReadingRow: View {
                                         let x = CGFloat(i * 26) - 130
                                         line.move(to: CGPoint(x: x, y: size.height))
                                         line.addLine(to: CGPoint(x: x + 140, y: 0))
-                                        context.stroke(line, with: .color(.red.opacity(0.14)), lineWidth: 2)
+                                        context.stroke(line, with: .color(.black.opacity(0.13)), lineWidth: 2)
                                     }
                                 }.allowsHitTesting(false)
                             }
@@ -122,6 +127,20 @@ struct ContinueReadingRow: View {
         .onReceive(NotificationCenter.default.publisher(for: .panelPunkReadingSaved)) { _ in Task { await loadItems() } }
         .onChange(of: showsManga) { Task { await loadItems() } }
         .onChange(of: showsNovels) { Task { await loadItems() } }
+    }
+
+    private func resumeCell(_ item: ContinueItem) -> some View {
+        Group {
+            switch item {
+            case .manga(let manga): ContinueReadingCell(manga: manga)
+            case .novel(let novel): ContinueReadingNovelCell(novel: novel)
+            }
+        }
+        .contextMenu {
+            Button("Remove from Continue Reading", systemImage: "eye.slash") {
+                hiddenResume += "," + token(item)
+            }
+        }
     }
 
     /// At most two titles, most recent first (KNOWN_ISSUES #165 — PacoDealer wants "what I'm reading now", not a
@@ -239,6 +258,14 @@ enum ResumeReading {
 private struct PanelPunkResumeBrandedKey: EnvironmentKey { static let defaultValue = false }
 private extension EnvironmentValues { var panelPunkResumeBranded: Bool { get { self[PanelPunkResumeBrandedKey.self] } set { self[PanelPunkResumeBrandedKey.self] = newValue } } }
 
+private struct PanelPunkStoryboardRoleKey: EnvironmentKey { static let defaultValue = 0 }
+private extension EnvironmentValues {
+    var panelPunkStoryboardRole: Int {
+        get { self[PanelPunkStoryboardRoleKey.self] }
+        set { self[PanelPunkStoryboardRoleKey.self] = newValue }
+    }
+}
+
 private struct ContinueShelfLabel: View {
     @Environment(\.panelPunkResumeBranded) private var branded
     let customCoverPath: String?
@@ -252,9 +279,14 @@ private struct ContinueShelfLabel: View {
     var preview: UIImage? = nil
     var pageNumber: Int? = nil
     @AppStorage("ppResumeSize") private var resumeSize = 1
-    private var width: CGFloat { PanelPunkShelfSize.width(resumeSize, base: 235) }
+    @Environment(\.panelPunkStoryboardRole) private var storyboardRole
+    private var baseWidth: CGFloat { PanelPunkShelfSize.width(resumeSize, base: 235) }
+    private var width: CGFloat { storyboardRole == 1 ? baseWidth * 0.82 : storyboardRole == 2 ? baseWidth * 0.88 : baseWidth }
+    private var smallHeight: CGFloat { baseWidth * 0.40 }
+    private var artHeight: CGFloat { storyboardRole == 1 ? smallHeight * 2 + 29 : storyboardRole == 2 ? smallHeight : width * 9 / 16 }
 
     private var meta: String {
+        if branded { return pageNumber.map { "Page \($0)" } ?? "" }
         let chapter = chapterName.map { name -> String in
             let stripped = name.replacingOccurrences(of: title, with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespacesAndNewlines)
             return Notation.shortChapter(stripped.isEmpty ? name : stripped)
@@ -276,14 +308,14 @@ private struct ContinueShelfLabel: View {
                     CoverImage(url: coverURL)
                 }
             }
-            .frame(width: width, height: width * 9 / 16)
+            .frame(width: width, height: artHeight)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: YomiTokens.Radius.cover))
             .overlay(alignment: .bottomTrailing) {
                 if !meta.isEmpty {
                     Text(meta).font(.caption2.weight(.semibold)).lineLimit(1)
                         .foregroundStyle(.white).padding(5)
-                        .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 5)).padding(5)
+                        .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 5)).padding(.trailing, branded ? 20 : 5).padding(.bottom, 7)
                 }
             }
             .overlay(alignment: .bottomLeading) {
@@ -310,7 +342,8 @@ private struct ContinueShelfLabel: View {
             Text(title)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(branded ? Color.white : canvas.textPrimary)
-                .lineLimit(2)
+                .lineLimit(storyboardRole == 0 ? 2 : 1)
+                .frame(height: storyboardRole == 0 ? nil : 17, alignment: .leading)
                 .padding(.top, 7)
                 .padding(.horizontal, branded ? 10 : 0)
 
