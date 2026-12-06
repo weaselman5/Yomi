@@ -269,7 +269,7 @@ private struct ContinueShelfLabel: View {
             }
 
             Text(title)
-                .font(.subheadline)
+                .font(.caption.weight(.medium))
                 .foregroundStyle(canvas.textPrimary)
                 .lineLimit(2, reservesSpace: true)
                 .padding(.top, 7)
@@ -471,9 +471,9 @@ struct PanelPunkVerticalShelfLabel: View {
             Text(title.uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.6)
             Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(Color.red)
         }.fixedSize()
-        .frame(width: height, height: 34, alignment: .trailing)
+        .frame(width: height, height: 48, alignment: .trailing)
         .rotationEffect(.degrees(-90))
-        .frame(width: 34, height: height, alignment: .center)
+        .frame(width: 48, height: height, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
     }

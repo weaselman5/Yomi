@@ -162,15 +162,14 @@ struct LibraryView: View {
                 } else {
                     ScrollView {
                         VStack(spacing: 0) {
-                            typeSwitch
-                            if !cinematicHome { categoryTabBar }
+                            if !cinematicHome { typeSwitch; categoryTabBar }
                             if cinematicHome {
                                 PanelPunkSpotlight(titles: featured.isEmpty ? Array(shownManga.prefix(10)) : featured, index: $spotlightIndex)
                                     .padding(.bottom, 24)
                             } else if catalogOpen && !isSelecting {
                                 Button { catalogOpen = false } label: { Label("Home", systemImage: "chevron.left") }.padding()
                             }
-                            if cinematicHome { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels) }
+                            if cinematicHome { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels).padding(.top, 12) }
                             if cinematicHome {
                                 let dates = viewModel.libraryAddedDates
                                 let recent = Array(shownManga.filter { dates[$0.id] != nil && !hiddenRecent.split(separator: ",").contains(Substring(Data($0.id.utf8).base64EncodedString())) }.sorted {
@@ -427,6 +426,19 @@ struct LibraryView: View {
                                         .padding(.horizontal, YomiTokens.Layout.screenMargin)
                                     }
                                 }
+                            }
+                        }.background(alignment: .top) {
+                            if cinematicHome {
+                                Canvas { context, size in
+                                    let d = min(size.width * 0.49, CGFloat(350))
+                                    for row in 0..<5 {
+                                        for col in -1...4 {
+                                            let x = CGFloat(col) * (d + 8) + CGFloat(row % 2) * d * 0.5
+                                            let yy = CGFloat(row) * d * 0.87 + 390 - x * 0.20
+                                            context.fill(Path(ellipseIn: CGRect(x: x, y: yy, width: d, height: d)), with: .color(.red.opacity(max(0.01, 0.075 - Double(row) * 0.015))))
+                                        }
+                                    }
+                                }.allowsHitTesting(false)
                             }
                         }
                         .padding(.bottom, 24)
@@ -1544,13 +1556,14 @@ private struct PanelPunkSpotlight: View {
                 Color.black
                 GeometryReader { geo in
                     let diameter = min(geo.size.height * 0.91, geo.size.width * 0.49)
-                    let step = diameter + 12
+                    let step = diameter + 3
                     let active = index % titles.count
                     ZStack {
                         ForEach(-1...1, id: \.self) { row in
                             ForEach(0..<titles.count, id: \.self) { n in
                                 let selected = row == 0 && n == active
-                                CoverImage(url: titles[(n + abs(row) * 3) % titles.count].coverURL)
+                                KFImage(titles[(n + abs(row) * 3) % titles.count].coverURL)
+                                    .resizable().scaledToFill()
                                     .frame(width: diameter, height: diameter).clipped()
                                     .clipShape(Circle())
                                     .saturation(selected ? 1 : 0)
@@ -1566,12 +1579,10 @@ private struct PanelPunkSpotlight: View {
                 LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.88), location: 0.35), .init(color: .black.opacity(0.18), location: 0.66), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
                 LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .bottom, endPoint: .center)
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 58); Label("SPOTLIGHT", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }
-                    Text(manga.title).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.7)
+                    HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 48); Label("SPOTLIGHT", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }.frame(height: 50, alignment: .leading)
+                    Text(manga.title).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6).frame(height: 90, alignment: .topLeading)
                     Text(PanelPunkMetron.publishers(manga).joined(separator: " · ")).font(.caption).lineLimit(1)
-                    if let summary = manga.summary, !summary.isEmpty {
-                        Text(Notation.plainText(summary)).font(.subheadline).lineLimit(3)
-                    }
+                    Text(Notation.plainText(manga.summary ?? "")).font(.caption).lineLimit(2).frame(height: 32, alignment: .topLeading)
                     HStack {
                         NavigationLink(destination: MangaDetailView(manga: manga)) {
                             Label("Comic Details", systemImage: "book").font(.subheadline.bold()).padding(.horizontal, 22).padding(.vertical, 10).background(Color.red, in: Capsule())
@@ -1585,31 +1596,19 @@ private struct PanelPunkSpotlight: View {
                             Capsule().fill(i == index % 10 ? Color.red : Color.white.opacity(0.4)).frame(width: i == index % 10 ? 16 : 5, height: 4)
                         }
                     }
-                }.padding(20).frame(maxWidth: 380, alignment: .leading)
+                }.padding(.horizontal, 24).padding(.top, 40).frame(maxWidth: 380, alignment: .leading)
             }.frame(height: PanelPunkShelfSize.width(heroSize, base: 390)).foregroundStyle(.white)
                 .overlay(alignment: .top) {
                     HStack(spacing: 18) {
-                        Image("PanelPunkWordmark").resizable().scaledToFit().frame(width: 145, height: 32)
+                        HStack(spacing: 0) { Text("PANEL").foregroundStyle(.white); Text("PUNK").foregroundStyle(.red) }.font(.system(size: 23, weight: .black, design: .default))
                         Spacer()
                         Button { appRouter.selectedTab = AppRouter.tabBrowse } label: { Image(systemName: "magnifyingglass") }
                         Button { appRouter.selectedTab = AppRouter.tabUpdates } label: { Image(systemName: "arrow.clockwise") }
                         Button { appRouter.selectedTab = AppRouter.tabMore } label: { Image(systemName: "gearshape") }
-                    }.font(.title3.weight(.semibold)).buttonStyle(.plain).padding(20)
+                    }.font(.title3.weight(.semibold)).foregroundStyle(.white).buttonStyle(.plain).padding(16).background(alignment: .top) { Color.black.opacity(0.2) }
                 }
                 .background(Color.black.ignoresSafeArea(edges: .top))
                 .clipped()
-                .overlay(alignment: .bottom) {
-                    Canvas { context, size in
-                        for row in 0..<4 {
-                            for col in 0..<Int(size.width / 18 + 1) {
-                                let r = CGFloat(7 - row * 2)
-                                let x = CGFloat(col * 18 + (row % 2) * 9)
-                                let y = CGFloat(row * 8)
-                                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r * 2, height: r * 2)), with: .color(.red.opacity(Double(4 - row) * 0.12)))
-                            }
-                        }
-                    }.frame(height: 34).offset(y: 28).allowsHitTesting(false)
-                }
                 .task(id: titles.map(\.id)) {
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(9)) } catch { return }
@@ -1638,7 +1637,7 @@ private struct PanelPunkHomeHubs: View {
                             NavigationLink(destination: MangaDetailView(manga: manga)) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     PanelPunkPoster(manga: manga, unread: 0, width: shuffleWidth)
-                                    Text(manga.title).font(.caption).lineLimit(2)
+                                    Text(manga.title).font(.caption.weight(.medium)).lineLimit(2)
                                 }.frame(width: shuffleWidth)
                             }.buttonStyle(.plain)
                         }
