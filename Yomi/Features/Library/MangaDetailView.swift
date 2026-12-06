@@ -261,7 +261,7 @@ struct MangaDetailView: View {
                let uiImage = UIImage(contentsOfFile: customPath) {
                 Image(uiImage: uiImage).resizable().aspectRatio(contentMode: .fill)
             } else {
-                KFImage(manga.coverURL)
+                KFImage(PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
                     .coverSized()
                     .keiyoushiCoverFallback(manga.coverURL)
                     .placeholder { canvas.bg }
@@ -367,7 +367,13 @@ struct MangaDetailView: View {
             }
         }
         .navigationDestination(isPresented: $showMigratePicker) {
-            MigrateSourcePickerView(oldManga: manga)
+            MigrateSourcePickerView(oldManga: manga, onMigrated: { destination in
+                duplicateToOpen = destination
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    showDuplicate = true
+                }
+            })
         }
         .navigationDestination(isPresented: $showDuplicate) {
             if let duplicateToOpen { MangaDetailView(manga: duplicateToOpen) }
@@ -671,7 +677,7 @@ struct MangaDetailView: View {
                            let uiImage = UIImage(contentsOfFile: customPath) {
                             Image(uiImage: uiImage).resizable().aspectRatio(2 / 3, contentMode: .fill)
                         } else {
-                            CoverImage(url: manga.coverURL)
+                            CoverImage(url: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
                         }
                     }.frame(width: 120, height: 180)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -757,7 +763,7 @@ struct MangaDetailView: View {
     @ViewBuilder private var synopsisSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                if let rawSummary = manga.summary, !rawSummary.isEmpty {
+                if let rawSummary = PanelPunkArtwork.summary(manga) ?? manga.summary, !rawSummary.isEmpty {
                     let summary = Notation.plainText(rawSummary)
                     VStack(alignment: .leading, spacing: 4) {
                         // Collapsed: one paragraph, so blank lines don't eat the three visible lines.
@@ -2442,15 +2448,15 @@ private struct PanelPunkIssueCover: View {
     let bridge: JSBridge?
     var width: CGFloat? = 52
     @State private var page: String?
-    @State private var metadataCover: String?
+    @State private var metadataImage: UIImage?
     private var key: String { PageListCache.Key(sourceId: manga.sourceId, chapterId: chapter.id, path: chapter.path).digest }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.12))
             Image(systemName: "book.closed").font(.caption).foregroundStyle(.secondary)
-            if let metadataCover, let url = URL(string: metadataCover) {
-                KFImage(url).coverSized().resizable().scaledToFill()
+            if let image = metadataImage ?? PanelPunkArtwork.cachedURL(manga, chapter).flatMap({ PanelPunkArtwork.cachedImage($0) }) {
+                Image(uiImage: image).resizable().scaledToFill()
             } else if let page {
                 if let url = URL(string: page), url.isFileURL, let image = UIImage(contentsOfFile: url.path) {
                     Image(uiImage: image).resizable().scaledToFill()
@@ -2469,12 +2475,13 @@ private struct PanelPunkIssueCover: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .accessibilityHidden(true)
         .task(id: key + String(bridge != nil)) {
-            page = nil
-            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            if let url = PanelPunkArtwork.cachedURL(manga, chapter), let image = PanelPunkArtwork.cachedImage(url) { metadataImage = image; return }
             let result = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
             guard !Task.isCancelled else { return }
             page = result
-            metadataCover = await PanelPunkArtwork.cover(manga, chapter: chapter)
+            if let url = await PanelPunkArtwork.cover(manga, chapter: chapter) {
+                metadataImage = await PanelPunkArtwork.image(url)
+            }
         }
     }
 }

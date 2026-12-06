@@ -583,6 +583,7 @@ struct LibraryView: View {
                 }
             }
             .onAppear { Task { await viewModel.loadLibrary() } }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PanelPunkMigrationCompleted"))) { _ in Task { await viewModel.loadLibrary() } }
             // S156: the Library appears once, behind the first-run cover — a backup imported there showed
             // "No sources yet" until the tab was left and re-entered.
             .onChange(of: settings.hasSeenOnboarding) { Task { await viewModel.loadLibrary() } }
@@ -1516,7 +1517,7 @@ private struct PanelPunkPoster: View {
     let unread: Int
     var width: CGFloat = 135
     var body: some View {
-        CoverImage(url: manga.coverURL)
+        CoverImage(url: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
             .frame(width: width, height: width * 1.5).clipped()
             .overlay(alignment: .bottomLeading) {
                 Text(PanelPunkMetron.genres(manga).first ?? PanelPunkMetron.publishers(manga).first ?? "")
@@ -1561,7 +1562,7 @@ private struct PanelPunkSpotlight: View {
     }
     @AppStorage("ppHeroSize") private var heroSize = 1
     private func spotlightDescription(_ manga: Manga) -> String {
-        let summary = Notation.plainText(manga.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = Notation.plainText(PanelPunkArtwork.summary(manga) ?? manga.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let normalized = summary.lowercased().replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         let junk = ["na", "n/a", "none", "null", "unknown", "-", "no description", "no synopsis"]
         let cleanSummary = summary.components(separatedBy: .newlines).filter { line in
@@ -1657,7 +1658,7 @@ private struct PanelPunkSpotlight: View {
             if probe < candidates.count && titles.count < 10 {
                 ZStack {
                     ForEach(batch, id: \.id) { candidate in
-                        KFImage(candidate.coverURL)
+                        KFImage(PanelPunkArtwork.seriesCover(candidate) ?? candidate.coverURL)
                             .setProcessor(DownsamplingImageProcessor(size: CGSize(width: 900, height: 1350)))
                             .scaleFactor(1)
                             .backgroundDecode()

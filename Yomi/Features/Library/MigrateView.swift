@@ -601,6 +601,8 @@ struct MigrateSourcePickerView: View {
     var targets: [MigrationTarget]? = nil
     /// Pick mode: called with the chosen match, then the screen closes. Nil = migrate right here.
     var onPick: ((Manga, MigrationTarget) async throws -> Void)? = nil
+    var onMigrated: ((Manga) -> Void)? = nil
+    @State private var migratedManga: Manga?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.yomiCanvas) private var canvas
@@ -627,10 +629,12 @@ struct MigrateSourcePickerView: View {
     }
 
     init(oldManga: Manga, targets: [MigrationTarget]? = nil,
+         onMigrated: ((Manga) -> Void)? = nil,
          onPick: ((Manga, MigrationTarget) async throws -> Void)? = nil) {
         self.oldManga = oldManga
         self.targets = targets
         self.onPick = onPick
+        self.onMigrated = onMigrated
         _query = State(initialValue: oldManga.title)
     }
 
@@ -803,7 +807,11 @@ struct MigrateSourcePickerView: View {
                 .foregroundStyle(canvas.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
-            Button("Done") { dismiss() }
+            if let migratedManga { Text(SourceStatus.sourceName(oldManga.sourceId) + " → " + SourceStatus.sourceName(migratedManga.sourceId)).font(.footnote) }
+            Button("Open Migrated Comic") {
+                if let migratedManga { onMigrated?(migratedManga) }
+                dismiss()
+            }
                 .buttonStyle(.borderedProminent)
                 .tint(Color.accentColor)
         }
@@ -922,9 +930,12 @@ struct MigrateSourcePickerView: View {
             let new = choice.manga
             lastKeptOld = options.keepOld
             let newChapters = try await choice.target.chapters(for: new)
-            migrationResult = try await Task.detached(priority: .userInitiated) {
+            let result = try await Task.detached(priority: .userInitiated) {
                 try MigrationService.migrate(from: old, to: new, newChapters: newChapters, options: options)
             }.value
+            migratedManga = try await Task.detached { try MangaQueries.fetchOne(id: new.id) }.value
+            migrationResult = result
+            NotificationCenter.default.post(name: Notification.Name("PanelPunkMigrationCompleted"), object: nil)
         } catch {
             migrationError = error.localizedDescription
         }

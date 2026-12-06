@@ -35,9 +35,12 @@ enum MigrationService {
     enum MigrationError: LocalizedError {
         case noChaptersFromNewSource
         case invalidDestination
+        case verificationFailed
 
         var errorDescription: String? {
             switch self {
+            case .verificationFailed:
+                return "Migration verification failed. Changes were rolled back."
             case .invalidDestination:
                 return String(localized: "The selected result and returned chapters have different source identities.")
             case .noChaptersFromNewSource:
@@ -141,6 +144,12 @@ enum MigrationService {
                                arguments: [oldManga.id])
             }
 
+            guard let verified = try Manga.fetchOne(db, key: newManga.id),
+                  verified.inLibrary, verified.sourceId == newManga.sourceId, verified.path == newManga.path,
+                  let original = try Manga.fetchOne(db, key: oldManga.id),
+                  options.keepOld || !original.inLibrary else { throw MigrationError.verificationFailed }
+            let savedChapters = try Chapter.filter(Column("mangaId") == newManga.id).fetchAll(db)
+            guard Set(newChapters.map(\.id)).isSubset(of: Set(savedChapters.map(\.id))) else { throw MigrationError.verificationFailed }
             return Result(readChapters: marked, oldReadChapters: readOld.count,
                           newChapterCount: Set(newChapters.map(\.id)).count)
         }

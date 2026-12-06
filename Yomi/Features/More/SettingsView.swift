@@ -712,6 +712,8 @@ private struct ExcludedCategoriesView: View {
         let publisher: Named?
         let imprint: Named?
         let genres: [Named]?
+        let desc: String?
+        let image: String?
     }
     struct Page: Decodable { let next: String?; let results: [Series] }
     struct Stored: Codable { let series: Series? }
@@ -1044,6 +1046,16 @@ struct PanelPunkOutlineNumber: View {
     struct CVIssue: Decodable { let issue_number: String; let image: CVImage? }
     struct CVPage<T: Decodable>: Decodable { let results: [T]; let status_code: Int }
     static var busy = false
+    static var seriesArtwork: [String: String] = [:]
+    static func seriesCover(_ manga: Manga) -> URL? {
+        let key = PanelPunkMetron.key(manga)
+        let value = PanelPunkMetron.cache[key]?.series?.image ?? seriesArtwork[key] ?? covers[key]?["1.0"]
+        guard let value, value.hasPrefix("https://") else { return nil }
+        return URL(string: value)
+    }
+    static func summary(_ manga: Manga) -> String? {
+        PanelPunkMetron.cache[PanelPunkMetron.key(manga)]?.series?.desc
+    }
     static var nextCV = Date.distantPast
     static var attempted = Set<String>()
     static var covers: [String: [String: String]] = {
@@ -1084,6 +1096,41 @@ struct PanelPunkOutlineNumber: View {
         let page = try JSONDecoder().decode(CVPage<T>.self, from: data)
         guard page.status_code == 1 else { throw URLError(.badServerResponse) }
         return page.results
+    }
+    static var imageMemory = NSCache<NSString, UIImage>()
+    static func imageFile(_ url: String) -> URL {
+        let name = Data(url.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+        return file.deletingLastPathComponent().appendingPathComponent("IssueImages", isDirectory: true).appendingPathComponent(name + ".jpg")
+    }
+    static func cachedImage(_ url: String) -> UIImage? {
+        if let image = imageMemory.object(forKey: url as NSString) { return image }
+        guard let image = UIImage(contentsOfFile: imageFile(url).path) else { return nil }
+        imageMemory.setObject(image, forKey: url as NSString)
+        return image
+    }
+    static var imageTasks: [String: Task<UIImage?, Never>] = [:]
+    static func image(_ value: String) async -> UIImage? {
+        if let cached = cachedImage(value) { return cached }
+        if let task = imageTasks[value] { return await task.value }
+        guard let url = URL(string: value), url.scheme == "https" else { return nil }
+        let task = Task<UIImage?, Never> {
+            guard let (data, response) = try? await URLSession.shared.data(from: url),
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let image = UIImage(data: data) else { return nil }
+            let destination = imageFile(value)
+            try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? image.jpegData(compressionQuality: 0.85)?.write(to: destination, options: .atomic)
+            imageMemory.setObject(image, forKey: value as NSString)
+            return image
+        }
+        imageTasks[value] = task
+        let result = await task.value
+        imageTasks[value] = nil
+        return result
+    }
+    static func cachedURL(_ manga: Manga, _ chapter: Chapter) -> String? {
+        guard let n = chapter.chapterNumber, n.isFinite else { return nil }
+        return covers[PanelPunkMetron.key(manga)]?[String(Double(n))]
     }
     static func number(_ value: String) -> String { Double(value).map { String($0) } ?? value }
     static func cover(_ manga: Manga, chapter: Chapter) async -> String? {
