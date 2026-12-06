@@ -12,6 +12,20 @@ struct LibraryView: View {
     @State private var spotlightIndex = 0
     @State private var featured: [Manga] = []
     @State private var spotlightLabels: [String: String] = [:]
+    private var spotlightHero: some View {
+        PanelPunkSpotlight(candidates: featured, labels: spotlightLabels, index: $spotlightIndex)
+            .task(id: spotlightRefreshKey) { refreshSpotlight() }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name.panelPunkReadingSaved)) { _ in
+                Task { await viewModel.loadLibrary(); refreshSpotlight() }
+            }
+    }
+    private var spotlightRefreshKey: String {
+        let ids = shownManga.map { $0.id + ":" + String($0.lastReadAt?.timeIntervalSince1970 ?? 0) }.joined(separator: ",")
+        let dates = viewModel.libraryAddedDates.count
+        let unread = viewModel.unreadCounts.values.reduce(0, +)
+        let categories = viewModel.categories.map(\.name).joined(separator: ",")
+        return ids + "|\(dates)|\(unread)|" + categories
+    }
     private func refreshSpotlight() {
         let pool = shownManga.filter { PanelPunkArtwork.seriesCover($0) != nil || $0.coverURL != nil }
         let day = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
@@ -21,7 +35,14 @@ struct LibraryView: View {
         let daily = pool.sorted { rank($0) < rank($1) }
         let resume = pool.filter { $0.lastReadAt != nil && $0.readingStatus != .completed && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }.sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
         let recent = pool.filter { viewModel.libraryAddedDates[$0.id] != nil }.sorted { (viewModel.libraryAddedDates[$0.id] ?? 0) > (viewModel.libraryAddedDates[$1.id] ?? 0) }
-        let favoriteIDs = Set(viewModel.categories.filter { ["favorites", "favourites", "favorite", "favourite"].contains($0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }.flatMap { (try? CategoryQueries.mangaIds(inCategory: $0.id)).map { Array($0) } ?? [] })
+        var favoriteIDs = Set<String>()
+        let favoriteNames = ["favorites", "favourites", "favorite", "favourite"]
+        for category in viewModel.categories {
+            let name = category.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if favoriteNames.contains(name), let ids = try? CategoryQueries.mangaIds(inCategory: category.id) {
+                favoriteIDs.formUnion(ids)
+            }
+        }
         let favorites = daily.filter { favoriteIDs.contains($0.id) }
         let unread = daily.filter { $0.lastReadAt == nil && $0.readingStatus != .completed && $0.readingStatus != .reading && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }
         let groups: [(String, [Manga])] = [("RESUME", resume), ("RECENTLY ADDED", recent), ("DAILY PICK", daily), ("FAVORITE", favorites), ("UNREAD", unread)]
@@ -193,7 +214,7 @@ struct LibraryView: View {
                         VStack(spacing: 0) {
                             if !cinematicHome { typeSwitch; categoryTabBar }
                             if cinematicHome {
-                                PanelPunkSpotlight(candidates: featured, labels: spotlightLabels, index: $spotlightIndex)
+                                spotlightHero
                                     .padding(.bottom, 0)
                             } else if catalogOpen && !isSelecting {
                                 Button { catalogOpen = false } label: { Label("Home", systemImage: "chevron.left") }.padding()
@@ -481,11 +502,6 @@ struct LibraryView: View {
                 }
             }
             .background(canvas.bg.ignoresSafeArea())
-            .onChange(of: shownManga.map(\.id), initial: true) { _, _ in refreshSpotlight() }
-            .onChange(of: viewModel.libraryAddedDates) { _, _ in refreshSpotlight() }
-            .onChange(of: viewModel.unreadCounts) { _, _ in refreshSpotlight() }
-            .onChange(of: viewModel.categories.map(\.name)) { _, _ in refreshSpotlight() }
-            .onReceive(NotificationCenter.default.publisher(for: .panelPunkReadingSaved)) { _ in Task { await viewModel.loadLibrary(); refreshSpotlight() } }
             .navigationTitle(isSelecting
                 ? { let total = selectedIds.count + selectedNovelIds.count; return total == 0 ? "Select" : "\(total) selected" }()
                 : "Library")
