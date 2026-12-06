@@ -164,7 +164,7 @@ struct LibraryView: View {
                         VStack(spacing: 0) {
                             if !cinematicHome { typeSwitch; categoryTabBar }
                             if cinematicHome {
-                                PanelPunkSpotlight(titles: featured.isEmpty ? Array(shownManga.prefix(10)) : featured, index: $spotlightIndex)
+                                PanelPunkSpotlight(candidates: featured.isEmpty ? Array(shownManga.filter { $0.coverURL != nil }.prefix(60)) : featured, index: $spotlightIndex)
                                     .padding(.bottom, 0)
                             } else if catalogOpen && !isSelecting {
                                 Button { catalogOpen = false } label: { Label("Home", systemImage: "chevron.left") }.padding()
@@ -472,7 +472,7 @@ struct LibraryView: View {
                     let candidates = shownManga.filter { $0.coverURL != nil }.shuffled()
                     let enriched = candidates.filter { !($0.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                     let enrichedIDs = Set(enriched.map(\.id))
-                    featured = Array((enriched + candidates.filter { !enrichedIDs.contains($0.id) }).prefix(10))
+                    featured = Array((enriched + candidates.filter { !enrichedIDs.contains($0.id) }).prefix(60))
                     spotlightIndex = 0
                 }
             }
@@ -1551,9 +1551,12 @@ private struct PanelPunkPoster: View {
     }
 }
 private struct PanelPunkSpotlight: View {
-    let titles: [Manga]
+    let candidates: [Manga]
     @Binding var index: Int
+    @State private var titles: [Manga] = []
     @State private var ready = Set<Manga.ID>()
+    @State private var probe = 0
+    @State private var artwork: [Manga.ID: UIImage] = [:]
     private func advance() {
         guard !titles.isEmpty else { return }
         for offset in 1...titles.count {
@@ -1578,6 +1581,7 @@ private struct PanelPunkSpotlight: View {
         return credits.joined(separator: " · ")
     }
     var body: some View {
+        ZStack {
         if !titles.isEmpty {
             let manga = titles[index % titles.count]
             ZStack(alignment: .leading) {
@@ -1592,14 +1596,7 @@ private struct PanelPunkSpotlight: View {
                             let selected = delta == 0
                             let slots: [(CGFloat, CGFloat)] = [(0, 0), (-1, 0), (1, 0), (-0.5, -0.87), (0.5, -0.87), (-0.5, 0.87), (0.5, 0.87), (-1.5, -0.87), (-1.5, 0.87), (1.5, 0.87)]
                             let slot = slots[delta % slots.count]
-                            KFImage(entry.element.coverURL)
-                                .coverSized()
-                                .keiyoushiCoverFallback(entry.element.coverURL)
-                                .onSuccess { _ in
-                                    ready.insert(entry.element.id)
-                                    if !ready.contains(titles[index % titles.count].id) { index = entry.offset }
-                                }
-                                .placeholder { Circle().fill(Color(white: 0.12)) }
+                            Image(uiImage: artwork[entry.element.id] ?? UIImage())
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: diameter, height: diameter)
@@ -1631,8 +1628,8 @@ private struct PanelPunkSpotlight: View {
                         }.buttonStyle(.plain).accessibilityLabel("Next featured comic")
                     }
                     HStack(spacing: 4) {
-                        ForEach(0..<min(titles.count, 10), id: \.self) { i in
-                            Capsule().fill(i == index % 10 ? Color.red : Color.white.opacity(0.4)).frame(width: i == index % 10 ? 16 : 5, height: 4)
+                        ForEach(0..<min(titles.count, 5), id: \.self) { i in
+                            Capsule().fill(i == index % 5 ? Color.red : Color.white.opacity(0.4)).frame(width: i == index % 5 ? 16 : 5, height: 4)
                         }
                     }.padding(.top, 8)
                 }.padding(.horizontal, 24).padding(.top, 40).frame(maxWidth: 380, alignment: .leading)
@@ -1652,9 +1649,46 @@ private struct PanelPunkSpotlight: View {
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(5)) } catch { return }
                         guard !Task.isCancelled, !titles.isEmpty else { return }
+                        if titles.count < 5 && probe < candidates.count { continue }
                         withAnimation(.easeInOut(duration: 0.45)) { advance() }
                     }
                 }
+        } else {
+            Color.black.frame(height: PanelPunkShelfSize.width(heroSize, base: 390))
+                .overlay { ProgressView().tint(.white) }
+        }
+        }
+        .overlay(alignment: .topLeading) {
+            if probe < candidates.count && titles.count < 5 {
+                let candidate = candidates[probe]
+                KFImage(candidate.coverURL)
+                    .coverSized()
+                    .keiyoushiCoverFallback(candidate.coverURL)
+                    .onSuccess { result in
+                        guard probe < candidates.count, candidates[probe].id == candidate.id else { return }
+                        if artwork[candidate.id] == nil {
+                            artwork[candidate.id] = result.image
+                            ready.insert(candidate.id)
+                            titles.append(candidate)
+                        }
+                        probe += 1
+                    }
+                    .onFailure { _ in
+                        if probe < candidates.count, candidates[probe].id == candidate.id { probe += 1 }
+                    }
+                    .resizable()
+                    .frame(width: 2, height: 2)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+                    .id(candidate.id)
+            }
+        }
+        .onChange(of: candidates.map(\.id)) { _, _ in
+            index = 0
+            titles = []
+            ready = []
+            artwork = [:]
+            probe = 0
         }
     }
 }
