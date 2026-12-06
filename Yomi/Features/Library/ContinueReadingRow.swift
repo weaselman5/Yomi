@@ -61,10 +61,18 @@ struct ContinueReadingRow: View {
         VStack(alignment: .leading, spacing: 0) {
             if !visibleItems.isEmpty {
                 HStack(alignment: .top, spacing: 4) {
-                PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150, branded: branded)
+                if branded {
+                    Text("RESUME").font(.system(size: 13, weight: .black).italic())
+                        .foregroundStyle(.black).padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(Color(red: 0.98, green: 0.95, blue: 0.86))
+                        .overlay { Rectangle().strokeBorder(.black, lineWidth: 2) }
+                        .rotationEffect(.degrees(-90)).frame(width: 48, height: 150)
+                } else {
+                    PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150, branded: false)
+                }
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
+                LazyHStack(alignment: .top, spacing: branded ? 5 : YomiTokens.Layout.coverGutter) {
                     ForEach(visibleItems) { item in
                         Group {
                         switch item {
@@ -89,9 +97,24 @@ struct ContinueReadingRow: View {
                 }
                 .padding(.top, branded ? 12 : 0)
                 .environment(\.panelPunkResumeBranded, branded)
-                .background { if branded { Color(red: 0.67, green: 0.055, blue: 0.13).overlay { Canvas { context, size in for row in 0..<4 { for col in 0..<Int(size.width / 38 + 2) { context.fill(Path(ellipseIn: CGRect(x: CGFloat(col * 38 + row % 2 * 19), y: CGFloat(row * 38), width: 30, height: 30)), with: .color(.black.opacity(0.07))) } } }.allowsHitTesting(false) } } }
-                .overlay(alignment: .top) { if branded { VStack(spacing: 3) { Color.red.opacity(0.65).frame(height: 1); Color.black.frame(height: 2) }.offset(y: -3).allowsHitTesting(false) } }
-                .overlay(alignment: .bottom) { if branded { VStack(spacing: 3) { Color(red: 0.67, green: 0.055, blue: 0.13).frame(height: 2); Color.red.opacity(0.45).frame(height: 1) }.offset(y: 7).allowsHitTesting(false) } }
+                .background {
+                    if branded {
+                        Color(red: 0.12, green: 0.025, blue: 0.035)
+                            .overlay {
+                                Canvas { context, size in
+                                    for i in 0..<Int(size.width / 26 + 8) {
+                                        var line = Path()
+                                        let x = CGFloat(i * 26) - 130
+                                        line.move(to: CGPoint(x: x, y: size.height))
+                                        line.addLine(to: CGPoint(x: x + 140, y: 0))
+                                        context.stroke(line, with: .color(.red.opacity(0.14)), lineWidth: 2)
+                                    }
+                                }.allowsHitTesting(false)
+                            }
+                    }
+                }
+                .overlay(alignment: .top) { if branded { Color(red: 0.98, green: 0.95, blue: 0.86).frame(height: 3).allowsHitTesting(false) } }
+                .overlay(alignment: .bottom) { if branded { Color(red: 0.98, green: 0.95, blue: 0.86).frame(height: 3).allowsHitTesting(false) } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -269,7 +292,13 @@ private struct ContinueShelfLabel: View {
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .clipShape(branded ? AnyShape(PanelPunkStoryboardPanel()) : AnyShape(RoundedRectangle(cornerRadius: 9)))
+            .overlay {
+                if branded {
+                    PanelPunkStoryboardPanel().stroke(Color(red: 0.98, green: 0.95, blue: 0.86), lineWidth: 5)
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay {
                 if isLoading {
                     ProgressView()
@@ -283,6 +312,7 @@ private struct ContinueShelfLabel: View {
                 .foregroundStyle(branded ? Color.white : canvas.textPrimary)
                 .lineLimit(2)
                 .padding(.top, 7)
+                .padding(.horizontal, branded ? 10 : 0)
 
         }
         .frame(width: width, alignment: .leading)
@@ -487,5 +517,19 @@ struct PanelPunkVerticalShelfLabel: View {
         .frame(width: 48, height: height, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
+    }
+}
+
+private struct PanelPunkStoryboardPanel: Shape {
+    func path(in rect: CGRect) -> Path {
+        let slant = min(14, rect.width * 0.07)
+        let inset: CGFloat = 3
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + slant + inset, y: rect.minY + inset))
+        p.addLine(to: CGPoint(x: rect.maxX - inset, y: rect.minY + inset))
+        p.addLine(to: CGPoint(x: rect.maxX - slant - inset, y: rect.maxY - inset))
+        p.addLine(to: CGPoint(x: rect.minX + inset, y: rect.maxY - inset))
+        p.closeSubpath()
+        return p
     }
 }
