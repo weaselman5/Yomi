@@ -54,6 +54,11 @@ struct ContinueReadingRow: View {
     }
     @Environment(\.yomiCanvas) private var canvas
 
+    @AppStorage("ppResumeSize") private var resumeSize = 1
+    private var storyboardRailHeight: CGFloat {
+        PanelPunkShelfSize.width(resumeSize, base: 235) * 0.8 + 53
+    }
+
     var body: some View {
         // Outer VStack always present so .onAppear fires even when items is empty.
         // A Group containing EmptyView() has no layout presence — onAppear never fires.
@@ -62,13 +67,8 @@ struct ContinueReadingRow: View {
             if !visibleItems.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     if branded {
-                        Text("RESUME").font(.system(size: 15, weight: .black).italic())
-                            .foregroundStyle(.black).fixedSize()
-                            .padding(.horizontal, 14).padding(.vertical, 5)
-                            .background(Color(red: 0.98, green: 0.95, blue: 0.86))
-                            .overlay { Rectangle().strokeBorder(.black, lineWidth: 2) }
-                            .rotationEffect(.degrees(-3))
-                            .padding(.leading, YomiTokens.Layout.screenMargin)
+                        HStack(alignment: .top, spacing: 4) {
+                            PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: storyboardRailHeight, branded: true)
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 5) {
                                 if let first = visibleItems.first {
@@ -87,6 +87,7 @@ struct ContinueReadingRow: View {
                             }
                             .padding(.horizontal, YomiTokens.Layout.screenMargin)
                         }
+                        }
                     } else {
                         HStack(alignment: .top, spacing: 4) {
                             PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150, branded: false)
@@ -99,7 +100,7 @@ struct ContinueReadingRow: View {
                         }
                     }
                 }
-                .padding(.bottom, branded ? 10 : 24)
+                .padding(.bottom, branded ? 18 : 24)
                 .padding(.top, branded ? 12 : 0)
                 .environment(\.panelPunkResumeBranded, branded)
                 .background {
@@ -118,8 +119,8 @@ struct ContinueReadingRow: View {
                             }
                     }
                 }
-                .overlay(alignment: .top) { if branded { Color(red: 0.98, green: 0.95, blue: 0.86).frame(height: 3).allowsHitTesting(false) } }
-                .overlay(alignment: .bottom) { if branded { Color(red: 0.98, green: 0.95, blue: 0.86).frame(height: 3).allowsHitTesting(false) } }
+                .overlay(alignment: .top) { if branded { Color.black.frame(height: 2).allowsHitTesting(false) } }
+                .overlay(alignment: .bottom) { if branded { Color.black.frame(height: 2).allowsHitTesting(false) } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -541,12 +542,19 @@ struct PanelPunkVerticalShelfLabel: View {
     let height: CGFloat
     var branded = false
     var body: some View {
-        HStack(spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.6).foregroundStyle(branded ? Color.white : Color.primary)
-            Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(branded ? Color.white : Color.red)
-        }.fixedSize()
-        .frame(width: height, height: 48, alignment: .trailing)
-        .rotationEffect(.degrees(-90))
+        HStack(spacing: 5) {
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .black).italic())
+                .tracking(0.4)
+            Image(systemName: icon).font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(Color.black)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color(red: 0.98, green: 0.95, blue: 0.86))
+        .overlay { Rectangle().strokeBorder(Color.black, lineWidth: 1.5) }
+        .rotationEffect(.degrees(-87))
         .frame(width: 48, height: height, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
