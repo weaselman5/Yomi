@@ -2052,6 +2052,7 @@ private struct ChapterRow: View {
                     .foregroundStyle(isSelected ? Color.accentColor : canvas.textSecondary)
                     .font(.title3)
             }
+            PanelPunkIssueCover(chapter: chapter, manga: manga, bridge: bridge)
             if let number = chapter.chapterNumber, number.isFinite {
                 PanelPunkOutlineNumber(value: number.formatted(.number.precision(.fractionLength(0...2))), size: 36).frame(minWidth: 48)
             }
@@ -2275,5 +2276,71 @@ nonisolated struct ChapterListPrefs: Codable, Equatable {
     func save(titleId: String) {
         guard let data = try? JSONEncoder().encode(self) else { return }
         UserDefaults.standard.set(data, forKey: Self.key(titleId))
+    }
+}
+
+
+// Issue artwork is scoped to source and chapter, never the series cover.
+@MainActor
+private final class PanelPunkIssueCoverLoader {
+    static let shared = PanelPunkIssueCoverLoader()
+    private var busy = false
+
+    func firstPage(chapter: Chapter, manga: Manga, bridge: JSBridge?) async -> String? {
+        while busy {
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return nil }
+        }
+        guard !Task.isCancelled else { return nil }
+        busy = true
+        defer { busy = false }
+        if chapter.isDownloaded, let url = DownloadManager.shared.localURLs(for: chapter)?.first {
+            return url.absoluteString
+        }
+        let key = PageListCache.Key(sourceId: manga.sourceId, chapterId: chapter.id, path: chapter.path)
+        if KeiyoushiMapping.isKeiyoushiSourceId(manga.sourceId) {
+            guard KeiyoushiMapping.chapterRef(from: chapter.path)?.sourceId == KeiyoushiMapping.mihonSourceId(manga.sourceId) else { return nil }
+        } else if KeiyoushiMapping.chapterRef(from: chapter.path) != nil { return nil }
+        if let cached = await Task.detached(priority: .utility, operation: { PageListCache.pages(for: key) }).value {
+            return PageNames.scoped(cached, to: key).first
+        }
+        guard !Task.isCancelled else { return nil }
+        let pages = await ChapterReaderView.fetchPages(bridge: bridge, path: chapter.path)
+        await Task.detached(priority: .utility) { PageListCache.store(pages, for: key) }.value
+        return PageNames.scoped(pages, to: key).first
+    }
+}
+
+private struct PanelPunkIssueCover: View {
+    let chapter: Chapter
+    let manga: Manga
+    let bridge: JSBridge?
+    @State private var page: String?
+    private var key: String { PageListCache.Key(sourceId: manga.sourceId, chapterId: chapter.id, path: chapter.path).digest }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.12))
+            Image(systemName: "book.closed").font(.caption).foregroundStyle(.secondary)
+            if let page {
+                if let url = URL(string: page), url.isFileURL, let image = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    KFImage(source: PageNames.source(page))
+                        .coverSized()
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+        }
+        .frame(width: 52, height: 78)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .accessibilityHidden(true)
+        .task(id: key + String(bridge != nil)) {
+            page = nil
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            let result = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
+            guard !Task.isCancelled else { return }
+            page = result
+        }
     }
 }
