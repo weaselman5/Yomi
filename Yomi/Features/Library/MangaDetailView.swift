@@ -707,7 +707,7 @@ struct MangaDetailView: View {
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped().opacity(0.85)
                         LinearGradient(colors: [.black.opacity(0.8), .black.opacity(0.15)], startPoint: .leading, endPoint: .trailing)
-                        LinearGradient(colors: [.clear, .black.opacity(0.95)], startPoint: .top, endPoint: .bottom)
+                        LinearGradient(colors: [.clear, .black.opacity(0.48)], startPoint: .top, endPoint: .bottom)
                     }.clipped()
                 }.allowsHitTesting(false)
             }

@@ -87,10 +87,10 @@ struct ContinueReadingRow: View {
                 // grid row (no "Manga" header in between when the Manga | Novels switch shows one type).
                 .padding(.bottom, branded ? 10 : 24)
                 }
-                .padding(.top, branded ? 20 : 0)
+                .padding(.top, branded ? 12 : 0)
                 .environment(\.panelPunkResumeBranded, branded)
                 .background { if branded { Color(red: 0.67, green: 0.055, blue: 0.13).overlay { Canvas { context, size in for row in 0..<4 { for col in 0..<Int(size.width / 38 + 2) { context.fill(Path(ellipseIn: CGRect(x: CGFloat(col * 38 + row % 2 * 19), y: CGFloat(row * 38), width: 30, height: 30)), with: .color(.black.opacity(0.07))) } } }.allowsHitTesting(false) } } }
-                .overlay(alignment: .top) { if branded { LinearGradient(colors: [.black, Color(red: 0.67, green: 0.055, blue: 0.13).opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 20).allowsHitTesting(false) } }
+                .overlay(alignment: .top) { if branded { VStack(spacing: 3) { Color.red.opacity(0.65).frame(height: 1); Color.black.frame(height: 2) }.offset(y: -3).allowsHitTesting(false) } }
                 .overlay(alignment: .bottom) { if branded { VStack(spacing: 3) { Color(red: 0.67, green: 0.055, blue: 0.13).frame(height: 2); Color.red.opacity(0.45).frame(height: 1) }.offset(y: 7).allowsHitTesting(false) } }
             }
         }

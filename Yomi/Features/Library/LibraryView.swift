@@ -1577,6 +1577,9 @@ private struct PanelPunkSpotlight: View {
                             ForEach(0..<titles.count, id: \.self) { n in
                                 let selected = row == 0 && n == active
                                 KFImage(titles[(n + abs(row) * 3) % titles.count].coverURL)
+                                    .coverSized()
+                                    .keiyoushiCoverFallback(titles[(n + abs(row) * 3) % titles.count].coverURL)
+                                    .placeholder { CoverImage(url: manga.coverURL).opacity(0.65) }
                                     .resizable().scaledToFill()
                                     .frame(width: diameter, height: diameter).clipped()
                                     .clipShape(Circle())
@@ -1695,10 +1698,14 @@ private struct PanelPunkHomeHubs: View {
             ZStack {
                 if items.isEmpty { Image(systemName: "books.vertical").font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
                 if name == PanelPunkCollectionsView.Kind.publisher.rawValue {
-                    HStack(spacing: 3) {
-                        ForEach(["marvel", "dc-comics", "image-comics"], id: \.self) { publisher in
-                            Image("Publisher-" + publisher).resizable().scaledToFit().frame(width: 24, height: 36)
-                        }
+                    ForEach(Array(["marvel", "dc-comics", "image-comics"].enumerated()), id: \.offset) { entry in
+                        ZStack {
+                            Color.white
+                            Image("Publisher-" + entry.element).resizable().scaledToFit().padding(4)
+                        }.frame(width: 48, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
+                        .offset(x: CGFloat(entry.offset - 1) * 12)
                     }
                 } else {
                 ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { entry in
