@@ -92,7 +92,11 @@ enum MigrationService {
             target.lastReadAt = [target.lastReadAt, oldManga.lastReadAt].compactMap { $0 }.max()
             // max, not sum: migrating the same pair twice must not double the time.
             target.readingSeconds = max(target.readingSeconds, oldManga.readingSeconds)
+            let originalAdded = try Double.fetchOne(db, sql: "SELECT MIN(libraryAddedAt) FROM manga WHERE id IN (?, ?) AND inLibrary = 1", arguments: [oldManga.id, newManga.id])
             try target.save(db)
+            if !options.keepOld, let originalAdded {
+                try db.execute(sql: "UPDATE manga SET libraryAddedAt = ? WHERE id = ?", arguments: [originalAdded, newManga.id])
+            }
 
             for chapter in newChapters { try chapter.insert(db, onConflict: .ignore) }
             try ChapterQueries.refreshPaths(newChapters, db: db)

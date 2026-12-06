@@ -218,7 +218,8 @@ private struct ContinueShelfLabel: View {
 
     var preview: UIImage? = nil
     var pageNumber: Int? = nil
-    static let width: CGFloat = 200
+    @AppStorage("ppResumeSize") private var resumeSize = 1
+    private var width: CGFloat { PanelPunkShelfSize.width(resumeSize, base: 235) }
 
     private var meta: String {
         let chapter = chapterName.map { name -> String in
@@ -242,7 +243,7 @@ private struct ContinueShelfLabel: View {
                     CoverImage(url: coverURL)
                 }
             }
-            .frame(width: Self.width, height: 112.5)
+            .frame(width: width, height: width * 9 / 16)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: YomiTokens.Radius.cover))
             .overlay(alignment: .bottomTrailing) {
@@ -274,7 +275,7 @@ private struct ContinueShelfLabel: View {
                 .padding(.top, 7)
 
         }
-        .frame(width: Self.width, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .contentShape(Rectangle())
     }
 }

@@ -78,6 +78,7 @@ struct SettingsView: View {
                     Text("Updates").tag(AppRouter.tabUpdates)
                     Text("More").tag(AppRouter.tabMore)
                 }
+                NavigationLink("Customize Home") { PanelPunkHomeSettings() }
                 NavigationLink("Customize tabs") { CustomizeTabsView() }
             } header: { CalmSectionHeader("Library") }
 
@@ -968,5 +969,55 @@ struct PanelPunkMetronSettings: View {
                 if !queue.status.isEmpty { Text(queue.status).font(.footnote) }
             }
         }.navigationTitle("Metadata").onAppear { queue.recount() }
+    }
+}
+
+enum PanelPunkShelfSize {
+    static func width(_ size: Int, base: CGFloat) -> CGFloat {
+        base * [CGFloat(0.78), 1, 1.25, 1.5][min(max(size, 0), 3)]
+    }
+}
+struct PanelPunkHomeSettings: View {
+    @AppStorage("ppResumeSize") private var resume = 1
+    @AppStorage("ppRecentSize") private var recent = 1
+    @AppStorage("ppShuffleSize") private var shuffle = 1
+    @AppStorage("ppLibrarySize") private var library = 1
+    @AppStorage("ppDiscoverSize") private var discover = 1
+    @AppStorage("ppHeroSize") private var hero = 1
+    var body: some View {
+        Form {
+            picker("Resume", $resume)
+            picker("Recently Added", $recent)
+            picker("Shuffle", $shuffle)
+            picker("My Library", $library)
+            picker("Discover", $discover)
+            picker("Hero height", $hero)
+            Button("Reset sizes") { resume = 1; recent = 1; shuffle = 1; library = 1; discover = 1; hero = 1 }
+        }.navigationTitle("Customize Home")
+    }
+    private func picker(_ title: String, _ value: Binding<Int>) -> some View {
+        Picker(title, selection: value) {
+            ForEach(0..<4, id: \.self) { n in Text(["Small", "Medium", "Large", "Extra Large"][n]).tag(n) }
+        }
+    }
+}
+struct PanelPunkOutlineNumber: View {
+    let value: String
+    let size: CGFloat
+    var body: some View {
+        Text(value).font(.system(size: size, weight: .black, design: .default))
+            .foregroundStyle(.clear)
+            .overlay {
+                Canvas { context, bounds in
+                    let font = UIFont.systemFont(ofSize: size, weight: .black)
+                    let attributed = NSAttributedString(string: value, attributes: [.font: font, .strokeColor: UIColor.red, .strokeWidth: 4])
+                    let measured = attributed.size()
+                    context.withCGContext { cg in
+                        UIGraphicsPushContext(cg)
+                        attributed.draw(at: CGPoint(x: (bounds.width - measured.width) / 2, y: (bounds.height - measured.height) / 2))
+                        UIGraphicsPopContext()
+                    }
+                }
+            }.accessibilityLabel(value)
     }
 }

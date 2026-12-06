@@ -2053,9 +2053,7 @@ private struct ChapterRow: View {
                     .font(.title3)
             }
             if let number = chapter.chapterNumber, number.isFinite {
-                Text(number.formatted(.number.precision(.fractionLength(0...2))))
-                    .font(.system(size: 30, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.red).frame(minWidth: 48)
+                PanelPunkOutlineNumber(value: number.formatted(.number.precision(.fractionLength(0...2))), size: 36).frame(minWidth: 48)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(Notation.chapterTitle(chapter.name, number: chapter.chapterNumber))
