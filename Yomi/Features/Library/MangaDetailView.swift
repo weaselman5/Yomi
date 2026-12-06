@@ -7,7 +7,6 @@ struct MangaDetailView: View {
     // MARK: - State
 
     @State private var manga: Manga
-    @State private var synopsisExpanded = false
     @State private var chapters: [Chapter] = []
     @State private var bridge: JSBridge? = nil
     @State private var isLoadingChapters = false
@@ -764,19 +763,25 @@ struct MangaDetailView: View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
                 if let rawSummary = PanelPunkArtwork.summary(manga) ?? manga.summary, !rawSummary.isEmpty {
-                    let summary = Notation.plainText(rawSummary)
-                    VStack(alignment: .leading, spacing: 4) {
-                        // Collapsed: one paragraph, so blank lines don't eat the three visible lines.
-                        Text(synopsisExpanded ? summary
-                             : summary.replacingOccurrences(of: #"\s*\n+\s*"#, with: " ", options: .regularExpression))
-                            .font(.subheadline)
-                            .foregroundStyle(canvas.textPrimary)
-                            .lineLimit(synopsisExpanded ? nil : 3)
-                            .textSelection(.enabled)
-                        Button(synopsisExpanded ? "Less" : "More") { synopsisExpanded.toggle() }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(canvas.textSecondary)
-                            .buttonStyle(.plain)
+                    let summary = Notation.plainText(rawSummary
+                        .replacingOccurrences(of: #"(?i)</p\s*>|<br\s*/?>"#, with: "\n", options: .regularExpression))
+                    let paragraphs = summary.components(separatedBy: .newlines)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    if !paragraphs.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Synopsis")
+                                .font(.title2.bold())
+                                .foregroundStyle(canvas.textPrimary)
+                            ForEach(Array(paragraphs.enumerated()), id: \.offset) { entry in
+                                Text(entry.element)
+                                    .font(.subheadline)
+                                    .foregroundStyle(canvas.textPrimary)
+                                    .lineSpacing(4)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                        }
                     }
                 }
                 if !manga.genres.isEmpty {
