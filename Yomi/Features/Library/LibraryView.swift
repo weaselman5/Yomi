@@ -1562,12 +1562,12 @@ private struct PanelPunkSpotlight: View {
     private func finish(_ candidate: Manga, image: UIImage?) {
         guard batch.contains(where: { $0.id == candidate.id }), !completed.contains(candidate.id) else { return }
         completed.insert(candidate.id)
-        if let image, titles.count < 5, artwork[candidate.id] == nil {
+        if let image, titles.count < 10, artwork[candidate.id] == nil {
             artwork[candidate.id] = image
             ready.insert(candidate.id)
             titles.append(candidate)
         }
-        if batch.allSatisfy({ completed.contains($0.id) }) && titles.count < 5 { probe += batchSize }
+        if batch.allSatisfy({ completed.contains($0.id) }) && titles.count < 10 { probe += batchSize }
     }
     @State private var artwork: [Manga.ID: UIImage] = [:]
     private func advance() {
@@ -1597,32 +1597,32 @@ private struct PanelPunkSpotlight: View {
             ZStack(alignment: .leading) {
                 Color.black
                 GeometryReader { geo in
-                    let diameter = min(geo.size.height * 0.91, geo.size.width * 0.49)
-                    let step = diameter + 6
-                    let active = index % titles.count
+                    let artWidth = geo.size.width * 0.63
                     ZStack {
-                        ForEach(Array(titles.enumerated()), id: \.element.id) { entry in
-                            let delta = (entry.offset - active + titles.count) % titles.count
-                            let selected = delta == 0
-                            let slots: [(CGFloat, CGFloat)] = [(0, 0), (-1, 0), (1, 0), (-0.5, -0.87), (0.5, -0.87), (-0.5, 0.87), (0.5, 0.87), (-1.5, -0.87), (-1.5, 0.87), (1.5, 0.87)]
-                            let slot = slots[delta % slots.count]
-                            Image(uiImage: artwork[entry.element.id] ?? UIImage())
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: diameter, height: diameter)
-                                .clipShape(Circle())
-                                .id(entry.element.id)
-                                .saturation(selected ? 1 : 0)
-                                .opacity(ready.contains(entry.element.id) ? (selected ? 1 : 0.65) : 0)
-                                .offset(x: slot.0 * step, y: slot.1 * step)
-                                .zIndex(selected ? 2 : 0)
+                        ForEach(titles, id: \.id) { item in
+                            if let image = artwork[item.id] {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: artWidth, height: geo.size.height)
+                                    .clipped()
+                                    .opacity(item.id == manga.id ? 1 : 0)
+                            }
                         }
                     }
-                    .rotationEffect(.degrees(-12))
-                    .position(x: geo.size.width * 0.64, y: geo.size.height * 0.5)
+                    .frame(width: artWidth, height: geo.size.height)
+                    .clipped()
+                    .overlay {
+                        LinearGradient(stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black.opacity(0.82), location: 0.16),
+                            .init(color: .black.opacity(0.38), location: 0.40),
+                            .init(color: .clear, location: 0.72)
+                        ], startPoint: .leading, endPoint: .trailing)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                     .animation(.easeInOut(duration: 0.65), value: index)
                 }.clipped()
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.88), location: 0.35), .init(color: .black.opacity(0.18), location: 0.66), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
                 LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .bottom, endPoint: .center)
                 VStack(alignment: .leading, spacing: 10) {
                     HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 48); Label("SPOTLIGHT", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }.frame(height: 50, alignment: .leading)
@@ -1633,13 +1633,13 @@ private struct PanelPunkSpotlight: View {
                         NavigationLink(destination: MangaDetailView(manga: manga)) {
                             Label("Comic Details", systemImage: "book").font(.subheadline.bold()).padding(.horizontal, 22).padding(.vertical, 10).background(Color.red, in: Capsule())
                         }.buttonStyle(.plain)
-                        Button { advance() } label: {
+                        Button { withAnimation(.easeInOut(duration: 0.65)) { advance() } } label: {
                             Image(systemName: "arrow.right").padding(12).background(.white.opacity(0.2), in: Circle())
                         }.buttonStyle(.plain).accessibilityLabel("Next featured comic")
                     }
                     HStack(spacing: 4) {
-                        ForEach(0..<min(titles.count, 5), id: \.self) { i in
-                            Capsule().fill(i == index % 5 ? Color.red : Color.white.opacity(0.4)).frame(width: i == index % 5 ? 16 : 5, height: 4)
+                        ForEach(0..<min(titles.count, 10), id: \.self) { i in
+                            Capsule().fill(i == index % 10 ? Color.red : Color.white.opacity(0.4)).frame(width: i == index % 10 ? 16 : 5, height: 4)
                         }
                     }.padding(.top, 8)
                 }.padding(.horizontal, 24).padding(.top, 40).frame(maxWidth: 380, alignment: .leading)
@@ -1669,11 +1669,17 @@ private struct PanelPunkSpotlight: View {
         }
         }
         .overlay(alignment: .topLeading) {
-            if probe < candidates.count && titles.count < 5 {
+            if probe < candidates.count && titles.count < 10 {
                 ZStack {
                     ForEach(batch, id: \.id) { candidate in
                         KFImage(candidate.coverURL)
-                            .coverSized()
+                            .setProcessor(DownsamplingImageProcessor(size: CGSize(width: 900, height: 1350)))
+                            .scaleFactor(1)
+                            .backgroundDecode()
+                            .loadDiskFileSynchronously(false)
+                            .diskCacheExpiration(.days(120))
+                            .retry(maxCount: 1, interval: .seconds(2))
+                            .cancelOnDisappear(true)
                             .keiyoushiCoverFallback(candidate.coverURL)
                             .onSuccess { result in finish(candidate, image: result.image) }
                             .onFailure { _ in finish(candidate, image: nil) }
@@ -1687,7 +1693,7 @@ private struct PanelPunkSpotlight: View {
                 .task(id: probe) {
                     let start = probe
                     do { try await Task.sleep(for: .seconds(12)) } catch { return }
-                    guard !Task.isCancelled, probe == start, titles.count < 5 else { return }
+                    guard !Task.isCancelled, probe == start, titles.count < 10 else { return }
                     probe += batchSize
                 }
             }
