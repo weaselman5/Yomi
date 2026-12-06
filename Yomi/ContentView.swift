@@ -36,31 +36,27 @@ struct ContentView: View {
     }
 
     var body: some View {
-        TabView(selection: $router.selectedTab) {
-            ForEach(visibleTabIDs, id: \.self) { id in
-                tabContent(for: id)
+        VStack(spacing: 0) {
+            if router.selectedTab != AppRouter.tabLibrary {
+                HStack {
+                    Button { router.selectedTab = AppRouter.tabLibrary } label: {
+                        Label("PanelPunk", systemImage: "chevron.left")
+                    }
+                    Spacer()
+                }.padding()
             }
-        }
-        .tabViewStyle(.sidebarAdaptable)
-        .toolbarVisibility(.hidden, for: .tabBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 16) {
-                Button { router.selectedTab = AppRouter.tabLibrary } label: {
-                    Text("PANEL").foregroundStyle(.primary) + Text("PUNK").foregroundStyle(.red)
-                }.font(.system(size: 22, weight: .black, design: .default)).buttonStyle(.plain)
-                Spacer()
-                if router.selectedTab != AppRouter.tabLibrary {
-                    Button { router.selectedTab = AppRouter.tabLibrary } label: { Image(systemName: "house") }
+            Group {
+                switch router.selectedTab {
+                case AppRouter.tabBrowse: BrowseView()
+                case AppRouter.tabHistory: HistoryView()
+                case AppRouter.tabUpdates: NavigationStack { UpdatesView() }
+                case AppRouter.tabMore: MoreView()
+                default: LibraryView()
                 }
-                Button { router.selectedTab = AppRouter.tabBrowse } label: { Image(systemName: "magnifyingglass") }
-                Button { router.selectedTab = AppRouter.tabUpdates } label: { Image(systemName: "arrow.clockwise") }
-                Button { router.selectedTab = AppRouter.tabMore } label: { Image(systemName: "gearshape") }
-            }.font(.title3.weight(.semibold)).padding(.horizontal, 20).padding(.vertical, 8)
-        }
-        .tabViewCustomization($customization)
-        // Listening carries on outside the reader (S143): Apple Music's mini-player spot.
-        .tabViewBottomAccessory(isEnabled: listen.isActive && listen.readersOpen == 0) {
-            ListenMiniPlayer(onOpen: { showListenPlayer = true }, inTabBar: true)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if listen.isActive && listen.readersOpen == 0 {
+                ListenMiniPlayer(onOpen: { showListenPlayer = true }, inTabBar: false)
+            }
         }
         .sheet(isPresented: $showListenPlayer) {
             ListenPlayerView(onOpenReader: { listenReader = ListenReaderTarget.current() })

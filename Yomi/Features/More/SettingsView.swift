@@ -988,7 +988,7 @@ struct PanelPunkHomeSettings: View {
         Form {
             picker("Resume", $resume)
             picker("Recently Added", $recent)
-            picker("Shuffle", $shuffle)
+            picker("Daily Picks", $shuffle)
             picker("My Library", $library)
             picker("Discover", $discover)
             picker("Hero height", $hero)

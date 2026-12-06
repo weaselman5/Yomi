@@ -59,7 +59,7 @@ struct ContinueReadingRow: View {
         // S138: one Apple Music-style shelf replaces the hero card + "Up next" (RESEARCH §26).
         VStack(alignment: .leading, spacing: 0) {
             if !visibleItems.isEmpty {
-                HStack(alignment: .center, spacing: 4) {
+                HStack(alignment: .top, spacing: 4) {
                 PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150)
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -468,10 +468,12 @@ struct PanelPunkVerticalShelfLabel: View {
     let height: CGFloat
     var body: some View {
         HStack(spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 10, weight: .bold)).tracking(0.6)
+            Text(title.uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.6)
             Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(Color.red)
-        }.fixedSize().rotationEffect(.degrees(-90))
-        .frame(width: 30, height: height, alignment: .center)
+        }.fixedSize()
+        .frame(width: height, height: 34, alignment: .trailing)
+        .rotationEffect(.degrees(-90))
+        .frame(width: 34, height: height, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
     }
