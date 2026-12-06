@@ -43,6 +43,7 @@ struct ContinueReadingRow: View {
     /// The Library's Manga | Novels switch (S200, PacoDealer: Continue follows it). Both true = no switch shown.
     var showsManga = true
     var showsNovels = true
+    var branded = false
     @State private var items: [ContinueItem] = []
     @AppStorage("panelPunkHiddenResume") private var hiddenResume = ""
     private func token(_ item: ContinueItem) -> String {
@@ -60,7 +61,7 @@ struct ContinueReadingRow: View {
         VStack(alignment: .leading, spacing: 0) {
             if !visibleItems.isEmpty {
                 HStack(alignment: .top, spacing: 4) {
-                PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150)
+                PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150, branded: branded)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
@@ -84,8 +85,11 @@ struct ContinueReadingRow: View {
                 }
                 // #256: the Library's VStack has spacing 0, so without this the progress bars touched the first
                 // grid row (no "Manga" header in between when the Manga | Novels switch shows one type).
-                .padding(.bottom, 24)
+                .padding(.bottom, branded ? 10 : 24)
                 }
+                .padding(.top, branded ? 16 : 0)
+                .environment(\.panelPunkResumeBranded, branded)
+                .background { if branded { Color(red: 0.67, green: 0.055, blue: 0.13).overlay { Canvas { context, size in for row in 0..<4 { for col in 0..<Int(size.width / 38 + 2) { context.fill(Path(ellipseIn: CGRect(x: CGFloat(col * 38 + row % 2 * 19), y: CGFloat(row * 38), width: 30, height: 30)), with: .color(.black.opacity(0.07))) } } }.allowsHitTesting(false) } } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -207,7 +211,11 @@ enum ResumeReading {
 
 /// Cover, title, "Chapter 25 · 3%" and a thin progress bar — shared by the manga and novel
 /// shelf cells (S138 calm design; the old cells had a "NOVEL" pill and centred 11 pt text).
+private struct PanelPunkResumeBrandedKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues { var panelPunkResumeBranded: Bool { get { self[PanelPunkResumeBrandedKey.self] } set { self[PanelPunkResumeBrandedKey.self] = newValue } } }
+
 private struct ContinueShelfLabel: View {
+    @Environment(\.panelPunkResumeBranded) private var branded
     let customCoverPath: String?
     let coverURL: URL?
     let title: String
@@ -255,7 +263,7 @@ private struct ContinueShelfLabel: View {
             }
             .overlay(alignment: .bottomLeading) {
                 GeometryReader { geo in
-                    Color.red.frame(width: geo.size.width * min(max(progress, 0), 1), height: 4)
+                    (branded ? Color.white : Color.red).frame(width: geo.size.width * min(max(progress, 0), 1), height: 4)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
             }
@@ -270,8 +278,8 @@ private struct ContinueShelfLabel: View {
 
             Text(title)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(canvas.textPrimary)
-                .lineLimit(2, reservesSpace: true)
+                .foregroundStyle(branded ? Color.white : canvas.textPrimary)
+                .lineLimit(2)
                 .padding(.top, 7)
 
         }
@@ -466,10 +474,11 @@ struct PanelPunkVerticalShelfLabel: View {
     let title: String
     let icon: String
     let height: CGFloat
+    var branded = false
     var body: some View {
         HStack(spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.6)
-            Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(Color.red)
+            Text(title.uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.6).foregroundStyle(branded ? Color.white : Color.primary)
+            Image(systemName: icon).font(.caption.weight(.semibold)).foregroundStyle(branded ? Color.white : Color.red)
         }.fixedSize()
         .frame(width: height, height: 48, alignment: .trailing)
         .rotationEffect(.degrees(-90))
