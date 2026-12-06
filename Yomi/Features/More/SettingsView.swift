@@ -761,6 +761,39 @@ private struct ExcludedCategoriesView: View {
         return Int(String(title[range].filter(\.isNumber).prefix(4)))
     }
     static func key(_ manga: Manga) -> String { normalized(manga.title) }
+    static func publicationYear(_ manga: Manga) -> String? {
+        if let range = manga.title.range(of: #"\((?:19|20)[0-9]{2}(?:\s*[-–]\s*(?:(?:19|20)[0-9]{2})?)?\)\s*$"#, options: .regularExpression) {
+            let value = manga.title[range].trimmingCharacters(in: CharacterSet(charactersIn: "() ").union(.newlines))
+            let years = value.split(whereSeparator: { $0 == "-" || $0 == "–" }).map { $0.trimmingCharacters(in: .whitespaces) }
+            if years.count == 2 { return years.joined(separator: "–") }
+            if value.hasSuffix("-") || value.hasSuffix("–") {
+                return years.first.map { $0 + (manga.status == .unknown ? "" : (Notation.status(manga.status.rawValue).lowercased() == "ongoing" ? "–Present" : "")) }
+            }
+            return years.first
+        }
+        if let year = cache[key(manga)]?.series?.year_began { return String(year) }
+        if let year = PanelPunkArtwork.metadata[key(manga)]?.volume?.start_year, !year.isEmpty { return year }
+        return nil
+    }
+    static func displayTitle(_ manga: Manga) -> String {
+        publicationYear(manga) == nil ? manga.title : base(manga.title)
+    }
+    static func heroMetadata(_ manga: Manga) -> String {
+        let series = cache[key(manga)]?.series
+        let names = [series?.publisher?.name ?? PanelPunkArtwork.metadata[key(manga)]?.volume?.publisher?.name, series?.imprint?.name].compactMap { $0 }
+        var parts: [String] = []
+        for name in names.isEmpty ? publishers(manga) : names {
+            if !name.isEmpty && !parts.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { parts.append(name) }
+        }
+        if let year = publicationYear(manga) { parts.append(year) }
+        return parts.joined(separator: " · ")
+    }
+    static func heroCredits(_ manga: Manga) -> String {
+        var parts: [String] = []
+        if let author = manga.author, !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("Writer: " + author) }
+        if let artist = manga.artist, !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("Artist: " + artist) }
+        return parts.joined(separator: " · ")
+    }
     static func publishers(_ manga: Manga) -> [String] {
         guard let series = cache[key(manga)]?.series, let publisher = series.publisher else {
             if let publisher = PanelPunkArtwork.metadata[key(manga)]?.volume?.publisher?.name { return [PanelPunkCollectionsView.publisher(publisher) ?? publisher] }

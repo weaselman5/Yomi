@@ -1612,8 +1612,8 @@ private struct PanelPunkSpotlight: View {
                 LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .bottom, endPoint: .center)
                 VStack(alignment: .leading, spacing: 10) {
                     HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 48); Label("SPOTLIGHT", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }.frame(height: 50, alignment: .leading)
-                    Text(manga.title).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6).frame(height: 90, alignment: .topLeading)
-                    Text((PanelPunkMetron.publishers(manga) + Array(PanelPunkMetron.genres(manga).prefix(2))).joined(separator: " · ")).font(.caption).lineLimit(1).frame(height: 16, alignment: .leading)
+                    Text(PanelPunkMetron.displayTitle(manga)).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6).frame(height: 90, alignment: .topLeading)
+                    Text([PanelPunkMetron.heroMetadata(manga), PanelPunkMetron.heroCredits(manga)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).lineLimit(1).frame(height: 16, alignment: .leading)
                     Text(spotlightDescription(manga)).font(.caption).lineLimit(2).frame(height: 32, alignment: .topLeading)
                     HStack {
                         NavigationLink(destination: MangaDetailView(manga: manga)) {

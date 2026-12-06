@@ -213,7 +213,6 @@ struct MangaDetailView: View {
     /// "Author · Ongoing · 142 chapters · 84%"
     private var metaLine: String {
         var parts: [String] = []
-        if let author = manga.author, !author.isEmpty { parts.append(author) }
         if manga.status != .unknown { parts.append(Notation.status(manga.status.rawValue)) }
         if !readingChapters.isEmpty { parts.append(String(localized: "\(readingChapters.count) issues")) }
         if let score = aniListScore { parts.append("\(score)%") }
@@ -536,7 +535,7 @@ struct MangaDetailView: View {
 
             Spacer()
             if scrolledPastHeader {
-                Text(manga.title)
+                Text(PanelPunkMetron.displayTitle(manga))
                     .font(.headline)
                     .foregroundStyle(canvas.textPrimary)
                     .lineLimit(1)
@@ -660,12 +659,17 @@ struct MangaDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .bottom, spacing: 16) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(manga.title)
+                        Text(PanelPunkMetron.displayTitle(manga))
                             .font(.system(size: 34, weight: .black, design: .default))
                             .foregroundStyle(.white)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let sourceName {
-                            Text(sourceName).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                        let metadata = PanelPunkMetron.heroMetadata(manga)
+                        if !metadata.isEmpty {
+                            Text(metadata).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                        }
+                        let credits = PanelPunkMetron.heroCredits(manga)
+                        if !credits.isEmpty {
+                            Text(credits).font(.footnote).foregroundStyle(.white.opacity(0.85))
                         }
                         if !metaLine.isEmpty {
                             Text(metaLine).font(.footnote).foregroundStyle(.white.opacity(0.85))
