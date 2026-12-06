@@ -38,6 +38,7 @@ struct MangaDetailView: View {
     @State private var showCategorySheet = false
 
     // Feature 2 — Chapter pagination + filter
+    @AppStorage("ppIssueSize") private var issueSize = 1
     @AppStorage("ppIssueCoverLayout") private var issueCoverLayout = true
     @State private var issueRange: Int? = nil
     @State private var displayedChapterCount: Int = 50
@@ -1034,7 +1035,7 @@ struct MangaDetailView: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.accentColor)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .top), count: 4), alignment: .center, spacing: 16) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .top), count: [5, 4, 3, 2][min(max(issueSize, 0), 3)]), alignment: .center, spacing: 16) {
                 ForEach(subset) { chapter in
                     issueCoverCard(chapter)
                 }

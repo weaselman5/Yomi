@@ -1604,6 +1604,11 @@ private struct PanelPunkSpotlight: View {
         index = (index + 1) % titles.count
     }
     @AppStorage("ppHeroSize") private var heroSize = 1
+    @Environment(\.displayScale) private var heroDisplayScale
+    private var heroDecodeSize: CGSize {
+        let height = min(3000, max(1600, PanelPunkShelfSize.width(heroSize, base: 390) * heroDisplayScale * 2.5))
+        return CGSize(width: height * 0.8, height: height)
+    }
     private func spotlightDescription(_ manga: Manga) -> String {
         let summary = Notation.plainText(PanelPunkArtwork.summary(manga) ?? manga.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let normalized = summary.lowercased().replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1702,7 +1707,7 @@ private struct PanelPunkSpotlight: View {
                 ZStack {
                     ForEach(batch, id: \.id) { candidate in
                         KFImage(PanelPunkArtwork.seriesCover(candidate) ?? candidate.coverURL)
-                            .setProcessor(DownsamplingImageProcessor(size: CGSize(width: 900, height: 1350)))
+                            .setProcessor(DownsamplingImageProcessor(size: heroDecodeSize))
                             .scaleFactor(1)
                             .backgroundDecode()
                             .loadDiskFileSynchronously(false)
@@ -1811,13 +1816,13 @@ private struct PanelPunkHomeHubs: View {
                     }
                 } else {
                 ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { entry in
-                    CoverImage(url: entry.element.coverURL).frame(width: 48, height: 72).clipped()
+                    CoverImage(url: PanelPunkArtwork.seriesCover(entry.element) ?? entry.element.coverURL).frame(width: PanelPunkShelfSize.width(size ?? librarySize, base: 48), height: PanelPunkShelfSize.width(size ?? librarySize, base: 72)).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
                         .offset(x: CGFloat(entry.offset - 1) * 12)
                 }
                 }
-            }.frame(width: 80)
+            }.frame(width: PanelPunkShelfSize.width(size ?? librarySize, base: 80))
             Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.65)
             Spacer(minLength: 0)
         }.padding(12).frame(width: PanelPunkShelfSize.width(size ?? librarySize, base: 205), height: PanelPunkShelfSize.width(size ?? librarySize, base: 105))
