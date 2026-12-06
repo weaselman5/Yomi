@@ -469,9 +469,9 @@ struct GuidedComicReader: View {
     private static func detect(_ image: UIImage) -> [CGRect] {
         guard let cg = image.cgImage else { return [] }
         let request = VNDetectRectanglesRequest()
-        request.maximumObservations = 32
+        request.maximumObservations = 64
         request.minimumConfidence = 0.65
-        request.minimumSize = 0.12
+        request.minimumSize = 0.08
         request.minimumAspectRatio = 0.15
         request.maximumAspectRatio = 1
         request.quadratureTolerance = 25
@@ -480,8 +480,26 @@ struct GuidedComicReader: View {
         let candidates = (request.results ?? []).map { observation in
             let r = observation.boundingBox
             return CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
-        }.filter { $0.width * $0.height > 0.045 && $0.width * $0.height < 0.85 }
-        let ordered = candidates.sorted { $0.width * $0.height > $1.width * $1.height }
+        }.filter { $0.width * $0.height > 0.025 && $0.width * $0.height < 0.85 }
+        // Prefer distinct inner panels when they account for most of a detected section.
+        let refined = candidates.filter { outer in
+            let area = outer.width * outer.height
+            let inner = candidates.filter { child in
+                let childArea = child.width * child.height
+                let overlap = outer.intersection(child)
+                return childArea < area * 0.72 && !overlap.isNull &&
+                    overlap.width * overlap.height > childArea * 0.94
+            }.sorted { $0.width * $0.height > $1.width * $1.height }
+            var distinct: [CGRect] = []
+            for child in inner {
+                if !distinct.contains(where: { other in
+                    let overlap = other.intersection(child)
+                    return !overlap.isNull && overlap.width * overlap.height > child.width * child.height * 0.15
+                }) { distinct.append(child) }
+            }
+            return distinct.count < 2 || distinct.reduce(CGFloat.zero, { $0 + $1.width * $1.height }) < area * 0.70
+        }
+        let ordered = refined.sorted { $0.width * $0.height > $1.width * $1.height }
         var kept: [CGRect] = []
         for r in ordered {
             if !kept.contains(where: { other in

@@ -201,8 +201,11 @@ struct ReaderOverlayView: View {
     }
 
     /// F17: spreads, crop borders and background for the mode being read (same settings as Manga & Webtoon).
+    @AppStorage("ppPageTurnSound") private var pageTurnSound = false
+
     @ViewBuilder private var pagesSection: some View {
         Section("Pages") {
+            Toggle("Page Turn Sound", isOn: $pageTurnSound)
             switch readerMode {
             case .verticalScroll, .continuousRTL, .continuousLTR:
                 Toggle("Crop borders", isOn: $settings.cropBordersStrip)

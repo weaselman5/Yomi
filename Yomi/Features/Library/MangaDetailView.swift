@@ -2431,9 +2431,8 @@ private final class PanelPunkIssueCoverLoader {
             return PageNames.scoped(cached, to: key).first
         }
         guard !Task.isCancelled else { return nil }
-        let pages = await ChapterReaderView.fetchPages(bridge: bridge, path: chapter.path)
-        await Task.detached(priority: .utility) { PageListCache.store(pages, for: key) }.value
-        return PageNames.scoped(pages, to: key).first
+        // Browsing must never fetch remote chapter lists for artwork.
+        return nil
     }
 }
 
@@ -2455,6 +2454,7 @@ private struct PanelPunkIssueCover: View {
                 } else {
                     KFImage(source: PageNames.source(page))
                         .coverSized()
+                        .onlyFromCache()
                         .resizable()
                         .scaledToFill()
                 }
