@@ -1556,13 +1556,23 @@ private struct PanelPunkSpotlight: View {
     @State private var titles: [Manga] = []
     @State private var ready = Set<Manga.ID>()
     @State private var probe = 0
+    @State private var completed = Set<Manga.ID>()
+    private let batchSize = 8
+    private var batch: [Manga] { Array(candidates.dropFirst(probe).prefix(batchSize)) }
+    private func finish(_ candidate: Manga, image: UIImage?) {
+        guard batch.contains(where: { $0.id == candidate.id }), !completed.contains(candidate.id) else { return }
+        completed.insert(candidate.id)
+        if let image, titles.count < 5, artwork[candidate.id] == nil {
+            artwork[candidate.id] = image
+            ready.insert(candidate.id)
+            titles.append(candidate)
+        }
+        if batch.allSatisfy({ completed.contains($0.id) }) && titles.count < 5 { probe += batchSize }
+    }
     @State private var artwork: [Manga.ID: UIImage] = [:]
     private func advance() {
         guard !titles.isEmpty else { return }
-        for offset in 1...titles.count {
-            let next = (index + offset) % titles.count
-            if ready.contains(titles[next].id) { index = next; return }
-        }
+        index = (index + 1) % titles.count
     }
     @AppStorage("ppHeroSize") private var heroSize = 1
     private func spotlightDescription(_ manga: Manga) -> String {
@@ -1649,7 +1659,7 @@ private struct PanelPunkSpotlight: View {
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(5)) } catch { return }
                         guard !Task.isCancelled, !titles.isEmpty else { return }
-                        if titles.count < 5 && probe < candidates.count { continue }
+                        
                         withAnimation(.easeInOut(duration: 0.45)) { advance() }
                     }
                 }
@@ -1660,27 +1670,26 @@ private struct PanelPunkSpotlight: View {
         }
         .overlay(alignment: .topLeading) {
             if probe < candidates.count && titles.count < 5 {
-                let candidate = candidates[probe]
-                KFImage(candidate.coverURL)
-                    .coverSized()
-                    .keiyoushiCoverFallback(candidate.coverURL)
-                    .onSuccess { result in
-                        guard probe < candidates.count, candidates[probe].id == candidate.id else { return }
-                        if artwork[candidate.id] == nil {
-                            artwork[candidate.id] = result.image
-                            ready.insert(candidate.id)
-                            titles.append(candidate)
-                        }
-                        probe += 1
+                ZStack {
+                    ForEach(batch, id: \.id) { candidate in
+                        KFImage(candidate.coverURL)
+                            .coverSized()
+                            .keiyoushiCoverFallback(candidate.coverURL)
+                            .onSuccess { result in finish(candidate, image: result.image) }
+                            .onFailure { _ in finish(candidate, image: nil) }
+                            .resizable()
+                            .frame(width: 2, height: 2)
+                            .id(candidate.id)
                     }
-                    .onFailure { _ in
-                        if probe < candidates.count, candidates[probe].id == candidate.id { probe += 1 }
-                    }
-                    .resizable()
-                    .frame(width: 2, height: 2)
-                    .opacity(0.01)
-                    .allowsHitTesting(false)
-                    .id(candidate.id)
+                }
+                .opacity(0.01)
+                .allowsHitTesting(false)
+                .task(id: probe) {
+                    let start = probe
+                    do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                    guard !Task.isCancelled, probe == start, titles.count < 5 else { return }
+                    probe += batchSize
+                }
             }
         }
         .onChange(of: candidates.map(\.id)) { _, _ in
@@ -1688,6 +1697,7 @@ private struct PanelPunkSpotlight: View {
             titles = []
             ready = []
             artwork = [:]
+            completed = []
             probe = 0
         }
     }
