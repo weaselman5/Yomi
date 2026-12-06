@@ -42,6 +42,21 @@ struct ContentView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 16) {
+                Button { router.selectedTab = AppRouter.tabLibrary } label: {
+                    Text("PANEL").foregroundStyle(.primary) + Text("PUNK").foregroundStyle(.red)
+                }.font(.system(size: 22, weight: .black, design: .default)).buttonStyle(.plain)
+                Spacer()
+                if router.selectedTab != AppRouter.tabLibrary {
+                    Button { router.selectedTab = AppRouter.tabLibrary } label: { Image(systemName: "house") }
+                }
+                Button { router.selectedTab = AppRouter.tabBrowse } label: { Image(systemName: "magnifyingglass") }
+                Button { router.selectedTab = AppRouter.tabUpdates } label: { Image(systemName: "arrow.clockwise") }
+                Button { router.selectedTab = AppRouter.tabMore } label: { Image(systemName: "gearshape") }
+            }.font(.title3.weight(.semibold)).padding(.horizontal, 20).padding(.vertical, 8)
+        }
         .tabViewCustomization($customization)
         // Listening carries on outside the reader (S143): Apple Music's mini-player spot.
         .tabViewBottomAccessory(isEnabled: listen.isActive && listen.readersOpen == 0) {

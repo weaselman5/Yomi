@@ -166,11 +166,6 @@ struct LibraryView: View {
                             if !cinematicHome { categoryTabBar }
                             if cinematicHome {
                                 PanelPunkSpotlight(titles: featured.isEmpty ? Array(shownManga.prefix(10)) : featured, index: $spotlightIndex)
-                                Button { catalogOpen = true } label: {
-                                    Label("All Comics · \(shownManga.count)", systemImage: "books.vertical")
-                                        .font(.subheadline.weight(.semibold)).padding(10)
-                                        .background(.thinMaterial, in: Capsule())
-                                }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 12)
                             } else if catalogOpen && !isSelecting {
                                 Button { catalogOpen = false } label: { Label("Home", systemImage: "chevron.left") }.padding()
                             }
@@ -1539,27 +1534,34 @@ private struct PanelPunkSpotlight: View {
     var body: some View {
         if !titles.isEmpty {
             let manga = titles[index % titles.count]
-            ZStack(alignment: .bottomLeading) {
+            ZStack(alignment: .leading) {
                 Color.black
                 GeometryReader { geo in
-                    let w = geo.size.width * 0.24
-                    HStack(spacing: 10) {
-                        ForEach(0..<titles.count, id: \.self) { n in
-                            CoverImage(url: titles[n].coverURL)
-                                .frame(width: w, height: w * 1.5).clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .saturation(n == index % titles.count ? 1 : 0.15)
-                                .opacity(n == index % titles.count ? 1 : 0.4)
+                    let w = min(geo.size.width * 0.23, geo.size.height * 0.49)
+                    let step = w + 10
+                    let active = index % titles.count
+                    ZStack {
+                        ForEach(-2...2, id: \.self) { row in
+                            ForEach(0..<titles.count, id: \.self) { n in
+                                let selected = row == 0 && n == active
+                                CoverImage(url: titles[(n + abs(row) * 3) % titles.count].coverURL)
+                                    .frame(width: w, height: w * 1.5).clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                                    .saturation(selected ? 1 : 0)
+                                    .brightness(selected ? 0 : -0.12)
+                                    .opacity(selected ? 1 : 0.62)
+                                    .offset(x: CGFloat(n - active) * step, y: CGFloat(row) * (w * 1.5 + 10))
+                            }
                         }
                     }
-                    .rotationEffect(.degrees(-12), anchor: .leading)
-                    .offset(x: geo.size.width * 0.60 - CGFloat(index % titles.count) * (w + 10), y: 40)
+                    .rotationEffect(.degrees(-12))
+                    .position(x: geo.size.width * 0.76, y: geo.size.height * 0.5)
                     .animation(.easeInOut(duration: 0.65), value: index)
                 }.clipped()
-                LinearGradient(colors: [.black.opacity(0.96), .black.opacity(0.82), .black.opacity(0.12)], startPoint: .leading, endPoint: .trailing)
-                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .bottom, endPoint: .center)
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.88), location: 0.35), .init(color: .black.opacity(0.18), location: 0.66), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .bottom, endPoint: .center)
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 42); Label("SPOTLIGHT", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }
+                    HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 58); Label("SPOTLIGHT", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }
                     Text(manga.title).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.7)
                     Text(PanelPunkMetron.publishers(manga).joined(separator: " · ")).font(.caption).lineLimit(1)
                     if let summary = manga.summary, !summary.isEmpty {
@@ -1620,9 +1622,11 @@ private struct PanelPunkHomeHubs: View {
                 PanelPunkVerticalShelfLabel(title: "My Library", icon: "books.vertical", height: PanelPunkShelfSize.width(librarySize, base: 110))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
-                        Button(action: openCatalog) { tile("All Comics", color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
+                        Button(action: openCatalog) { tile("All Comics · \(titles.count)", color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
                         hub("Reading", color: .blue, items: titles.filter { $0.readingStatus == .reading || $0.lastReadAt != nil })
                         hub("Completed", color: .orange, items: titles.filter { $0.readingStatus == .completed })
+                        Button { appRouter.selectedTab = AppRouter.tabHistory } label: { tile("History", color: .purple, items: []) }.buttonStyle(.plain)
+                        Button { appRouter.selectedTab = AppRouter.tabUpdates } label: { tile("Updates", color: .red, items: []) }.buttonStyle(.plain)
                     }.padding(.horizontal, 12)
                 }
             }
@@ -1630,6 +1634,7 @@ private struct PanelPunkHomeHubs: View {
                 PanelPunkVerticalShelfLabel(title: "Discover", icon: "safari", height: PanelPunkShelfSize.width(discoverSize, base: 110))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
+                        Button { appRouter.selectedTab = AppRouter.tabBrowse } label: { tile("Sources", size: discoverSize, color: .blue, items: []) }.buttonStyle(.plain)
                         ForEach(PanelPunkCollectionsView.Kind.allCases) { kind in
                             NavigationLink(destination: PanelPunkCollectionsView(titles: titles, initialKind: kind)) {
                                 tile(kind.rawValue, size: discoverSize, color: kind == .publisher ? .orange : kind == .genre ? .purple : kind == .writer ? .blue : .teal, items: Array(titles.dropFirst((PanelPunkCollectionsView.Kind.allCases.firstIndex(of: kind) ?? 0) * 3).prefix(3)))
