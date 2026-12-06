@@ -100,27 +100,16 @@ struct ContinueReadingRow: View {
                         }
                     }
                 }
-                .padding(.bottom, branded ? 36 : 24)
+                .padding(.bottom, branded ? 18 : 24)
                 .padding(.top, branded ? 12 : 0)
                 .environment(\.panelPunkResumeBranded, branded)
                 .background {
                     if branded {
                         Color(red: 0.67, green: 0.055, blue: 0.13)
-                            .overlay {
-                                Canvas { context, size in
-                                    for i in 0..<Int(size.width / 26 + 8) {
-                                        var line = Path()
-                                        let x = CGFloat(i * 26) - 130
-                                        line.move(to: CGPoint(x: x, y: size.height))
-                                        line.addLine(to: CGPoint(x: x + 140, y: 0))
-                                        context.stroke(line, with: .color(.black.opacity(0.13)), lineWidth: 2)
-                                    }
-                                }.allowsHitTesting(false)
-                            }
-                            .mask { LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
                     }
                 }
                 .overlay(alignment: .top) { if branded { Color.black.frame(height: 2).allowsHitTesting(false) } }
+                .overlay(alignment: .bottom) { if branded { Color.black.frame(height: 2).allowsHitTesting(false) } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

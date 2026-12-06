@@ -752,11 +752,11 @@ private struct ExcludedCategoriesView: View {
         title.lowercased().replacingOccurrences(of: "[^\\p{L}\\p{N}]+", with: "", options: .regularExpression)
     }
     static func base(_ title: String) -> String {
-        title.replacingOccurrences(of: "\\s*\\((?:19|20)[0-9]{2}\\)\\s*$", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        title.replacingOccurrences(of: "\\s*\\((?:19|20)[0-9]{2}(?:\\s*[-–]\\s*(?:(?:19|20)[0-9]{2})?)?\\)\\s*$", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
     }
     static func year(_ title: String) -> Int? {
-        guard let range = title.range(of: "\\((?:19|20)[0-9]{2}\\)\\s*$", options: .regularExpression) else { return nil }
-        return Int(title[range].filter(\.isNumber))
+        guard let range = title.range(of: "\\((?:19|20)[0-9]{2}(?:\\s*[-–]\\s*(?:(?:19|20)[0-9]{2})?)?\\)\\s*$", options: .regularExpression) else { return nil }
+        return Int(String(title[range].filter(\.isNumber).prefix(4)))
     }
     static func key(_ manga: Manga) -> String { normalized(manga.title) }
     static func publishers(_ manga: Manga) -> [String] {
@@ -939,6 +939,8 @@ private struct ExcludedCategoriesView: View {
 
 struct PanelPunkMetronSettings: View {
     @State private var token = ""
+    @State private var comicVineKey = ""
+    @State private var comicVineStatus = ""
     @State private var queue = PanelPunkMetronQueue.shared
     var body: some View {
         CalmList {
@@ -951,6 +953,16 @@ struct PanelPunkMetronSettings: View {
                     Task { await queue.test(value) }
                 }.disabled(queue.running || token.isEmpty)
                 Text(PanelPunkMetron.token().isEmpty ? "No token saved" : "Token saved in Keychain").font(.caption)
+            }
+            Section(calm: "Comic Vine") {
+                SecureField("API key", text: $comicVineKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Save API key") {
+                    comicVineStatus = PanelPunkArtwork.saveKey(comicVineKey.trimmingCharacters(in: .whitespacesAndNewlines)) ? "Saved in Keychain" : "Could not save key"
+                    comicVineKey = ""
+                }.disabled(comicVineKey.isEmpty)
+                Text(PanelPunkArtwork.apiKey().isEmpty ? "No key saved" : "Key saved in Keychain").font(.caption)
+                if !comicVineStatus.isEmpty { Text(comicVineStatus).font(.caption) }
+                Text("Issue artwork uses Metron first, then Comic Vine. Reading sources are never queried for new covers.").font(.caption)
             }
             Section(calm: "Library enrichment") {
                 if queue.running {
@@ -1021,5 +1033,106 @@ struct PanelPunkOutlineNumber: View {
                     }
                 }
             }.accessibilityLabel(value)
+    }
+}
+
+@MainActor enum PanelPunkArtwork {
+    struct Issue: Decodable { let number: String; let image: String? }
+    struct IssuePage: Decodable { let results: [Issue]; let next: String? }
+    struct CVImage: Decodable { let medium_url: String? }
+    struct CVVolume: Decodable { let id: Int; let name: String; let start_year: String? }
+    struct CVIssue: Decodable { let issue_number: String; let image: CVImage? }
+    struct CVPage<T: Decodable>: Decodable { let results: [T]; let status_code: Int }
+    static var busy = false
+    static var nextCV = Date.distantPast
+    static var attempted = Set<String>()
+    static var covers: [String: [String: String]] = {
+        (try? JSONDecoder().decode([String: [String: String]].self, from: Data(contentsOf: file))) ?? [:]
+    }()
+    static var file: URL { PanelPunkMetron.cacheURL.deletingLastPathComponent().appendingPathComponent("PanelPunkIssueArtwork.json") }
+    static func apiKey() -> String {
+        var q = PanelPunkMetron.keychainQuery()
+        q[kSecAttrService as String] = "PanelPunk.ComicVine"
+        q[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+    static func saveKey(_ key: String) -> Bool {
+        var q = PanelPunkMetron.keychainQuery()
+        q[kSecAttrService as String] = "PanelPunk.ComicVine"
+        let data = Data(key.utf8)
+        let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        q[kSecValueData as String] = data
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    }
+    static func cv<T: Decodable>(_ path: String, _ query: [URLQueryItem]) async throws -> [T] {
+        while nextCV > Date() { try await Task.sleep(for: .seconds(1)) }
+        nextCV = Date(timeIntervalSinceNow: 20)
+        var u = URLComponents(string: "https://comicvine.gamespot.com/api/" + path)!
+        u.queryItems = query + [.init(name: "api_key", value: apiKey()), .init(name: "format", value: "json")]
+        var req = URLRequest(url: u.url!)
+        req.setValue("PanelPunk/1.0", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            nextCV = Date(timeIntervalSinceNow: 3600)
+            throw URLError(.badServerResponse)
+        }
+        let page = try JSONDecoder().decode(CVPage<T>.self, from: data)
+        guard page.status_code == 1 else { throw URLError(.badServerResponse) }
+        return page.results
+    }
+    static func number(_ value: String) -> String { Double(value).map { String($0) } ?? value }
+    static func cover(_ manga: Manga, chapter: Chapter) async -> String? {
+        guard let n = chapter.chapterNumber, n.isFinite else { return nil }
+        let key = PanelPunkMetron.key(manga)
+        let issue = String(Double(n))
+        if let url = covers[key]?[issue] { return url }
+        while busy { do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil } }
+        if let url = covers[key]?[issue] { return url }
+        guard !Task.isCancelled, !attempted.contains(key), !PanelPunkMetron.token().isEmpty || !apiKey().isEmpty else { return nil }
+        busy = true
+        defer { busy = false }
+        attempted.insert(key)
+        var found = covers[key] ?? [:]
+        do {
+            let token = PanelPunkMetron.token()
+            if !token.isEmpty {
+                let series: PanelPunkMetron.Series?
+                if let stored = PanelPunkMetron.cache[key] { series = stored.series }
+                else { series = try await PanelPunkMetron.match(manga, token: token) }
+                if let series {
+                    var pageNumber = 1
+                    while pageNumber <= 10 {
+                        let page: IssuePage = try await PanelPunkMetron.get("issue/", query: [.init(name: "series_id", value: String(series.id)), .init(name: "page", value: String(pageNumber))], token: token)
+                        for item in page.results { if let image = item.image, image.hasPrefix("https://") { found[number(item.number)] = image } }
+                        if page.next == nil { break }
+                        pageNumber += 1
+                    }
+                }
+            }
+        } catch { /* Secondary provider may still be available. */ }
+        if found[issue] == nil && !apiKey().isEmpty && !Task.isCancelled {
+            do {
+                let title = PanelPunkMetron.base(manga.title)
+                let volumes: [CVVolume] = try await cv("volumes/", [.init(name: "filter", value: "name:" + title), .init(name: "field_list", value: "id,name,start_year")])
+                let matches = volumes.filter { PanelPunkMetron.normalized($0.name) == PanelPunkMetron.normalized(title) && (PanelPunkMetron.year(manga.title) == nil || $0.start_year == PanelPunkMetron.year(manga.title).map { String($0) }) }
+                if matches.count == 1, let volume = matches.first {
+                    for offset in stride(from: 0, to: 1000, by: 100) {
+                        let items: [CVIssue] = try await cv("issues/", [.init(name: "filter", value: "volume:" + String(volume.id)), .init(name: "field_list", value: "issue_number,image"), .init(name: "limit", value: "100"), .init(name: "offset", value: String(offset))])
+                        for item in items { if let image = item.image?.medium_url, image.hasPrefix("https://"), found[number(item.issue_number)] == nil { found[number(item.issue_number)] = image } }
+                        if items.count < 100 { break }
+                    }
+                }
+            } catch { }
+        }
+        covers[key] = found
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(covers).write(to: file, options: .atomic)
+        if Task.isCancelled { attempted.remove(key) }
+        return found[issue]
     }
 }

@@ -2442,13 +2442,16 @@ private struct PanelPunkIssueCover: View {
     let bridge: JSBridge?
     var width: CGFloat? = 52
     @State private var page: String?
+    @State private var metadataCover: String?
     private var key: String { PageListCache.Key(sourceId: manga.sourceId, chapterId: chapter.id, path: chapter.path).digest }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.12))
             Image(systemName: "book.closed").font(.caption).foregroundStyle(.secondary)
-            if let page {
+            if let metadataCover, let url = URL(string: metadataCover) {
+                KFImage(url).coverSized().resizable().scaledToFill()
+            } else if let page {
                 if let url = URL(string: page), url.isFileURL, let image = UIImage(contentsOfFile: url.path) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
@@ -2471,6 +2474,7 @@ private struct PanelPunkIssueCover: View {
             let result = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
             guard !Task.isCancelled else { return }
             page = result
+            metadataCover = await PanelPunkArtwork.cover(manga, chapter: chapter)
         }
     }
 }

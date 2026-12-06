@@ -427,22 +427,7 @@ struct LibraryView: View {
                                     }
                                 }
                             }
-                        }.background(alignment: .top) {
-                            if cinematicHome {
-                                Canvas { context, size in
-                                    let step = min(size.width / 9, CGFloat(75))
-                                    for row in 0..<14 {
-                                        for col in -2...12 {
-                                            let d = step * max(0.12, 0.86 - CGFloat(row) * 0.052)
-                                            let x = CGFloat(col) * step + CGFloat(row % 2) * step * 0.5
-                                            let yy = CGFloat(row) * step * 0.87 + 550 - x * 0.20
-                                            let ink: Color = col % 3 == 0 ? .gray : .red
-                                            context.fill(Path(ellipseIn: CGRect(x: x, y: yy, width: d, height: d)), with: .color(ink.opacity(max(0.015, 0.13 - Double(row) * 0.008))))
-                                        }
-                                    }
-                                }.allowsHitTesting(false)
-                            }
-                        }
+                        }.background(canvas.bg)
                         .padding(.bottom, 24)
                     }
                     .refreshable { await viewModel.loadLibrary() }
