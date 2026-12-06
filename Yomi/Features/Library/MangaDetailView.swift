@@ -650,45 +650,31 @@ struct MangaDetailView: View {
 
     @ViewBuilder private var headerSection: some View {
         Section {
-            VStack(spacing: 0) {
-                Group {
-                    if let customPath = manga.resolvedCustomCoverPath,
-                       let uiImage = UIImage(contentsOfFile: customPath) {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .aspectRatio(2 / 3, contentMode: .fill)
-                    } else {
-                        CoverImage(url: manga.coverURL)
-                    }
-                }
-                .frame(width: 200, height: 300)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .coverHairline(cornerRadius: 8)
-                .shadow(color: .black.opacity(0.35), radius: 20, y: 10)
-                .padding(.top, 116)
-
-                Text(manga.title)
-                    .font(.title2.bold())
-                    .foregroundStyle(canvas.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 20)
-
-                if let sourceName {
-                    Text(sourceName)
-                        .font(.title3)
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.top, 4)
-                }
-
-                if !metaLine.isEmpty {
-                    Text(metaLine)
-                        .font(.footnote)
-                        .foregroundStyle(canvas.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 6)
-                }
-
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .bottom, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(manga.title)
+                            .font(.system(size: 34, weight: .black, design: .default))
+                            .foregroundStyle(.white)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let sourceName {
+                            Text(sourceName).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                        }
+                        if !metaLine.isEmpty {
+                            Text(metaLine).font(.footnote).foregroundStyle(.white.opacity(0.85))
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    Group {
+                        if let customPath = manga.resolvedCustomCoverPath,
+                           let uiImage = UIImage(contentsOfFile: customPath) {
+                            Image(uiImage: uiImage).resizable().aspectRatio(2 / 3, contentMode: .fill)
+                        } else {
+                            CoverImage(url: manga.coverURL)
+                        }
+                    }.frame(width: 120, height: 180)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .shadow(color: .black.opacity(0.45), radius: 16, y: 8)
+                }.padding(.top, 116)
                 HStack(spacing: 12) {
                     // Saved chapters are shown while a refresh runs (isLoadingChapters stays true), so gate on
                     // having chapters, not on the refresh finishing.
@@ -712,19 +698,18 @@ struct MangaDetailView: View {
             }
             .padding(.horizontal, YomiTokens.Layout.screenMargin)
             .frame(maxWidth: .infinity)
+            .padding(.bottom, 24)
             .background(alignment: .top) {
-                backdrop
-                    .frame(height: 580)
-                    .overlay {
-                        GeometryReader { geo in
-                            CoverImage(url: manga.coverURL)
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .clipped().opacity(0.32)
-                        }
-                        LinearGradient(colors: [.clear, canvas.bg], startPoint: .top, endPoint: .bottom)
-                    }
-                    .clipped()
-                    .allowsHitTesting(false)
+                GeometryReader { geo in
+                    ZStack {
+                        Color.black
+                        CoverImage(url: manga.coverURL)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped().opacity(0.65)
+                        LinearGradient(colors: [.black.opacity(0.8), .black.opacity(0.15)], startPoint: .leading, endPoint: .trailing)
+                        LinearGradient(colors: [.clear, .black.opacity(0.95)], startPoint: .top, endPoint: .bottom)
+                    }.clipped()
+                }.allowsHitTesting(false)
             }
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
@@ -1044,7 +1029,7 @@ struct MangaDetailView: View {
     /// with the cover tint running under the status bar the pinned title sat on top of the clock.
     @ViewBuilder private var chaptersHeaderRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text("Chapters")
+            Text("Issues")
                 .font(.title2.bold())
                 .foregroundStyle(canvas.textPrimary)
             if !readingChapters.isEmpty {

@@ -454,7 +454,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .background(PanelPunkCollage(titles: featured.isEmpty ? Array(shownManga.prefix(10)) : featured).ignoresSafeArea())
+            .background(canvas.bg.ignoresSafeArea())
             .onChange(of: shownManga.map(\.id), initial: true) { _, _ in
                 if featured.isEmpty || !featured.allSatisfy({ item in shownManga.contains(where: { $0.id == item.id }) }) {
                     featured = Array(shownManga.filter { $0.coverURL != nil }.shuffled().prefix(10))
@@ -472,9 +472,9 @@ struct LibraryView: View {
             .searchable(text: $viewModel.searchText, prompt: "Search library")
             .toolbar {
                 if !isSelecting {
-                    ToolbarItem(placement: .principal) {
+                    ToolbarItem(placement: .topBarLeading) {
                         Image("PanelPunkWordmark")
-                            .resizable().scaledToFit().frame(maxWidth: 160, maxHeight: 30)
+                            .resizable().scaledToFit().frame(maxWidth: 120, maxHeight: 26)
                             .accessibilityLabel("PanelPunk Library")
                     }
                 }
@@ -1536,20 +1536,19 @@ private struct PanelPunkSpotlight: View {
         if !titles.isEmpty {
             let manga = titles[index % titles.count]
             ZStack(alignment: .bottomLeading) {
+                Color.black
                 GeometryReader { geo in
-                    HStack(spacing: 8) {
-                        ForEach(0..<4, id: \.self) { offset in
-                            CoverImage(url: titles[(index + offset) % titles.count].coverURL)
-                                .frame(width: geo.size.width * 0.28, height: geo.size.height * 1.05)
-                                .clipped().clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                    }.rotationEffect(.degrees(-12)).offset(x: geo.size.width * 0.18)
+                    CoverImage(url: manga.coverURL)
+                        .frame(width: geo.size.width * 0.54, height: geo.size.height)
+                        .clipped()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .id(manga.id)
                 }.clipped()
                 LinearGradient(colors: [.black.opacity(0.96), .black.opacity(0.82), .black.opacity(0.12)], startPoint: .leading, endPoint: .trailing)
                 LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .bottom, endPoint: .center)
                 VStack(alignment: .leading, spacing: 10) {
                     Label("SPOTLIGHT", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red)
-                    Text(manga.title).font(.system(size: 32, weight: .heavy)).lineLimit(2)
+                    Text(manga.title).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.7)
                     Text(PanelPunkMetron.publishers(manga).joined(separator: " · ")).font(.caption).lineLimit(1)
                     if let summary = manga.summary, !summary.isEmpty {
                         Text(Notation.plainText(summary)).font(.subheadline).lineLimit(3)
@@ -1568,7 +1567,7 @@ private struct PanelPunkSpotlight: View {
                         }
                     }
                 }.padding(20).frame(maxWidth: 380, alignment: .leading)
-            }.frame(height: 340).foregroundStyle(.white)
+            }.frame(height: 390).foregroundStyle(.white)
                 .clipped()
                 .task(id: titles.map(\.id)) {
                     while !Task.isCancelled {
