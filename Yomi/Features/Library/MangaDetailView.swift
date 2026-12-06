@@ -1019,14 +1019,12 @@ struct MangaDetailView: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.accentColor)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(subset) { chapter in
-                        issueCoverCard(chapter)
-                    }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .top), count: 4), alignment: .center, spacing: 16) {
+                ForEach(subset) { chapter in
+                    issueCoverCard(chapter)
                 }
-                .padding(.vertical, 4)
             }
+            .padding(.vertical, 4)
             .id(selected)
         }
         .onChange(of: chapterSearchText) { _, _ in issueRange = nil }
@@ -1038,12 +1036,11 @@ struct MangaDetailView: View {
     }
 
     private func issueCoverCard(_ chapter: Chapter) -> some View {
-        let width: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 132 : 104
         return Button {
             if canOpenReader { chapterForNav = chapter }
         } label: {
             VStack(spacing: 6) {
-                PanelPunkIssueCover(chapter: chapter, manga: manga, bridge: bridge, width: width)
+                PanelPunkIssueCover(chapter: chapter, manga: manga, bridge: bridge, width: nil)
                     .overlay(alignment: .topTrailing) {
                         if !chapter.isRead {
                             Circle().fill(Color.accentColor).frame(width: 9, height: 9).padding(7)
@@ -1065,7 +1062,7 @@ struct MangaDetailView: View {
                     Text(chapter.name).font(.caption).lineLimit(1)
                 }
             }
-            .frame(width: width)
+            .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -2444,7 +2441,7 @@ private struct PanelPunkIssueCover: View {
     let chapter: Chapter
     let manga: Manga
     let bridge: JSBridge?
-    var width: CGFloat = 52
+    var width: CGFloat? = 52
     @State private var page: String?
     private var key: String { PageListCache.Key(sourceId: manga.sourceId, chapterId: chapter.id, path: chapter.path).digest }
 
@@ -2463,7 +2460,9 @@ private struct PanelPunkIssueCover: View {
                 }
             }
         }
-        .frame(width: width, height: width * 1.5)
+        .frame(width: width, height: width.map { $0 * 1.5 })
+        .aspectRatio(2.0 / 3.0, contentMode: .fit)
+        .frame(maxWidth: width == nil ? .infinity : width)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .accessibilityHidden(true)
         .task(id: key + String(bridge != nil)) {
