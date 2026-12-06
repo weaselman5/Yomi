@@ -7,6 +7,7 @@ on:
       - 'Yomi/Features/Extensions/CFBypassView.swift'
       - 'Yomi/Features/Reader/**'
       - 'Yomi/Features/Library/**'
+      - 'Yomi/Features/More/**'
       - 'Yomi/Database/**'
   workflow_dispatch:
 permissions:
