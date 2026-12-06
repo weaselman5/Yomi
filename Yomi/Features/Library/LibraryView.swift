@@ -469,7 +469,10 @@ struct LibraryView: View {
             .background(canvas.bg.ignoresSafeArea())
             .onChange(of: shownManga.map(\.id), initial: true) { _, _ in
                 if featured.isEmpty || !featured.allSatisfy({ item in shownManga.contains(where: { $0.id == item.id }) }) {
-                    featured = Array(shownManga.filter { $0.coverURL != nil }.shuffled().prefix(10))
+                    let candidates = shownManga.filter { $0.coverURL != nil }.shuffled()
+                    let enriched = candidates.filter { !($0.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    let enrichedIDs = Set(enriched.map(\.id))
+                    featured = Array((enriched + candidates.filter { !enrichedIDs.contains($0.id) }).prefix(10))
                     spotlightIndex = 0
                 }
             }
@@ -1691,11 +1694,19 @@ private struct PanelPunkHomeHubs: View {
         HStack(spacing: 8) {
             ZStack {
                 if items.isEmpty { Image(systemName: "books.vertical").font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
+                if name == PanelPunkCollectionsView.Kind.publisher.rawValue {
+                    HStack(spacing: 3) {
+                        ForEach(["marvel", "dc-comics", "image-comics"], id: \.self) { publisher in
+                            Image("Publisher-" + publisher).resizable().scaledToFit().frame(width: 24, height: 36)
+                        }
+                    }
+                } else {
                 ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { entry in
                     CoverImage(url: entry.element.coverURL).frame(width: 48, height: 72).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
                         .offset(x: CGFloat(entry.offset - 1) * 12)
+                }
                 }
             }.frame(width: 80)
             Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.65)

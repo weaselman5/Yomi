@@ -703,9 +703,9 @@ struct MangaDetailView: View {
                 GeometryReader { geo in
                     ZStack {
                         Color.black
-                        CoverImage(url: manga.coverURL)
+                        KFImage(manga.coverURL).resizable().scaledToFill()
                             .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped().opacity(0.65)
+                            .clipped().opacity(0.85)
                         LinearGradient(colors: [.black.opacity(0.8), .black.opacity(0.15)], startPoint: .leading, endPoint: .trailing)
                         LinearGradient(colors: [.clear, .black.opacity(0.95)], startPoint: .top, endPoint: .bottom)
                     }.clipped()
