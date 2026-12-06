@@ -763,6 +763,7 @@ private struct ExcludedCategoriesView: View {
     static func key(_ manga: Manga) -> String { normalized(manga.title) }
     static func publishers(_ manga: Manga) -> [String] {
         guard let series = cache[key(manga)]?.series, let publisher = series.publisher else {
+            if let publisher = PanelPunkArtwork.metadata[key(manga)]?.volume?.publisher?.name { return [PanelPunkCollectionsView.publisher(publisher) ?? publisher] }
             return PanelPunkCollectionsView.publisherLabels(manga.genres)
         }
         let names = [publisher.name, series.imprint?.name].compactMap { $0 }
@@ -855,8 +856,10 @@ private struct ExcludedCategoriesView: View {
         nextRequest = Date(timeIntervalSinceNow: 4)
     }
     func recount() {
-        total = PanelPunkMetron.cache.count
-        matched = PanelPunkMetron.cache.values.filter { $0.series != nil }.count
+        let keys = Set(( (try? MangaQueries.fetchLibrary()) ?? []).map { PanelPunkMetron.key($0) })
+        libraryTotal = keys.count
+        total = keys.filter { PanelPunkMetron.cache[$0] != nil }.count
+        matched = keys.filter { PanelPunkMetron.cache[$0]?.series != nil }.count
     }
     func start() {
         UserDefaults.standard.set(true, forKey: enabledKey)
@@ -943,6 +946,9 @@ struct PanelPunkMetronSettings: View {
     @State private var token = ""
     @State private var comicVineKey = ""
     @State private var comicVineStatus = ""
+    @State private var cvQueue = PanelPunkCVQueue.shared
+    @State private var cacheBytes: Int64 = 0
+    @State private var confirmClear = false
     @State private var queue = PanelPunkMetronQueue.shared
     var body: some View {
         CalmList {
@@ -964,7 +970,19 @@ struct PanelPunkMetronSettings: View {
                 }.disabled(comicVineKey.isEmpty)
                 Text(PanelPunkArtwork.apiKey().isEmpty ? "No key saved" : "Key saved in Keychain").font(.caption)
                 if !comicVineStatus.isEmpty { Text(comicVineStatus).font(.caption) }
+                Button("Test saved connection") { Task { await cvQueue.test() } }.disabled(cvQueue.running || PanelPunkArtwork.apiKey().isEmpty)
+                Button(cvQueue.running ? "Pause Comic Vine" : "Enrich missing metadata") {
+                    if cvQueue.running { cvQueue.pause() } else { cvQueue.start() }
+                }.disabled(PanelPunkArtwork.apiKey().isEmpty)
+                Text("Comic Vine: \(cvQueue.matched) matched · \(cvQueue.processed) checked")
+                if !cvQueue.status.isEmpty { Text(cvQueue.status).font(.caption) }
                 Text("Issue artwork uses Metron first, then Comic Vine. Reading sources are never queried for new covers.").font(.caption)
+            }
+            Section(calm: "Artwork storage") {
+                Text(ByteCountFormatter.string(fromByteCount: cacheBytes, countStyle: .file))
+                Button("Refresh storage usage") { cacheBytes = PanelPunkArtwork.imageBytes() }
+                Button("Clear cached issue images", role: .destructive) { confirmClear = true }
+                    .disabled(!PanelPunkArtwork.imageTasks.isEmpty)
             }
             Section(calm: "Library enrichment") {
                 if queue.running {
@@ -982,7 +1000,15 @@ struct PanelPunkMetronSettings: View {
                 Text("Runs while PanelPunk is open. Progress is saved after each comic. New comics are checked automatically.").font(.caption)
                 if !queue.status.isEmpty { Text(queue.status).font(.footnote) }
             }
-        }.navigationTitle("Metadata").onAppear { queue.recount() }
+        }.navigationTitle("Metadata").onAppear { queue.recount(); cvQueue.recount(); cacheBytes = PanelPunkArtwork.imageBytes() }
+        .confirmationDialog("Clear cached issue images?", isPresented: $confirmClear) {
+            Button("Clear images", role: .destructive) {
+                guard PanelPunkArtwork.imageTasks.isEmpty else { return }
+                PanelPunkArtwork.imageMemory.removeAllObjects()
+                try? FileManager.default.removeItem(at: PanelPunkArtwork.imageDirectory)
+                cacheBytes = PanelPunkArtwork.imageBytes()
+            }
+        } message: { Text("Reading progress, downloads and metadata matches are retained.") }
     }
 }
 
@@ -1041,20 +1067,44 @@ struct PanelPunkOutlineNumber: View {
 @MainActor enum PanelPunkArtwork {
     struct Issue: Decodable { let number: String; let image: String? }
     struct IssuePage: Decodable { let results: [Issue]; let next: String? }
-    struct CVImage: Decodable { let medium_url: String? }
-    struct CVVolume: Decodable { let id: Int; let name: String; let start_year: String? }
+    struct CVImage: Codable { let medium_url: String?; let super_url: String? }
+    struct CVVolume: Codable {
+        let id: Int; let name: String; let start_year: String?
+        let description: String?; let image: CVImage?; let publisher: PanelPunkMetron.Named?
+    }
+    struct CVStored: Codable { let volume: CVVolume? }
+    static var metadataFile: URL { file.deletingLastPathComponent().appendingPathComponent("PanelPunkComicVine.json") }
+    static var metadata: [String: CVStored] = {
+        (try? JSONDecoder().decode([String: CVStored].self, from: Data(contentsOf: metadataFile))) ?? [:]
+    }()
+    static func matchVolume(_ manga: Manga) async throws -> CVVolume? {
+        let title = PanelPunkMetron.base(manga.title)
+        let volumes: [CVVolume] = try await cv("volumes/", [.init(name: "filter", value: "name:" + title), .init(name: "field_list", value: "id,name,start_year,description,image,publisher"), .init(name: "limit", value: "100")])
+        let matches = volumes.filter { PanelPunkMetron.normalized($0.name) == PanelPunkMetron.normalized(title) && (PanelPunkMetron.year(manga.title) == nil || $0.start_year == PanelPunkMetron.year(manga.title).map { String($0) }) }
+        guard volumes.count < 100, matches.count == 1 else { return nil }
+        return matches.first
+    }
+    static func persistMetadata() throws {
+        try FileManager.default.createDirectory(at: metadataFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(metadata).write(to: metadataFile, options: .atomic)
+    }
+    static var imageDirectory: URL { file.deletingLastPathComponent().appendingPathComponent("IssueImages", isDirectory: true) }
+    static func imageBytes() -> Int64 {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: imageDirectory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return urls.reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
     struct CVIssue: Decodable { let issue_number: String; let image: CVImage? }
     struct CVPage<T: Decodable>: Decodable { let results: [T]; let status_code: Int }
     static var busy = false
     static var seriesArtwork: [String: String] = [:]
     static func seriesCover(_ manga: Manga) -> URL? {
         let key = PanelPunkMetron.key(manga)
-        let value = PanelPunkMetron.cache[key]?.series?.image ?? seriesArtwork[key] ?? covers[key]?["1.0"]
+        let value = PanelPunkMetron.cache[key]?.series?.image ?? metadata[key]?.volume?.image?.super_url ?? metadata[key]?.volume?.image?.medium_url ?? seriesArtwork[key] ?? covers[key]?["1.0"]
         guard let value, value.hasPrefix("https://") else { return nil }
         return URL(string: value)
     }
     static func summary(_ manga: Manga) -> String? {
-        PanelPunkMetron.cache[PanelPunkMetron.key(manga)]?.series?.desc
+        PanelPunkMetron.cache[PanelPunkMetron.key(manga)]?.series?.desc ?? metadata[PanelPunkMetron.key(manga)]?.volume?.description
     }
     static var nextCV = Date.distantPast
     static var attempted = Set<String>()
@@ -1181,5 +1231,53 @@ struct PanelPunkOutlineNumber: View {
         try? JSONEncoder().encode(covers).write(to: file, options: .atomic)
         if Task.isCancelled { attempted.remove(key) }
         return found[issue]
+    }
+}
+
+@MainActor @Observable final class PanelPunkCVQueue {
+    static let shared = PanelPunkCVQueue()
+    var running = false
+    var status = ""
+    var matched = 0
+    var processed = 0
+    private var task: Task<Void, Never>?
+    func recount() {
+        let keys = Set(((try? MangaQueries.fetchLibrary()) ?? []).map { PanelPunkMetron.key($0) })
+        processed = keys.filter { PanelPunkArtwork.metadata[$0] != nil }.count
+        matched = keys.filter { PanelPunkArtwork.metadata[$0]?.volume != nil }.count
+    }
+    func pause() { task?.cancel() }
+    func test() async {
+        guard !running else { return }
+        running = true
+        defer { running = false }
+        do {
+            let _: [PanelPunkArtwork.CVVolume] = try await PanelPunkArtwork.cv("volumes/", [.init(name: "filter", value: "name:Deadly Class"), .init(name: "field_list", value: "id,name,start_year")])
+            status = "Comic Vine connected."
+        } catch { status = "Comic Vine connection failed: " + error.localizedDescription }
+    }
+    func start() {
+        guard !running, !PanelPunkArtwork.apiKey().isEmpty else { return }
+        running = true
+        task = Task {
+            defer { running = false; task = nil; recount() }
+            do {
+                let titles = try await Task.detached(priority: .utility) { try MangaQueries.fetchLibrary() }.value
+                for manga in titles {
+                    try Task.checkCancellation()
+                    let key = PanelPunkMetron.key(manga)
+                    guard PanelPunkArtwork.metadata[key] == nil else { continue }
+                    let metron = PanelPunkMetron.cache[key]?.series
+                    guard metron?.image == nil || metron?.desc == nil || metron?.publisher == nil else { continue }
+                    status = "Comic Vine: " + manga.title
+                    let result = try await PanelPunkArtwork.matchVolume(manga)
+                    PanelPunkArtwork.metadata[key] = .init(volume: result)
+                    try PanelPunkArtwork.persistMetadata()
+                    recount()
+                }
+                status = "Comic Vine pass complete."
+            } catch is CancellationError { status = "Paused. Saved matches retained." }
+            catch { status = "Comic Vine paused: " + error.localizedDescription }
+        }
     }
 }
