@@ -53,6 +53,7 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink("Metadata · Metron") { PanelPunkMetronSettings() }
+                NavigationLink("Logo Comics") { PanelPunkLogoSettings() }
             }
 
             Section {
@@ -1356,5 +1357,53 @@ struct PanelPunkOutlineNumber: View {
             } catch is CancellationError { status = "Paused. Saved matches retained." }
             catch { status = "Comic Vine paused: " + error.localizedDescription }
         }
+    }
+}
+
+
+@MainActor enum PanelPunkLogoComics {
+    static func test() async throws -> Int {
+        var components = URLComponents(string: "https://logocomics.fandom.com/api.php")!
+        components.queryItems = [
+            .init(name: "action", value: "query"),
+            .init(name: "list", value: "categorymembers"),
+            .init(name: "cmtitle", value: "Category:Publisher Logos"),
+            .init(name: "cmlimit", value: "10"),
+            .init(name: "format", value: "json")
+        ]
+        guard let url = components.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, timeoutInterval: 25)
+        request.setValue("PanelPunk/1.0 (comic logo metadata client)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw NSError(domain: "Logo Comics", code: (response as? HTTPURLResponse)?.statusCode ?? 0, userInfo: [NSLocalizedDescriptionKey: "Logo Comics HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"])
+        }
+        struct Member: Decodable { let title: String }
+        struct Query: Decodable { let categorymembers: [Member] }
+        struct Result: Decodable { let query: Query }
+        return try JSONDecoder().decode(Result.self, from: data).query.categorymembers.count
+    }
+}
+struct PanelPunkLogoSettings: View {
+    @State private var status = "Connection not tested"
+    @State private var testing = false
+    var body: some View {
+        Form {
+            Section {
+                Button("Test Connection") {
+                    testing = true
+                    Task {
+                        defer { testing = false }
+                        do {
+                            let count = try await PanelPunkLogoComics.test()
+                            status = "Connected — \(count) publisher category entries returned."
+                        } catch { status = error.localizedDescription }
+                    }
+                }.disabled(testing)
+                if testing { ProgressView() }
+                Text(status).font(.caption)
+                Text("Publisher and title logo retrieval will be enabled after verifying the provider. Existing logos and text remain unchanged.").font(.caption).foregroundStyle(.secondary)
+            }
+        }.navigationTitle("Logo Comics")
     }
 }

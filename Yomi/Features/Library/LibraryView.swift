@@ -1685,6 +1685,9 @@ private struct PanelPunkSpotlight: View {
     let candidates: [Manga]
     let labels: [String: String]
     @Binding var index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drift: CGFloat = 0
+    @State private var interacting = false
     @State private var titles: [Manga] = []
     @State private var ready = Set<Manga.ID>()
     @State private var probe = 0
@@ -1742,7 +1745,8 @@ private struct PanelPunkSpotlight: View {
                                 Image(uiImage: image)
                                     .resizable()
                                     .scaledToFill()
-                                    .frame(width: artWidth, height: geo.size.height)
+                                    .frame(width: artWidth + geo.size.width * 0.04, height: geo.size.height)
+                                    .offset(x: item.id == manga.id && !reduceMotion ? drift * geo.size.width * 0.015 : 0)
                                     .clipped()
                                     .opacity(item.id == manga.id ? 1 : 0)
                             }
@@ -1759,7 +1763,7 @@ private struct PanelPunkSpotlight: View {
                         ], startPoint: .leading, endPoint: .trailing)
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                    .animation(.easeInOut(duration: 0.65), value: index)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.65), value: index)
                 }.clipped()
                 LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .bottom, endPoint: .center)
                 VStack(alignment: .leading, spacing: 10) {
@@ -1781,6 +1785,7 @@ private struct PanelPunkSpotlight: View {
                         }
                     }.padding(.top, 8)
                 }.padding(.horizontal, 24).padding(.top, 40).frame(maxWidth: 380, alignment: .leading)
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in interacting = true }.onEnded { _ in interacting = false })
             }.frame(height: PanelPunkShelfSize.width(heroSize, base: 390)).foregroundStyle(.white)
                 .overlay(alignment: .top) {
                     HStack(spacing: 18) {
@@ -1793,12 +1798,20 @@ private struct PanelPunkSpotlight: View {
                 }
                 .clipped()
                 .background(Color.black.ignoresSafeArea(edges: .top))
+                .task(id: "\(index)-\(reduceMotion)-\(interacting)") {
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { drift = 0 }
+                    if !reduceMotion && !interacting {
+                        withAnimation(.linear(duration: 5)) { drift = 1 }
+                    }
+                }
                 .task(id: titles.map(\.id)) {
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(5)) } catch { return }
                         guard !Task.isCancelled, !titles.isEmpty else { return }
                         
-                        withAnimation(.easeInOut(duration: 0.45)) { advance() }
+                        if !interacting { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) { advance() } }
                     }
                 }
         } else {
