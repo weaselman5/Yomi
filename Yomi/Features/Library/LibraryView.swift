@@ -1301,21 +1301,101 @@ struct PanelPunkCollectionsView: View {
 private struct PanelPunkCollectionTitles: View {
     let name: String
     let titles: [Manga]
-    var body: some View {
+    @State private var sort = "A–Z"
+    @State private var reading = "All"
+    @State private var publisher = "All"
+    @State private var genre = "All"
+    @State private var decade = "All"
+    @State private var writer = "All"
+    @State private var artist = "All"
+    @State private var publication = "All"
+    @State private var showFilters = false
+    private func options(_ values: [String]) -> [String] { ["All"] + Array(Set(values)).sorted() }
+    private func era(_ manga: Manga) -> String {
+        guard let value = PanelPunkMetron.publicationYear(manga), let year = Int(value.prefix(4)) else { return "Unknown" }
+        return "\(year / 10 * 10)s"
+    }
+    private var filtered: [Manga] {
+        let items = titles.filter { manga in
+            if reading == "Unread" && (manga.lastReadAt != nil || manga.readingStatus == .completed || manga.readingStatus == .reading) { return false }
+            if reading == "Reading" && manga.readingStatus != .reading && (manga.lastReadAt == nil || manga.readingStatus == .completed) { return false }
+            if reading == "Completed" && manga.readingStatus != .completed { return false }
+            if publisher != "All" && !PanelPunkMetron.publishers(manga).contains(publisher) { return false }
+            if genre != "All" && !PanelPunkMetron.genres(manga).contains(genre) { return false }
+            if decade != "All" && era(manga) != decade { return false }
+            if writer != "All" && !PanelPunkCollectionsView.names(manga.author).contains(writer) { return false }
+            if artist != "All" && !PanelPunkCollectionsView.names(manga.artist).contains(artist) { return false }
+            if publication != "All" && Notation.status(manga.status.rawValue) != publication { return false }
+            return true
+        }
+        return items.sorted { a, b in
+            switch sort {
+            case "Z–A": return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedDescending
+            case "Newest": return (PanelPunkMetron.publicationYear(a) ?? "") > (PanelPunkMetron.publicationYear(b) ?? "")
+            case "Oldest": return (PanelPunkMetron.publicationYear(a) ?? "9999") < (PanelPunkMetron.publicationYear(b) ?? "9999")
+            case "Last read": return (a.lastReadAt ?? .distantPast) > (b.lastReadAt ?? .distantPast)
+            default: return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+            }
+        }
+    }
+    private func pills(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.caption.bold())
+            ForEach(values, id: \.self) { value in
+                Button { selection.wrappedValue = value } label: {
+                    Text(value).font(.caption).lineLimit(2).frame(maxWidth: .infinity).padding(7)
+                        .foregroundStyle(selection.wrappedValue == value ? Color.white : Color.primary)
+                        .background(selection.wrappedValue == value ? Color.red : Color.gray.opacity(0.18), in: Capsule())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+    private var filters: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
-                ForEach(titles.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }) { title in
-                    NavigationLink {
-                        MangaDetailView(manga: title)
-                    } label: {
+            VStack {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        pills("Sort", ["A–Z", "Z–A", "Newest", "Oldest", "Last read"], $sort)
+                        pills("Publisher", options(titles.flatMap { PanelPunkMetron.publishers($0) }), $publisher)
+                        pills("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
+                        pills("Writer", options(titles.flatMap { PanelPunkCollectionsView.names($0.author) }), $writer)
+                    }
+                    VStack(alignment: .leading, spacing: 16) {
+                        pills("Reading status", ["All", "Unread", "Reading", "Completed"], $reading)
+                        pills("Publication status", options(titles.map { Notation.status($0.status.rawValue) }), $publication)
+                        pills("Decade", options(titles.map { era($0) }), $decade)
+                        pills("Artist", options(titles.flatMap { PanelPunkCollectionsView.names($0.artist) }), $artist)
+                    }
+                }
+                Button("Reset filters") { sort = "A–Z"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All" }.foregroundStyle(.red)
+            }.padding(12)
+        }
+    }
+    private func grid(_ count: Int) -> some View {
+        ScrollView {
+            Text("\(filtered.count) comics").font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count), spacing: 16) {
+                ForEach(filtered) { title in
+                    NavigationLink { MangaDetailView(manga: title) } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            CoverImage(url: title.coverURL).clipShape(RoundedRectangle(cornerRadius: 8))
-                            Text(title.title).font(.caption).lineLimit(2)
+                            CoverImage(url: PanelPunkArtwork.seriesCover(title) ?? title.coverURL).clipShape(RoundedRectangle(cornerRadius: 8))
+                            Text(PanelPunkMetron.displayTitle(title)).font(.caption).lineLimit(2)
                         }
                     }.buttonStyle(.plain)
                 }
             }.padding()
+        }
+    }
+    var body: some View {
+        GeometryReader { geo in
+            if geo.size.width >= 850 {
+                HStack(spacing: 0) { grid(4); Divider(); filters.frame(width: geo.size.width * 0.36) }
+            } else {
+                grid(geo.size.width >= 600 ? 4 : 3)
+            }
         }.navigationTitle(name)
+        .toolbar { Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { showFilters = true } }
+        .sheet(isPresented: $showFilters) { NavigationStack { filters.navigationTitle("Filters").toolbar { Button("Done") { showFilters = false } } } }
     }
 }
 
@@ -1750,11 +1830,28 @@ private struct PanelPunkHomeHubs: View {
     @AppStorage("ppDiscoverSize") private var discoverSize = 1
     @AppStorage("ppPublisherLogoSize") private var publisherLogoSize = 1
     private var shuffleWidth: CGFloat { PanelPunkShelfSize.width(shuffleSize, base: 135) }
-    @State private var shuffled: [Manga] = []
+    @AppStorage("ppDailyPickKeys") private var dailyKeys = ""
+    @AppStorage("ppDailyPickDay") private var dailyDay = ""
+    private var today: String { Calendar.current.startOfDay(for: Date()).description }
+    private func pickKey(_ manga: Manga) -> String { PanelPunkMetron.key(manga) }
+    private var shuffled: [Manga] {
+        var byKey: [String: Manga] = [:]
+        for manga in titles { byKey[pickKey(manga)] = manga }
+        return dailyKeys.split(separator: ",").compactMap { byKey[String($0)] }
+    }
+    private func shufflePicks(force: Bool = false) {
+        guard !titles.isEmpty else { return }
+        if force || dailyDay != today || dailyKeys.isEmpty {
+            var seen = Set<String>()
+            let picks = titles.filter { PanelPunkArtwork.seriesCover($0) != nil || $0.coverURL != nil }.shuffled().filter { seen.insert(pickKey($0)).inserted }
+            dailyKeys = picks.prefix(20).map { pickKey($0) }.joined(separator: ",")
+            dailyDay = today
+        }
+    }
     var body: some View {
         VStack(spacing: 14) {
             HStack(alignment: .top, spacing: 4) {
-                PanelPunkVerticalShelfLabel(title: "Daily Picks", icon: "shuffle", height: shuffleWidth * 1.5 + 36)
+                Button { shufflePicks(force: true) } label: { PanelPunkVerticalShelfLabel(title: "Daily Picks", icon: "shuffle", height: shuffleWidth * 1.5 + 36) }.buttonStyle(.plain).accessibilityLabel("Shuffle Daily Picks")
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(shuffled) { manga in
@@ -1793,7 +1890,9 @@ private struct PanelPunkHomeHubs: View {
                     }.padding(.horizontal, 12)
                 }
             }
-        }.onAppear { if shuffled.isEmpty { shuffled = Array(titles.filter { $0.coverURL != nil }.shuffled().prefix(20)) } }
+        }.onAppear { shufflePicks() }
+        .onChange(of: titles.map(\.id)) { _, _ in shufflePicks() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in shufflePicks() }
     }
     private func hub(_ name: String, color: Color, items: [Manga]) -> some View {
         NavigationLink(destination: PanelPunkCollectionTitles(name: name, titles: items)) {
