@@ -1389,12 +1389,12 @@ private struct PanelPunkCollectionTitles: View {
     }
     private func pills(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            PanelPunkCaptionHeader(title: title, icon: "line.3.horizontal.decrease")
+            if title != primaryTitle { Text(title.uppercased()).font(.caption.bold()).foregroundStyle(.white) }
             ForEach(values, id: \.self) { value in
                 Button { selection.wrappedValue = value } label: {
                     Text(value).font(.caption).lineLimit(2).frame(maxWidth: .infinity).padding(7)
                         .foregroundStyle(selection.wrappedValue == value ? Color.white : Color.white)
-                        .background(selection.wrappedValue == value ? Color.red : Color.white.opacity(0.12), in: Capsule())
+                        .background(selection.wrappedValue == value ? Color.red : Color(red: 0.16, green: 0.15, blue: 0.17), in: Capsule())
                 }.buttonStyle(.plain)
             }
         }
@@ -1409,13 +1409,29 @@ private struct PanelPunkCollectionTitles: View {
     }
     private func primary(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Search " + title.lowercased(), text: $filterSearch).textFieldStyle(.roundedBorder)
             pills(title, values.filter { $0 == "All" || $0 == selection.wrappedValue || filterSearch.isEmpty || $0.localizedCaseInsensitiveContains(filterSearch) }, selection)
         }
     }
+    private var primaryTitle: String {
+        switch name {
+        case "Publishers": return "Publisher"
+        case "Genres": return "Genre"
+        case "Writers": return "Writer"
+        case "Artists": return "Artist"
+        case "Decades": return "Decade"
+        case "Collections": return "Collection"
+        default: return ""
+        }
+    }
     private var filters: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("FILTERS").font(.system(size: 15, weight: .black).italic()).tracking(1).foregroundStyle(.white)
+            if ["Publishers", "Genres", "Writers", "Artists", "Collections"].contains(name) {
+                TextField("Search " + primaryTitle.lowercased(), text: $filterSearch)
+                    .padding(9).background(Color(red: 0.16, green: 0.15, blue: 0.17), in: RoundedRectangle(cornerRadius: 8))
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
                 switch name {
                 case "Publishers": primary("Publisher", options(titles.flatMap { PanelPunkMetron.publishers($0) }), $publisher)
                 case "Genres": primary("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
@@ -1427,6 +1443,11 @@ private struct PanelPunkCollectionTitles: View {
                     primary("Collection", options(Array(activeCollections.keys)), $collection)
                 default: EmptyView()
                 }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: .infinity)
+            Divider().overlay(Color.white.opacity(0.15))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
                 menu("Sort", ["A–Z", "Z–A", "Newest", "Oldest", "Last read"], $sort)
                 if ["All Comics", "Collections"].contains(name) {
                     pills("Reading status", ["All", "Unread", "Reading", "Completed"], $reading)
@@ -1438,8 +1459,12 @@ private struct PanelPunkCollectionTitles: View {
                     menu("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
                 }
                 Button("Reset filters") { sort = "A–Z"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All"; collection = "All"; collectionType = "All Collections"; filterSearch = "" }.foregroundStyle(.white)
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        }.background { LinearGradient(colors: [Color(red: 0.55, green: 0.06, blue: 0.11), Color(red: 0.16, green: 0.035, blue: 0.06), Color.black], startPoint: .topLeading, endPoint: .bottomTrailing) }.environment(\.colorScheme, .dark)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: name == "All Comics" ? 260 : 190)
+        }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            LinearGradient(colors: [Color(red: 0.36, green: 0.055, blue: 0.085), Color(red: 0.10, green: 0.065, blue: 0.08), Color(red: 0.065, green: 0.065, blue: 0.075)], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea(edges: .bottom)
+        }.environment(\.colorScheme, .dark)
     }
     private var headerName: String {
         switch name {
@@ -1456,7 +1481,7 @@ private struct PanelPunkCollectionTitles: View {
         VStack(alignment: .leading, spacing: 8) {
             if (name == "Publishers" && publisher != "All") || (name == "Collections" && collection != "All") {
                 PanelPunkLogoTitle(name: headerName, publisher: name == "Publishers", height: 72, variant: "wide") { Text(headerName).font(.system(size: 28, weight: .black).italic()) }
-            } else { PanelPunkCaptionHeader(title: headerName, icon: "books.vertical") }
+            } else { PanelPunkCaptionHeader(title: headerName, icon: "books.vertical", fontSize: 22) }
             Text("\(filtered.count) comics").font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.top, 12)
     }
@@ -1478,12 +1503,13 @@ private struct PanelPunkCollectionTitles: View {
     var body: some View {
         GeometryReader { geo in
             if geo.size.width >= 600 {
-                HStack(spacing: 0) { grid(4).frame(width: geo.size.width * 0.68 - 1); Divider(); filters.frame(width: geo.size.width * 0.32) }.frame(width: geo.size.width, height: geo.size.height)
+                HStack(spacing: 0) { grid(4).frame(width: geo.size.width * 0.68 - 1); Rectangle().fill(Color.red.opacity(0.8)).frame(width: 1); filters.frame(width: geo.size.width * 0.32) }.frame(width: geo.size.width, height: geo.size.height)
             } else {
                 grid(3)
             }
             Color.clear.frame(width: 0, height: 0).onAppear { wide = geo.size.width >= 600 }.onChange(of: geo.size.width) { _, value in wide = value >= 600 }
-        }.navigationTitle(name)
+        }.navigationTitle(wide ? "" : name)
+        .navigationBarTitleDisplayMode(.inline)
         .task { if name == "Collections" { automatic = generateCollections() } }
         .onChange(of: collectionType) { _, _ in collection = "All" }
         .toolbar { if !wide { Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { showFilters = true } } }
@@ -1495,9 +1521,10 @@ private struct PanelPunkCollectionTitles: View {
 struct PanelPunkCaptionHeader: View {
     let title: String
     let icon: String
+    var fontSize: CGFloat = 13
     var body: some View {
         HStack(spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 13, weight: .black).italic()).tracking(0.4)
+            Text(title.uppercased()).font(.system(size: fontSize, weight: .black).italic()).tracking(0.4)
             Image(systemName: icon).font(.caption.weight(.semibold))
         }.foregroundStyle(Color.black).padding(.horizontal, 10).padding(.vertical, 6)
             .background(Color(red: 0.98, green: 0.95, blue: 0.86))
