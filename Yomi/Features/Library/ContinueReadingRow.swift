@@ -545,7 +545,7 @@ struct PanelPunkVerticalShelfLabel: View {
         .overlay { Rectangle().strokeBorder(Color.black, lineWidth: 1.5) }
         .rotationEffect(.degrees(-87))
         .frame(width: 48, height: min(height, CGFloat(title.count) * 8 + 36))
-        .frame(width: 48, height: height, alignment: .center)
+        .frame(width: 48, height: height, alignment: .top)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
     }

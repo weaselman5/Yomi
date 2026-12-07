@@ -1365,15 +1365,22 @@ struct PanelPunkOutlineNumber: View {
     static var cached: [String: String] = UserDefaults.standard.dictionary(forKey: "ppLogoURLs") as? [String: String] ?? [:]
     static var misses: [String: Date] = [:]
     static var busy = false
-    static func logo(_ name: String) async -> UIImage? {
+    static var diagnostics: [String: String] = [:]
+    static var filenames: [String: [String]] = [:]
+    static var attempts = Set<String>()
+    static var failures = Set<String>()
+    static func logo(_ name: String, force: Bool = false) async -> UIImage? {
         let key = PanelPunkMetron.normalized(name)
         guard !key.isEmpty else { return nil }
-        if let url = cached[key] { return await PanelPunkArtwork.image(url) }
+        attempts.insert(key)
+        if force { misses.removeValue(forKey: key); cached.removeValue(forKey: key) }
+        diagnostics[key] = "Searching file namespace…"
+        if let url = cached[key] { let image = await PanelPunkArtwork.image(url); diagnostics[key] = image == nil ? "Cached URL image failed" : "Cached logo loaded"; return image }
         guard misses[key].map({ Date().timeIntervalSince($0) < 86400 }) != true else { return nil }
         while busy {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil }
         }
-        if let url = cached[key] { return await PanelPunkArtwork.image(url) }
+        if let url = cached[key] { let image = await PanelPunkArtwork.image(url); diagnostics[key] = image == nil ? "Cached URL image failed" : "Cached logo loaded"; return image }
         guard !Task.isCancelled else { return nil }
         busy = true
         defer { busy = false }
@@ -1390,25 +1397,31 @@ struct PanelPunkOutlineNumber: View {
             var request = URLRequest(url: url, timeoutInterval: 25)
             request.setValue("PanelPunk/1.0 (comic logo metadata client)", forHTTPHeaderField: "User-Agent")
             let (data, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { diagnostics[key] = "Search HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"; failures.insert(key); return nil }
             struct Info: Decodable { let url: String; let thumburl: String? }
             struct Page: Decodable { let title: String; let imageinfo: [Info]? }
             struct Query: Decodable { let pages: [String: Page]? }
-            struct Result: Decodable { let query: Query? }
-            let pages = try JSONDecoder().decode(Result.self, from: data).query?.pages ?? [:]
+            struct APIError: Decodable { let code: String; let info: String }
+            struct Result: Decodable { let query: Query?; let error: APIError? }
+            let result = try JSONDecoder().decode(Result.self, from: data)
+            if let error = result.error { diagnostics[key] = error.code + ": " + error.info; failures.insert(key); return nil }
+            let pages = result.query?.pages ?? [:]
+            filenames[key] = pages.values.map(\.title).sorted()
             let matches = pages.values.filter { page in
                 let filename = String(page.title.dropFirst(5))
                 let stem = (filename as NSString).deletingPathExtension
                 let normalized = PanelPunkMetron.normalized(stem)
                 return normalized == key + "logo" || normalized == key
             }
-            guard matches.count == 1, let info = matches.first?.imageinfo?.first else { misses[key] = Date(); return nil }
+            guard matches.count == 1, let info = matches.first?.imageinfo?.first else { diagnostics[key] = "\(pages.count) files returned; \(matches.count) exact matches"; misses[key] = Date(); return nil }
             let value = info.thumburl ?? info.url
-            guard value.hasPrefix("https://"), let image = await PanelPunkArtwork.image(value) else { return nil }
+            guard value.hasPrefix("https://"), let image = await PanelPunkArtwork.image(value) else { diagnostics[key] = "Matched filename, but image download or decode failed"; failures.insert(key); return nil }
+            diagnostics[key] = "Matched and decoded: " + (matches.first?.title ?? name)
+            failures.remove(key)
             cached[key] = value
             UserDefaults.standard.set(cached, forKey: "ppLogoURLs")
             return image
-        } catch { return nil }
+        } catch { diagnostics[key] = error.localizedDescription; failures.insert(key); return nil }
     }
     static func test() async throws -> Int {
         var components = URLComponents(string: "https://logocomics.fandom.com/api.php")!
@@ -1461,8 +1474,25 @@ struct PanelPunkLogoTitle<Fallback: View>: View {
 struct PanelPunkLogoSettings: View {
     @AppStorage("ppTitleLogos") private var titleLogos = true
     @AppStorage("ppPublisherLogos") private var publisherLogos = true
+    @State private var searchName = ""
+    @State private var preview: UIImage?
+    @State private var report = ""
+    @State private var returnedFiles: [String] = []
     @State private var status = "Connection not tested"
     @State private var testing = false
+    private func runLogoTest(_ name: String) {
+        testing = true
+        preview = nil
+        returnedFiles = []
+        report = "Testing " + name + "…"
+        Task {
+            defer { testing = false }
+            let key = PanelPunkMetron.normalized(name)
+            preview = await PanelPunkLogoComics.logo(name, force: true)
+            report = name + ": " + (PanelPunkLogoComics.diagnostics[key] ?? "No result")
+            returnedFiles = PanelPunkLogoComics.filenames[key] ?? []
+        }
+    }
     var body: some View {
         Form {
             Section {
@@ -1482,6 +1512,24 @@ struct PanelPunkLogoSettings: View {
                 Toggle("Publisher logos", isOn: $publisherLogos)
                 Text("\(PanelPunkLogoComics.cached.count) cached logo matches").font(.caption)
                 Text("Exact filename matches only. Existing text and bundled logos are used when no reliable match is found.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Publisher tests") {
+                ForEach(["Marvel", "DC Comics", "Image Comics"], id: \.self) { name in
+                    Button(name) { runLogoTest(name) }.disabled(testing)
+                }
+            }
+            Section("Comic title tests") {
+                ForEach(["Batman", "Superman", "The Amazing Spider-Man", "Spawn", "The Walking Dead", "Invincible"], id: \.self) { name in
+                    Button(name) { runLogoTest(name) }.disabled(testing)
+                }
+                TextField("Custom title or publisher", text: $searchName)
+                Button("Search logo") { runLogoTest(searchName) }.disabled(testing || searchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Section("Diagnostics") {
+                Text("Searched: \(PanelPunkLogoComics.attempts.count) · Cached: \(PanelPunkLogoComics.cached.count) · Unmatched: \(PanelPunkLogoComics.misses.count) · Errors: \(PanelPunkLogoComics.failures.count)")
+                if !report.isEmpty { Text(report).textSelection(.enabled) }
+                if let preview { Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 160) }
+                ForEach(returnedFiles, id: \.self) { file in Text(file).font(.caption).textSelection(.enabled) }
             }
         }.navigationTitle("Logo Comics")
     }
