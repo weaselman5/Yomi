@@ -1388,10 +1388,10 @@ private struct PanelPunkCollectionTitles: View {
     }
     var body: some View {
         GeometryReader { geo in
-            if geo.size.width >= 850 {
+            if geo.size.width >= 600 {
                 HStack(spacing: 0) { grid(4); Divider(); filters.frame(width: geo.size.width * 0.36) }
             } else {
-                grid(geo.size.width >= 600 ? 4 : 3)
+                grid(3)
             }
         }.navigationTitle(name)
         .toolbar { Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { showFilters = true } }
@@ -1869,7 +1869,7 @@ private struct PanelPunkHomeHubs: View {
                 PanelPunkVerticalShelfLabel(title: "My Library", icon: "books.vertical", height: PanelPunkShelfSize.width(librarySize, base: 110))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
-                        Button(action: openCatalog) { tile("All Comics · \(titles.count)", color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
+                        NavigationLink(destination: PanelPunkCollectionTitles(name: "All Comics", titles: titles)) { tile("All Comics · \(titles.count)", color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
                         hub("Reading", color: .blue, items: titles.filter { $0.readingStatus == .reading || $0.lastReadAt != nil })
                         hub("Completed", color: .orange, items: titles.filter { $0.readingStatus == .completed })
                         Button { appRouter.selectedTab = AppRouter.tabHistory } label: { tile("History", color: .purple, items: []) }.buttonStyle(.plain)
@@ -1883,7 +1883,7 @@ private struct PanelPunkHomeHubs: View {
                     HStack(spacing: 12) {
                         Button { appRouter.selectedTab = AppRouter.tabBrowse } label: { tile("Sources", size: discoverSize, color: .blue, items: []) }.buttonStyle(.plain)
                         ForEach(PanelPunkCollectionsView.Kind.allCases) { kind in
-                            NavigationLink(destination: PanelPunkCollectionsView(titles: titles, initialKind: kind)) {
+                            NavigationLink(destination: PanelPunkCollectionTitles(name: kind.rawValue, titles: titles)) {
                                 tile(kind.rawValue, size: discoverSize, color: kind == .publisher ? .orange : kind == .genre ? .purple : kind == .writer ? .blue : .teal, items: Array(titles.dropFirst((PanelPunkCollectionsView.Kind.allCases.firstIndex(of: kind) ?? 0) * 3).prefix(3)))
                             }.buttonStyle(.plain)
                         }
