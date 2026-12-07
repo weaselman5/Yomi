@@ -238,6 +238,7 @@ struct LibraryView: View {
                                                         }.frame(width: recentWidth, alignment: .leading)
                                                     }.buttonStyle(.plain)
                                                     .contextMenu {
+                                                        Button("Find Artwork & Metadata", systemImage: "photo.badge.plus") { Task { _ = await PanelPunkArtwork.recoverArtwork(manga) } }
                                                         Button("Remove from Recently Added", systemImage: "eye.slash") {
                                                             hiddenRecent += "," + Data(manga.id.utf8).base64EncodedString()
                                                         }
@@ -1381,7 +1382,7 @@ private struct PanelPunkCollectionTitles: View {
                             CoverImage(url: PanelPunkArtwork.seriesCover(title) ?? title.coverURL).clipShape(RoundedRectangle(cornerRadius: 8))
                             Text(PanelPunkMetron.displayTitle(title)).font(.caption).lineLimit(2)
                         }
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).modifier(PanelPunkArtworkRecovery(manga: title))
                 }
             }.padding()
         }
@@ -1633,12 +1634,34 @@ private struct PanelPunkCollage: View {
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
+private struct PanelPunkArtworkRecovery: ViewModifier {
+    let manga: Manga
+    @State private var result = ""
+    @State private var showing = false
+    @State private var working = false
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button("Find Artwork & Metadata", systemImage: "photo.badge.plus") {
+                working = true
+                Task {
+                    result = await PanelPunkArtwork.recoverArtwork(manga)
+                    working = false
+                    showing = true
+                }
+            }.disabled(working)
+        }
+        .alert("Artwork search", isPresented: $showing) { Button("OK", role: .cancel) {} } message: { Text(result) }
+    }
+}
+
 private struct PanelPunkPoster: View {
     let manga: Manga
     let unread: Int
     var width: CGFloat = 135
+    @State private var artworkRevision = 0
     var body: some View {
         CoverImage(url: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
+            .id(artworkRevision)
             .frame(width: width, height: width * 1.5).clipped()
             .overlay(alignment: .bottomLeading) {
                 Text(PanelPunkMetron.genres(manga).first ?? PanelPunkMetron.publishers(manga).first ?? "")
@@ -1655,6 +1678,7 @@ private struct PanelPunkPoster: View {
                     .padding(5)
             }
             .foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius: 9))
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PanelPunkArtworkRecovered"))) { _ in artworkRevision += 1 }
     }
 }
 private struct PanelPunkSpotlight: View {
@@ -1786,7 +1810,7 @@ private struct PanelPunkSpotlight: View {
             if probe < candidates.count && titles.count < 10 {
                 ZStack {
                     ForEach(batch, id: \.id) { candidate in
-                        KFImage(PanelPunkArtwork.seriesCover(candidate) ?? candidate.coverURL)
+                        KFImage(PanelPunkArtwork.heroCover(candidate) ?? candidate.coverURL)
                             .setProcessor(DownsamplingImageProcessor(size: heroDecodeSize))
                             .scaleFactor(1)
                             .backgroundDecode()
@@ -1860,7 +1884,7 @@ private struct PanelPunkHomeHubs: View {
                                     PanelPunkPoster(manga: manga, unread: 0, width: shuffleWidth)
                                     Text(manga.title).font(.caption.weight(.medium)).lineLimit(2)
                                 }.frame(width: shuffleWidth)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).modifier(PanelPunkArtworkRecovery(manga: manga))
                         }
                     }.padding(.horizontal, 12)
                 }

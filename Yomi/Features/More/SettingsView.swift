@@ -1132,6 +1132,37 @@ struct PanelPunkOutlineNumber: View {
     struct CVPage<T: Decodable>: Decodable { let results: [T]; let status_code: Int }
     static var busy = false
     static var seriesArtwork: [String: String] = [:]
+    static var recovering = Set<String>()
+    static func recoverArtwork(_ manga: Manga) async -> String {
+        let key = PanelPunkMetron.key(manga)
+        guard recovering.insert(key).inserted else { return "Artwork search already running." }
+        defer { recovering.remove(key) }
+        var errors: [String] = []
+        let token = PanelPunkMetron.token()
+        if !token.isEmpty {
+            do {
+                if let match = try await PanelPunkMetron.match(manga, token: token) {
+                    PanelPunkMetron.cache[key] = .init(series: match)
+                    try PanelPunkMetron.persist()
+                }
+            } catch { errors.append("Metron: " + error.localizedDescription) }
+        }
+        if !apiKey().isEmpty {
+            do {
+                if let match = try await matchVolume(manga) {
+                    metadata[key] = .init(volume: match)
+                    try persistMetadata()
+                }
+            } catch { errors.append("Comic Vine: " + error.localizedDescription) }
+        }
+        NotificationCenter.default.post(name: Notification.Name("PanelPunkArtworkRecovered"), object: nil)
+        if seriesCover(manga) != nil { return "Artwork found. Cover refreshed." }
+        return errors.isEmpty ? "No unique artwork match found. Check your API credentials and comic title." : errors.joined(separator: "\n")
+    }
+    static func heroCover(_ manga: Manga) -> URL? {
+        if let value = metadata[PanelPunkMetron.key(manga)]?.volume?.image?.super_url, value.hasPrefix("https://"), let url = URL(string: value) { return url }
+        return seriesCover(manga)
+    }
     static func seriesCover(_ manga: Manga) -> URL? {
         let key = PanelPunkMetron.key(manga)
         let value = PanelPunkMetron.cache[key]?.series?.image ?? metadata[key]?.volume?.image?.super_url ?? metadata[key]?.volume?.image?.medium_url ?? seriesArtwork[key] ?? covers[key]?["1.0"]
