@@ -85,7 +85,7 @@ struct ContinueReadingRow: View {
                                     .environment(\.panelPunkStoryboardRole, 2)
                                 }
                             }
-                            .padding(.horizontal, YomiTokens.Layout.screenMargin)
+                            .padding(.leading, 2).padding(.trailing, YomiTokens.Layout.screenMargin)
                         }
                         }
                     } else {
@@ -95,7 +95,7 @@ struct ContinueReadingRow: View {
                                 LazyHStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
                                     ForEach(visibleItems) { item in resumeCell(item) }
                                 }
-                                .padding(.horizontal, YomiTokens.Layout.screenMargin)
+                                .padding(.leading, 2).padding(.trailing, YomiTokens.Layout.screenMargin)
                             }
                         }
                     }
@@ -545,7 +545,7 @@ struct PanelPunkVerticalShelfLabel: View {
         .overlay { Rectangle().strokeBorder(Color.black, lineWidth: 1.5) }
         .rotationEffect(.degrees(-87))
         .frame(width: 48, height: min(height, CGFloat(title.count) * 8 + 36))
-        .frame(width: 48, height: height, alignment: .top)
+        .frame(width: 48, height: height, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
     }

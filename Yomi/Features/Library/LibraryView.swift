@@ -253,7 +253,7 @@ struct LibraryView: View {
                                                         }
                                                     }
                                                 }
-                                            }.padding(.horizontal, YomiTokens.Layout.screenMargin)
+                                            }.padding(.leading, 2).padding(.trailing, YomiTokens.Layout.screenMargin)
                                         }
                                     }.padding(.vertical, 10)
                                 }
@@ -1387,7 +1387,7 @@ private struct PanelPunkCollectionTitles: View {
                 case "Genres": primary("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
                 case "Writers": primary("Writer", options(titles.flatMap { PanelPunkCollectionsView.names($0.author) }), $writer)
                 case "Artists": primary("Artist", options(titles.flatMap { PanelPunkCollectionsView.names($0.artist) }), $artist)
-                case "Decades": pills("Decade", options(titles.map { era($0) }), $decade)
+                case "Decades": pills("Decade", ["All"] + Array(Set(titles.map { era($0) }).subtracting(["Unknown"])).sorted(by: >) + (titles.contains { era($0) == "Unknown" } ? ["Unknown"] : []), $decade)
                 case "Collections": primary("Collection", options(Array(collections.keys)), $collection)
                 default: EmptyView()
                 }
@@ -1418,7 +1418,7 @@ private struct PanelPunkCollectionTitles: View {
                     }.buttonStyle(.plain).modifier(PanelPunkArtworkRecovery(manga: title))
                 }
             }.padding()
-        }.frame(maxWidth: .infinity)
+        }.frame(maxWidth: .infinity).background { PanelPunkCatalogDots() }
     }
     var body: some View {
         GeometryReader { geo in
@@ -1434,6 +1434,21 @@ private struct PanelPunkCollectionTitles: View {
     }
 }
 
+
+private struct PanelPunkCatalogDots: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        Canvas { context, size in
+            var dots = Path()
+            for x in stride(from: CGFloat(3), to: size.width, by: 7) {
+                for y in stride(from: CGFloat(3), to: size.height, by: 7) {
+                    dots.addEllipse(in: CGRect(x: x, y: y, width: 1.5, height: 1.5))
+                }
+            }
+            context.fill(dots, with: .color((scheme == .dark ? Color.white : Color.black).opacity(0.07)))
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
 
 struct PanelPunkCategoryCard: View {
     let name: String
@@ -1720,7 +1735,7 @@ private struct PanelPunkSpotlight: View {
     let labels: [String: String]
     @Binding var index: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drift: CGFloat = 0
+    @State private var drift: [Manga.ID: CGFloat] = [:]
     @State private var interacting = false
     @State private var titles: [Manga] = []
     @State private var ready = Set<Manga.ID>()
@@ -1780,7 +1795,7 @@ private struct PanelPunkSpotlight: View {
                                     .resizable()
                                     .scaledToFill()
                                     .frame(width: artWidth + geo.size.width * 0.08, height: geo.size.height)
-                                    .offset(x: item.id == manga.id && !reduceMotion ? -drift * geo.size.width * 0.04 : 0)
+                                    .offset(x: !reduceMotion ? -(drift[item.id] ?? 0) * geo.size.width * 0.04 : 0)
                                     .clipped()
                                     .opacity(item.id == manga.id ? 1 : 0)
                             }
@@ -1802,7 +1817,7 @@ private struct PanelPunkSpotlight: View {
                 LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .bottom, endPoint: .center)
                 VStack(alignment: .leading, spacing: 10) {
                     HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 48); Label(labels[manga.id] ?? "DAILY PICK", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }.frame(height: 50, alignment: .leading)
-                    Text(PanelPunkMetron.displayTitle(manga)).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6).frame(height: 90, alignment: .topLeading)
+                    PanelPunkLogoTitle(name: PanelPunkMetron.displayTitle(manga)) { Text(PanelPunkMetron.displayTitle(manga)).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6) }.frame(height: 90, alignment: .topLeading)
                     Text([PanelPunkMetron.heroMetadata(manga), PanelPunkMetron.heroCredits(manga)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).lineLimit(1).frame(height: 16, alignment: .leading)
                     Text(spotlightDescription(manga)).font(.caption).lineLimit(2).frame(height: 32, alignment: .topLeading)
                     HStack {
@@ -1835,9 +1850,9 @@ private struct PanelPunkSpotlight: View {
                 .task(id: "\(index)-\(reduceMotion)-\(interacting)") {
                     var transaction = Transaction(animation: nil)
                     transaction.disablesAnimations = true
-                    withTransaction(transaction) { drift = 0 }
+                    withTransaction(transaction) { drift[manga.id] = 0 }
                     if !reduceMotion && !interacting {
-                        withAnimation(.linear(duration: 5)) { drift = 1 }
+                        withAnimation(.linear(duration: 5)) { drift[manga.id] = 1 }
                     }
                 }
                 .task(id: titles.map(\.id)) {
@@ -1934,7 +1949,7 @@ private struct PanelPunkHomeHubs: View {
                                 }.frame(width: shuffleWidth)
                             }.buttonStyle(.plain).modifier(PanelPunkArtworkRecovery(manga: manga))
                         }
-                    }.padding(.horizontal, 12)
+                    }.padding(.leading, 2).padding(.trailing, 12)
                 }
             }
             HStack(alignment: .top, spacing: 4) {
@@ -1946,7 +1961,7 @@ private struct PanelPunkHomeHubs: View {
                         hub("Completed", color: .orange, items: titles.filter { $0.readingStatus == .completed })
                         Button { appRouter.selectedTab = AppRouter.tabHistory } label: { tile("History", color: .purple, items: []) }.buttonStyle(.plain)
                         Button { appRouter.selectedTab = AppRouter.tabUpdates } label: { tile("Updates", color: .red, items: []) }.buttonStyle(.plain)
-                    }.padding(.horizontal, 12)
+                    }.padding(.leading, 2).padding(.trailing, 12)
                 }
             }
             HStack(alignment: .top, spacing: 4) {
@@ -1961,7 +1976,7 @@ private struct PanelPunkHomeHubs: View {
                                 tile(kind.rawValue, size: discoverSize, color: kind == .publisher ? .orange : kind == .genre ? .purple : kind == .writer ? .blue : .teal, items: Array(titles.dropFirst((PanelPunkCollectionsView.Kind.allCases.firstIndex(of: kind) ?? 0) * 3).prefix(3)))
                             }.buttonStyle(.plain)
                         }
-                    }.padding(.horizontal, 12)
+                    }.padding(.leading, 2).padding(.trailing, 12)
                 }
             }
         }.onAppear { shufflePicks() }
@@ -1981,7 +1996,7 @@ private struct PanelPunkHomeHubs: View {
                     ForEach(Array(["marvel", "dc-comics", "image-comics"].enumerated()), id: \.offset) { entry in
                         ZStack {
                             Color.white
-                            Image("Publisher-" + entry.element).resizable().scaledToFit().padding(4)
+                            PanelPunkLogoTitle(name: ["Marvel", "DC Comics", "Image Comics"][entry.offset], publisher: true, height: 60) { Image("Publisher-" + entry.element).resizable().scaledToFit() }.padding(4)
                         }.frame(width: PanelPunkShelfSize.width(publisherLogoSize, base: 48), height: PanelPunkShelfSize.width(publisherLogoSize, base: 72))
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .rotationEffect(.degrees(Double(entry.offset - 1) * 12))

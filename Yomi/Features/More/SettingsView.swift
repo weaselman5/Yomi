@@ -1362,6 +1362,54 @@ struct PanelPunkOutlineNumber: View {
 
 
 @MainActor enum PanelPunkLogoComics {
+    static var cached: [String: String] = UserDefaults.standard.dictionary(forKey: "ppLogoURLs") as? [String: String] ?? [:]
+    static var misses: [String: Date] = [:]
+    static var busy = false
+    static func logo(_ name: String) async -> UIImage? {
+        let key = PanelPunkMetron.normalized(name)
+        guard !key.isEmpty else { return nil }
+        if let url = cached[key] { return await PanelPunkArtwork.image(url) }
+        guard misses[key].map({ Date().timeIntervalSince($0) < 86400 }) != true else { return nil }
+        while busy {
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil }
+        }
+        if let url = cached[key] { return await PanelPunkArtwork.image(url) }
+        guard !Task.isCancelled else { return nil }
+        busy = true
+        defer { busy = false }
+        do {
+            var components = URLComponents(string: "https://logocomics.fandom.com/api.php")!
+            components.queryItems = [
+                .init(name: "action", value: "query"), .init(name: "generator", value: "search"),
+                .init(name: "gsrsearch", value: name + " logo"), .init(name: "gsrnamespace", value: "6"),
+                .init(name: "gsrlimit", value: "20"), .init(name: "prop", value: "imageinfo"),
+                .init(name: "iiprop", value: "url"), .init(name: "iiurlwidth", value: "800"),
+                .init(name: "format", value: "json")
+            ]
+            guard let url = components.url else { return nil }
+            var request = URLRequest(url: url, timeoutInterval: 25)
+            request.setValue("PanelPunk/1.0 (comic logo metadata client)", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            struct Info: Decodable { let url: String; let thumburl: String? }
+            struct Page: Decodable { let title: String; let imageinfo: [Info]? }
+            struct Query: Decodable { let pages: [String: Page]? }
+            struct Result: Decodable { let query: Query? }
+            let pages = try JSONDecoder().decode(Result.self, from: data).query?.pages ?? [:]
+            let matches = pages.values.filter { page in
+                let filename = String(page.title.dropFirst(5))
+                let stem = (filename as NSString).deletingPathExtension
+                let normalized = PanelPunkMetron.normalized(stem)
+                return normalized == key + "logo" || normalized == key
+            }
+            guard matches.count == 1, let info = matches.first?.imageinfo?.first else { misses[key] = Date(); return nil }
+            let value = info.thumburl ?? info.url
+            guard value.hasPrefix("https://"), let image = await PanelPunkArtwork.image(value) else { return nil }
+            cached[key] = value
+            UserDefaults.standard.set(cached, forKey: "ppLogoURLs")
+            return image
+        } catch { return nil }
+    }
     static func test() async throws -> Int {
         var components = URLComponents(string: "https://logocomics.fandom.com/api.php")!
         components.queryItems = [
@@ -1384,7 +1432,35 @@ struct PanelPunkOutlineNumber: View {
         return try JSONDecoder().decode(Result.self, from: data).query.categorymembers.count
     }
 }
+struct PanelPunkLogoTitle<Fallback: View>: View {
+    let name: String
+    var publisher = false
+    var height: CGFloat = 85
+    @ViewBuilder var fallback: () -> Fallback
+    @AppStorage("ppTitleLogos") private var titleLogos = true
+    @AppStorage("ppPublisherLogos") private var publisherLogos = true
+    @State private var image: UIImage?
+    @State private var loadedName = ""
+    private var enabled: Bool { publisher ? publisherLogos : titleLogos }
+    var body: some View {
+        Group {
+            if enabled, loadedName == name, let image {
+                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: height).accessibilityLabel(name)
+            } else { fallback() }
+        }.task(id: name + String(enabled)) {
+            image = nil
+            loadedName = name
+            guard enabled else { return }
+            let result = await PanelPunkLogoComics.logo(name)
+            guard !Task.isCancelled else { return }
+            image = result
+        }
+    }
+}
+
 struct PanelPunkLogoSettings: View {
+    @AppStorage("ppTitleLogos") private var titleLogos = true
+    @AppStorage("ppPublisherLogos") private var publisherLogos = true
     @State private var status = "Connection not tested"
     @State private var testing = false
     var body: some View {
@@ -1402,7 +1478,10 @@ struct PanelPunkLogoSettings: View {
                 }.disabled(testing)
                 if testing { ProgressView() }
                 Text(status).font(.caption)
-                Text("Publisher and title logo retrieval will be enabled after verifying the provider. Existing logos and text remain unchanged.").font(.caption).foregroundStyle(.secondary)
+                Toggle("Title logos", isOn: $titleLogos)
+                Toggle("Publisher logos", isOn: $publisherLogos)
+                Text("\(PanelPunkLogoComics.cached.count) cached logo matches").font(.caption)
+                Text("Exact filename matches only. Existing text and bundled logos are used when no reliable match is found.").font(.caption).foregroundStyle(.secondary)
             }
         }.navigationTitle("Logo Comics")
     }
