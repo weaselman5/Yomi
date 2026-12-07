@@ -1309,6 +1309,11 @@ struct PanelPunkCollectionsView: View {
 }
 
 private struct PanelPunkCollectionTitles: View {
+    @Environment(\.colorScheme) private var scheme
+    private var dark: Bool { scheme == .dark }
+    private var controlBackground: Color { dark ? Color(red: 0.16, green: 0.15, blue: 0.17) : Color.white.opacity(0.88) }
+    private var filterText: Color { dark ? .white : Color(red: 0.19, green: 0.12, blue: 0.14) }
+    private var longList: Bool { ["Publishers", "Writers", "Artists", "Collections"].contains(name) }
     let name: String
     let titles: [Manga]
     var collections: [String: Set<String>] = [:]
@@ -1389,12 +1394,12 @@ private struct PanelPunkCollectionTitles: View {
     }
     private func pills(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if title != primaryTitle { Text(title.uppercased()).font(.caption.bold()).foregroundStyle(.white) }
+            if title != primaryTitle { Text(title.uppercased()).font(.caption.bold()).foregroundStyle(filterText) }
             ForEach(values, id: \.self) { value in
                 Button { selection.wrappedValue = value } label: {
                     Text(value).font(.caption).lineLimit(2).frame(maxWidth: .infinity).padding(7)
-                        .foregroundStyle(selection.wrappedValue == value ? Color.white : Color.white)
-                        .background(selection.wrappedValue == value ? Color.red : Color(red: 0.16, green: 0.15, blue: 0.17), in: Capsule())
+                        .foregroundStyle(selection.wrappedValue == value ? Color.white : filterText)
+                        .background(selection.wrappedValue == value ? Color.red : controlBackground, in: Capsule())
                 }.buttonStyle(.plain)
             }
         }
@@ -1404,7 +1409,9 @@ private struct PanelPunkCollectionTitles: View {
             Text(title).font(.caption.bold())
             Picker(title, selection: selection) {
                 ForEach(values, id: \.self) { Text($0).tag($0) }
-            }.pickerStyle(.menu).tint(.white)
+            }.pickerStyle(.menu).tint(filterText)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(5)
+                .background(controlBackground, in: RoundedRectangle(cornerRadius: 8))
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private func primary(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
@@ -1423,15 +1430,7 @@ private struct PanelPunkCollectionTitles: View {
         default: return ""
         }
     }
-    private var filters: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("FILTERS").font(.system(size: 15, weight: .black).italic()).tracking(1).foregroundStyle(.white)
-            if ["Publishers", "Genres", "Writers", "Artists", "Collections"].contains(name) {
-                TextField("Search " + primaryTitle.lowercased(), text: $filterSearch)
-                    .padding(9).background(Color(red: 0.16, green: 0.15, blue: 0.17), in: RoundedRectangle(cornerRadius: 8))
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+    @ViewBuilder private var primaryControls: some View {
                 switch name {
                 case "Publishers": primary("Publisher", options(titles.flatMap { PanelPunkMetron.publishers($0) }), $publisher)
                 case "Genres": primary("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
@@ -1443,11 +1442,10 @@ private struct PanelPunkCollectionTitles: View {
                     primary("Collection", options(Array(activeCollections.keys)), $collection)
                 default: EmptyView()
                 }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: .infinity)
-            Divider().overlay(Color.white.opacity(0.15))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+
+    }
+    private var secondaryControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
                 menu("Sort", ["A–Z", "Z–A", "Newest", "Oldest", "Last read"], $sort)
                 if ["All Comics", "Collections"].contains(name) {
                     pills("Reading status", ["All", "Unread", "Reading", "Completed"], $reading)
@@ -1459,12 +1457,40 @@ private struct PanelPunkCollectionTitles: View {
                     menu("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
                 }
                 Button("Reset filters") { sort = "A–Z"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All"; collection = "All"; collectionType = "All Collections"; filterSearch = "" }.foregroundStyle(.white)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: name == "All Comics" ? 260 : 190)
+
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var filters: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("FILTERS").font(.system(size: 15, weight: .black).italic()).tracking(1)
+                .foregroundStyle(dark ? Color.white : Color(red: 0.48, green: 0.08, blue: 0.14))
+            if ["Publishers", "Genres", "Writers", "Artists", "Collections"].contains(name) {
+                TextField("Search " + primaryTitle.lowercased(), text: $filterSearch)
+                    .padding(9).background(controlBackground, in: RoundedRectangle(cornerRadius: 8))
+            }
+            if longList {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) { primaryControls }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: .infinity)
+                Divider()
+                ScrollView { secondaryControls }.frame(maxHeight: 190)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if !primaryTitle.isEmpty { primaryControls; Divider() }
+                        secondaryControls
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .foregroundStyle(filterText)
         .background {
-            LinearGradient(colors: [Color(red: 0.36, green: 0.055, blue: 0.085), Color(red: 0.10, green: 0.065, blue: 0.08), Color(red: 0.065, green: 0.065, blue: 0.075)], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea(edges: .bottom)
-        }.environment(\.colorScheme, .dark)
+            LinearGradient(colors: dark
+                ? [Color(red: 0.36, green: 0.055, blue: 0.085), Color(red: 0.10, green: 0.065, blue: 0.08), Color(red: 0.065, green: 0.065, blue: 0.075)]
+                : [Color(red: 0.92, green: 0.76, blue: 0.78), Color(red: 0.94, green: 0.88, blue: 0.89), Color(red: 0.95, green: 0.93, blue: 0.93)],
+                startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea(edges: .bottom)
+        }
     }
     private var headerName: String {
         switch name {
