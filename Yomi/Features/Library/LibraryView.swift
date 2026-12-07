@@ -61,6 +61,15 @@ struct LibraryView: View {
         if featured.map(\.id) != picked.map(\.id) { featured = picked; spotlightIndex = 0 }
         spotlightLabels = labels
     }
+    private var collectionMembership: [String: Set<String>] {
+        var result: [String: Set<String>] = [:]
+        for category in viewModel.categories {
+            if let ids = try? CategoryQueries.mangaIds(inCategory: category.id) {
+                result[category.name] = Set(ids)
+            }
+        }
+        return result
+    }
     @State private var catalogOpen = false
     private var cinematicHome: Bool { !catalogOpen && !isSelecting && showsManga && !shownManga.isEmpty && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil && viewModel.statusFilter == nil && !viewModel.sourceFilterActive }
     @State private var isSelecting = false
@@ -248,7 +257,7 @@ struct LibraryView: View {
                                         }
                                     }.padding(.vertical, 10)
                                 }
-                                PanelPunkHomeHubs(titles: shownManga, openCatalog: { catalogOpen = true })
+                                PanelPunkHomeHubs(titles: shownManga, collections: collectionMembership, openCatalog: { catalogOpen = true })
                             }
                             if !cinematicHome && !shownManga.isEmpty {
                                 // Show "Manga" header only when novels are also present
@@ -1302,6 +1311,10 @@ struct PanelPunkCollectionsView: View {
 private struct PanelPunkCollectionTitles: View {
     let name: String
     let titles: [Manga]
+    var collections: [String: Set<String>] = [:]
+    @State private var collection = "All"
+    @State private var filterSearch = ""
+    @State private var wide = false
     @State private var sort = "A–Z"
     @State private var reading = "All"
     @State private var publisher = "All"
@@ -1318,6 +1331,7 @@ private struct PanelPunkCollectionTitles: View {
     }
     private var filtered: [Manga] {
         let items = titles.filter { manga in
+            if collection != "All" && !(collections[collection]?.contains(manga.id) ?? false) { return false }
             if reading == "Unread" && (manga.lastReadAt != nil || manga.readingStatus == .completed || manga.readingStatus == .reading) { return false }
             if reading == "Reading" && manga.readingStatus != .reading && (manga.lastReadAt == nil || manga.readingStatus == .completed) { return false }
             if reading == "Completed" && manga.readingStatus != .completed { return false }
@@ -1351,25 +1365,44 @@ private struct PanelPunkCollectionTitles: View {
             }
         }
     }
+    private func menu(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption.bold())
+            Picker(title, selection: selection) {
+                ForEach(values, id: \.self) { Text($0).tag($0) }
+            }.pickerStyle(.menu).tint(.red)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func primary(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Search " + title.lowercased(), text: $filterSearch).textFieldStyle(.roundedBorder)
+            pills(title, values.filter { $0 == "All" || $0 == selection.wrappedValue || filterSearch.isEmpty || $0.localizedCaseInsensitiveContains(filterSearch) }, selection)
+        }
+    }
     private var filters: some View {
         ScrollView {
-            VStack {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        pills("Sort", ["A–Z", "Z–A", "Newest", "Oldest", "Last read"], $sort)
-                        pills("Publisher", options(titles.flatMap { PanelPunkMetron.publishers($0) }), $publisher)
-                        pills("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
-                        pills("Writer", options(titles.flatMap { PanelPunkCollectionsView.names($0.author) }), $writer)
-                    }
-                    VStack(alignment: .leading, spacing: 16) {
-                        pills("Reading status", ["All", "Unread", "Reading", "Completed"], $reading)
-                        pills("Publication status", options(titles.map { Notation.status($0.status.rawValue) }), $publication)
-                        pills("Decade", options(titles.map { era($0) }), $decade)
-                        pills("Artist", options(titles.flatMap { PanelPunkCollectionsView.names($0.artist) }), $artist)
-                    }
+            VStack(alignment: .leading, spacing: 16) {
+                switch name {
+                case "Publishers": primary("Publisher", options(titles.flatMap { PanelPunkMetron.publishers($0) }), $publisher)
+                case "Genres": primary("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
+                case "Writers": primary("Writer", options(titles.flatMap { PanelPunkCollectionsView.names($0.author) }), $writer)
+                case "Artists": primary("Artist", options(titles.flatMap { PanelPunkCollectionsView.names($0.artist) }), $artist)
+                case "Decades": pills("Decade", options(titles.map { era($0) }), $decade)
+                case "Collections": primary("Collection", options(Array(collections.keys)), $collection)
+                default: EmptyView()
                 }
-                Button("Reset filters") { sort = "A–Z"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All" }.foregroundStyle(.red)
-            }.padding(12)
+                menu("Sort", ["A–Z", "Z–A", "Newest", "Oldest", "Last read"], $sort)
+                if ["All Comics", "Collections"].contains(name) {
+                    pills("Reading status", ["All", "Unread", "Reading", "Completed"], $reading)
+                }
+                if ["Genres", "Writers", "Artists", "Decades", "Reading", "Completed"].contains(name) {
+                    menu("Publisher", options(titles.flatMap { PanelPunkMetron.publishers($0) }), $publisher)
+                }
+                if ["Publishers", "Decades"].contains(name) {
+                    menu("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
+                }
+                Button("Reset filters") { sort = "A–Z"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All"; collection = "All"; filterSearch = "" }.foregroundStyle(.red)
+            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
     private func grid(_ count: Int) -> some View {
@@ -1385,17 +1418,18 @@ private struct PanelPunkCollectionTitles: View {
                     }.buttonStyle(.plain).modifier(PanelPunkArtworkRecovery(manga: title))
                 }
             }.padding()
-        }
+        }.frame(maxWidth: .infinity)
     }
     var body: some View {
         GeometryReader { geo in
             if geo.size.width >= 600 {
-                HStack(spacing: 0) { grid(4); Divider(); filters.frame(width: geo.size.width * 0.36) }
+                HStack(spacing: 0) { grid(4).frame(width: geo.size.width * 0.68 - 1); Divider(); filters.frame(width: geo.size.width * 0.32) }.frame(width: geo.size.width, height: geo.size.height)
             } else {
                 grid(3)
             }
+            Color.clear.frame(width: 0, height: 0).onAppear { wide = geo.size.width >= 600 }.onChange(of: geo.size.width) { _, value in wide = value >= 600 }
         }.navigationTitle(name)
-        .toolbar { Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { showFilters = true } }
+        .toolbar { if !wide { Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { showFilters = true } } }
         .sheet(isPresented: $showFilters) { NavigationStack { filters.navigationTitle("Filters").toolbar { Button("Done") { showFilters = false } } } }
     }
 }
@@ -1861,6 +1895,7 @@ private struct PanelPunkSpotlight: View {
 }
 private struct PanelPunkHomeHubs: View {
     let titles: [Manga]
+    let collections: [String: Set<String>]
     let openCatalog: () -> Void
     @AppStorage("ppShuffleSize") private var shuffleSize = 1
     @AppStorage("ppLibrarySize") private var librarySize = 1
@@ -1919,6 +1954,8 @@ private struct PanelPunkHomeHubs: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         Button { appRouter.selectedTab = AppRouter.tabBrowse } label: { tile("Sources", size: discoverSize, color: .blue, items: []) }.buttonStyle(.plain)
+                        NavigationLink(destination: PanelPunkCollectionTitles(name: "Decades", titles: titles)) { tile("Decades", size: discoverSize, color: .brown, items: Array(titles.prefix(3))) }.buttonStyle(.plain)
+                        NavigationLink(destination: PanelPunkCollectionTitles(name: "Collections", titles: titles, collections: collections)) { tile("Collections", size: discoverSize, color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
                         ForEach(PanelPunkCollectionsView.Kind.allCases) { kind in
                             NavigationLink(destination: PanelPunkCollectionTitles(name: kind.rawValue, titles: titles)) {
                                 tile(kind.rawValue, size: discoverSize, color: kind == .publisher ? .orange : kind == .genre ? .purple : kind == .writer ? .blue : .teal, items: Array(titles.dropFirst((PanelPunkCollectionsView.Kind.allCases.firstIndex(of: kind) ?? 0) * 3).prefix(3)))
