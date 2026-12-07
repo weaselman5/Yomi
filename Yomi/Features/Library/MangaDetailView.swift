@@ -775,9 +775,7 @@ struct MangaDetailView: View {
                         .filter { !$0.isEmpty }
                     if !paragraphs.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Synopsis")
-                                .font(.title2.bold())
-                                .foregroundStyle(canvas.textPrimary)
+                            PanelPunkCaptionHeader(title: "Synopsis", icon: "text.bubble")
                             ForEach(Array(paragraphs.enumerated()), id: \.offset) { entry in
                                 Text(entry.element)
                                     .font(.subheadline)
@@ -1041,6 +1039,7 @@ struct MangaDetailView: View {
                 }
             }
             .padding(.vertical, 4)
+            .background { PanelPunkCatalogDots() }
             .id(selected)
         }
         .onChange(of: chapterSearchText) { _, _ in issueRange = nil }
@@ -1164,9 +1163,7 @@ struct MangaDetailView: View {
     /// with the cover tint running under the status bar the pinned title sat on top of the clock.
     @ViewBuilder private var chaptersHeaderRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text("Issues")
-                .font(.title2.bold())
-                .foregroundStyle(canvas.textPrimary)
+            PanelPunkCaptionHeader(title: "Issues", icon: "book.closed")
             if !readingChapters.isEmpty {
                 let readCount = readingChapters.filter { $0.isRead }.count
                 Text(verbatim: readCount > 0 ? "\(readCount) of \(readingChapters.count) read" : "\(readingChapters.count)")

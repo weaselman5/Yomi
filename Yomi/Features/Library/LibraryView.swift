@@ -1313,6 +1313,40 @@ private struct PanelPunkCollectionTitles: View {
     let titles: [Manga]
     var collections: [String: Set<String>] = [:]
     @State private var collection = "All"
+    @State private var collectionType = "All Collections"
+    @State private var automatic: [String: Set<String>] = [:]
+    private var activeCollections: [String: Set<String>] {
+        if collectionType == "My Collections" { return collections }
+        if collectionType == "Automatic Collections" { return automatic }
+        return collections.merging(automatic) { $0.union($1) }
+    }
+    private func generateCollections() -> [String: Set<String>] {
+        var groups: [String: Set<String>] = [:]
+        var distinct: [String: Set<String>] = [:]
+        let known = ["X-Men", "Batman", "Superman", "Spider-Man", "Spawn", "30 Days of Night", "Hellboy", "Avengers", "Fantastic Four", "Teenage Mutant Ninja Turtles", "Black Hammer", "The Walking Dead", "Green Lantern", "Wonder Woman", "Daredevil", "Punisher", "Alien", "Predator"]
+        for manga in titles {
+            let title = PanelPunkMetron.displayTitle(manga)
+            let words = title.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            var names = Set<String>()
+            for phrase in known {
+                let pattern = "(?i)(?<![a-z0-9])" + NSRegularExpression.escapedPattern(for: phrase) + "(?![a-z0-9])"
+                if title.range(of: pattern, options: .regularExpression) != nil { names.insert(phrase) }
+            }
+            if title.localizedCaseInsensitiveContains("Detective Comics") { names.insert("Batman") }
+            if title.localizedCaseInsensitiveContains("The Scorched") { names.insert("Spawn") }
+            if words.count >= 2 {
+                for length in 2...min(4, words.count) {
+                    let prefix = words.prefix(length).joined(separator: " ")
+                    if !known.contains(where: { PanelPunkMetron.normalized($0) == PanelPunkMetron.normalized(prefix) }) { names.insert(prefix.capitalized) }
+                }
+            }
+            for phrase in names {
+                groups[phrase, default: []].insert(manga.id)
+                distinct[phrase, default: []].insert(PanelPunkMetron.normalized(title))
+            }
+        }
+        return groups.filter { (distinct[$0.key]?.count ?? 0) >= 3 }
+    }
     @State private var filterSearch = ""
     @State private var wide = false
     @State private var sort = "A–Z"
@@ -1331,7 +1365,7 @@ private struct PanelPunkCollectionTitles: View {
     }
     private var filtered: [Manga] {
         let items = titles.filter { manga in
-            if collection != "All" && !(collections[collection]?.contains(manga.id) ?? false) { return false }
+            if collection != "All" && !(activeCollections[collection]?.contains(manga.id) ?? false) { return false }
             if reading == "Unread" && (manga.lastReadAt != nil || manga.readingStatus == .completed || manga.readingStatus == .reading) { return false }
             if reading == "Reading" && manga.readingStatus != .reading && (manga.lastReadAt == nil || manga.readingStatus == .completed) { return false }
             if reading == "Completed" && manga.readingStatus != .completed { return false }
@@ -1355,12 +1389,12 @@ private struct PanelPunkCollectionTitles: View {
     }
     private func pills(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption.bold())
+            PanelPunkCaptionHeader(title: title, icon: "line.3.horizontal.decrease")
             ForEach(values, id: \.self) { value in
                 Button { selection.wrappedValue = value } label: {
                     Text(value).font(.caption).lineLimit(2).frame(maxWidth: .infinity).padding(7)
-                        .foregroundStyle(selection.wrappedValue == value ? Color.white : Color.primary)
-                        .background(selection.wrappedValue == value ? Color.red : Color.gray.opacity(0.18), in: Capsule())
+                        .foregroundStyle(selection.wrappedValue == value ? Color.white : Color.white)
+                        .background(selection.wrappedValue == value ? Color.red : Color.white.opacity(0.12), in: Capsule())
                 }.buttonStyle(.plain)
             }
         }
@@ -1370,7 +1404,7 @@ private struct PanelPunkCollectionTitles: View {
             Text(title).font(.caption.bold())
             Picker(title, selection: selection) {
                 ForEach(values, id: \.self) { Text($0).tag($0) }
-            }.pickerStyle(.menu).tint(.red)
+            }.pickerStyle(.menu).tint(.white)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private func primary(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
@@ -1388,26 +1422,47 @@ private struct PanelPunkCollectionTitles: View {
                 case "Writers": primary("Writer", options(titles.flatMap { PanelPunkCollectionsView.names($0.author) }), $writer)
                 case "Artists": primary("Artist", options(titles.flatMap { PanelPunkCollectionsView.names($0.artist) }), $artist)
                 case "Decades": pills("Decade", ["All"] + Array(Set(titles.map { era($0) }).subtracting(["Unknown"])).sorted(by: >) + (titles.contains { era($0) == "Unknown" } ? ["Unknown"] : []), $decade)
-                case "Collections": primary("Collection", options(Array(collections.keys)), $collection)
+                case "Collections":
+                    menu("Collection type", ["All Collections", "Automatic Collections", "My Collections"], $collectionType)
+                    primary("Collection", options(Array(activeCollections.keys)), $collection)
                 default: EmptyView()
                 }
                 menu("Sort", ["A–Z", "Z–A", "Newest", "Oldest", "Last read"], $sort)
                 if ["All Comics", "Collections"].contains(name) {
                     pills("Reading status", ["All", "Unread", "Reading", "Completed"], $reading)
                 }
-                if ["Genres", "Writers", "Artists", "Decades", "Reading", "Completed"].contains(name) {
+                if ["Genres", "Writers", "Artists", "Decades", "Reading", "Completed", "Collections"].contains(name) {
                     menu("Publisher", options(titles.flatMap { PanelPunkMetron.publishers($0) }), $publisher)
                 }
                 if ["Publishers", "Decades"].contains(name) {
                     menu("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
                 }
-                Button("Reset filters") { sort = "A–Z"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All"; collection = "All"; filterSearch = "" }.foregroundStyle(.red)
+                Button("Reset filters") { sort = "A–Z"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All"; collection = "All"; collectionType = "All Collections"; filterSearch = "" }.foregroundStyle(.white)
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        }.background { LinearGradient(colors: [Color(red: 0.55, green: 0.06, blue: 0.11), Color(red: 0.16, green: 0.035, blue: 0.06), Color.black], startPoint: .topLeading, endPoint: .bottomTrailing) }.environment(\.colorScheme, .dark)
+    }
+    private var headerName: String {
+        switch name {
+        case "Publishers": return publisher == "All" ? name : publisher
+        case "Collections": return collection == "All" ? name : collection
+        case "Genres": return genre == "All" ? name : genre
+        case "Decades": return decade == "All" ? name : decade
+        case "Writers": return writer == "All" ? name : writer
+        case "Artists": return artist == "All" ? name : artist
+        default: return name
         }
+    }
+    private var catalogHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if (name == "Publishers" && publisher != "All") || (name == "Collections" && collection != "All") {
+                PanelPunkLogoTitle(name: headerName, publisher: name == "Publishers", height: 72, variant: "wide") { Text(headerName).font(.system(size: 28, weight: .black).italic()) }
+            } else { PanelPunkCaptionHeader(title: headerName, icon: "books.vertical") }
+            Text("\(filtered.count) comics").font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.top, 12)
     }
     private func grid(_ count: Int) -> some View {
         ScrollView {
-            Text("\(filtered.count) comics").font(.caption).foregroundStyle(.secondary)
+            catalogHeader
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count), spacing: 16) {
                 ForEach(filtered) { title in
                     NavigationLink { MangaDetailView(manga: title) } label: {
@@ -1429,13 +1484,30 @@ private struct PanelPunkCollectionTitles: View {
             }
             Color.clear.frame(width: 0, height: 0).onAppear { wide = geo.size.width >= 600 }.onChange(of: geo.size.width) { _, value in wide = value >= 600 }
         }.navigationTitle(name)
+        .task { if name == "Collections" { automatic = generateCollections() } }
+        .onChange(of: collectionType) { _, _ in collection = "All" }
         .toolbar { if !wide { Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { showFilters = true } } }
         .sheet(isPresented: $showFilters) { NavigationStack { filters.navigationTitle("Filters").toolbar { Button("Done") { showFilters = false } } } }
     }
 }
 
 
-private struct PanelPunkCatalogDots: View {
+struct PanelPunkCaptionHeader: View {
+    let title: String
+    let icon: String
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title.uppercased()).font(.system(size: 13, weight: .black).italic()).tracking(0.4)
+            Image(systemName: icon).font(.caption.weight(.semibold))
+        }.foregroundStyle(Color.black).padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color(red: 0.98, green: 0.95, blue: 0.86))
+            .overlay { Rectangle().strokeBorder(Color.black, lineWidth: 1.5) }
+            .rotationEffect(.degrees(-2))
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct PanelPunkCatalogDots: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         Canvas { context, size in
@@ -1445,7 +1517,7 @@ private struct PanelPunkCatalogDots: View {
                     dots.addEllipse(in: CGRect(x: x, y: y, width: 1.5, height: 1.5))
                 }
             }
-            context.fill(dots, with: .color((scheme == .dark ? Color.white : Color.black).opacity(0.07)))
+            context.fill(dots, with: .color((scheme == .dark ? Color.white : Color.black).opacity(0.13)))
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -1996,11 +2068,11 @@ private struct PanelPunkHomeHubs: View {
                     ForEach(Array(["marvel", "dc-comics", "image-comics"].enumerated()), id: \.offset) { entry in
                         ZStack {
                             Color.white
-                            PanelPunkLogoTitle(name: ["Marvel", "DC Comics", "Image Comics"][entry.offset], publisher: true, height: 60) { Image("Publisher-" + entry.element).resizable().scaledToFit() }.padding(4)
+                            PanelPunkLogoTitle(name: ["Marvel", "DC Comics", "Image Comics"][entry.offset], publisher: true, height: 72, variant: "portrait") { Image("Publisher-" + entry.element).resizable().scaledToFit() }.padding(2)
                         }.frame(width: PanelPunkShelfSize.width(publisherLogoSize, base: 48), height: PanelPunkShelfSize.width(publisherLogoSize, base: 72))
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
-                        .offset(x: CGFloat(entry.offset - 1) * 12)
+                        .offset(x: CGFloat(entry.offset - 1) * 19)
                     }
                 } else {
                 ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { entry in

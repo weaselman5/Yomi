@@ -1369,8 +1369,9 @@ struct PanelPunkOutlineNumber: View {
     static var filenames: [String: [String]] = [:]
     static var attempts = Set<String>()
     static var failures = Set<String>()
-    static func logo(_ name: String, force: Bool = false) async -> UIImage? {
-        let key = PanelPunkMetron.normalized(name)
+    static func logo(_ name: String, force: Bool = false, variant: String = "default") async -> UIImage? {
+        let baseKey = PanelPunkMetron.normalized(name)
+        let key = variant == "default" ? baseKey : baseKey + ":" + variant
         guard !key.isEmpty else { return nil }
         attempts.insert(key)
         if force { misses.removeValue(forKey: key); cached.removeValue(forKey: key) }
@@ -1411,9 +1412,11 @@ struct PanelPunkOutlineNumber: View {
                 let filename = String(page.title.dropFirst(5))
                 let stem = (filename as NSString).deletingPathExtension
                 let normalized = PanelPunkMetron.normalized(stem)
-                return normalized == key + "logo" || normalized == key
+                return normalized == baseKey + "logo" || normalized == baseKey || (variant != "default" && [baseKey + "logo" + variant, baseKey + variant + "logo", baseKey + variant].contains(normalized))
             }
-            guard matches.count == 1, let info = matches.first?.imageinfo?.first else { diagnostics[key] = "\(pages.count) files returned; \(matches.count) exact matches"; misses[key] = Date(); return nil }
+            let preferred = matches.filter { PanelPunkMetron.normalized($0.title).contains(variant) }
+            let chosen = preferred.count == 1 ? preferred : matches
+            guard chosen.count == 1, let info = chosen.first?.imageinfo?.first else { diagnostics[key] = "\(pages.count) files returned; \(matches.count) exact matches"; misses[key] = Date(); return nil }
             let value = info.thumburl ?? info.url
             guard value.hasPrefix("https://"), let image = await PanelPunkArtwork.image(value) else { diagnostics[key] = "Matched filename, but image download or decode failed"; failures.insert(key); return nil }
             diagnostics[key] = "Matched and decoded: " + (matches.first?.title ?? name)
@@ -1449,6 +1452,7 @@ struct PanelPunkLogoTitle<Fallback: View>: View {
     let name: String
     var publisher = false
     var height: CGFloat = 85
+    var variant = "default"
     @ViewBuilder var fallback: () -> Fallback
     @AppStorage("ppTitleLogos") private var titleLogos = true
     @AppStorage("ppPublisherLogos") private var publisherLogos = true
@@ -1464,7 +1468,7 @@ struct PanelPunkLogoTitle<Fallback: View>: View {
             image = nil
             loadedName = name
             guard enabled else { return }
-            let result = await PanelPunkLogoComics.logo(name)
+            let result = await PanelPunkLogoComics.logo(name, variant: variant)
             guard !Task.isCancelled else { return }
             image = result
         }
