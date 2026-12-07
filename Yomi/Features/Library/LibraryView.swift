@@ -1779,8 +1779,8 @@ private struct PanelPunkSpotlight: View {
                                 Image(uiImage: image)
                                     .resizable()
                                     .scaledToFill()
-                                    .frame(width: artWidth + geo.size.width * 0.04, height: geo.size.height)
-                                    .offset(x: item.id == manga.id && !reduceMotion ? drift * geo.size.width * 0.015 : 0)
+                                    .frame(width: artWidth + geo.size.width * 0.08, height: geo.size.height)
+                                    .offset(x: item.id == manga.id && !reduceMotion ? -drift * geo.size.width * 0.04 : 0)
                                     .clipped()
                                     .opacity(item.id == manga.id ? 1 : 0)
                             }
@@ -1941,7 +1941,7 @@ private struct PanelPunkHomeHubs: View {
                 PanelPunkVerticalShelfLabel(title: "My Library", icon: "books.vertical", height: PanelPunkShelfSize.width(librarySize, base: 110))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
-                        NavigationLink(destination: PanelPunkCollectionTitles(name: "All Comics", titles: titles)) { tile("All Comics · \(titles.count)", color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
+                        NavigationLink(destination: PanelPunkCollectionTitles(name: "All Comics", titles: titles)) { tile("All Comics", color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
                         hub("Reading", color: .blue, items: titles.filter { $0.readingStatus == .reading || $0.lastReadAt != nil })
                         hub("Completed", color: .orange, items: titles.filter { $0.readingStatus == .completed })
                         Button { appRouter.selectedTab = AppRouter.tabHistory } label: { tile("History", color: .purple, items: []) }.buttonStyle(.plain)
