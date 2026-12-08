@@ -52,7 +52,7 @@ enum PanelPunkHomeSection: String, CaseIterable, Identifiable {
 
     var defaults: [String] {
         switch self {
-        case .rows: ["Resume", "Recently Added", "Daily Picks", "My Library", "Discover", "Watchlist", "New Releases", "Coming Soon", "Most Anticipated", "New Series", "Popular", "Essentials", "Story Arcs", "Creator Spotlight"]
+        case .rows: ["Resume", "Recently Added", "Daily Picks", "My Library", "Discover", "Watchlist", "New Releases", "Coming Soon", "Most Anticipated", "New Series", "Popular", "Essentials", "Story Arcs", "Today's Creator"]
         case .discover: ["Sources", "Release Calendar", "Decades", "Collections", "Publishers", "Writers", "Artists", "Creators", "Genres", "Characters", "Teams", "Locations", "Imprints", "Universes", "Key Issues", "Historical Comics", "Essentials", "Story Arcs", "From Page to Screen", "Eisner Awards"]
         case .library: ["All Comics", "Reading", "Completed", "History", "New Issues", "My Upcoming Issues", "Punk Roulette", "My Favorites"]
         case .detail: PanelPunkDetailRow.allCases.map(\.rawValue)
@@ -98,7 +98,12 @@ struct PanelPunkHomeLayout: RawRepresentable {
     subscript(section: PanelPunkHomeSection) -> [PanelPunkLayoutItem] {
         get {
             var seen = Set<String>()
-            let stored = (sections[section.rawValue] ?? []).filter { section.defaults.contains($0.id) && seen.insert($0.id).inserted }
+            let stored = (sections[section.rawValue] ?? []).map { item in
+                if section == .rows, item.id == "Creator Spotlight" {
+                    return PanelPunkLayoutItem(id: "Today's Creator", visible: item.visible, size: item.size)
+                }
+                return item
+            }.filter { section.defaults.contains($0.id) && seen.insert($0.id).inserted }
             // The previous editor only persisted the recommendation row. Place that saved
             // preference in its default position without treating it as a reorder.
             if section == .detail, stored.count == 1, stored.first?.id == PanelPunkDetailRow.related.rawValue {

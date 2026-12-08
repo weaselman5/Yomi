@@ -2489,15 +2489,11 @@ nonisolated struct ChapterListPrefs: Codable, Equatable {
 @MainActor
 private final class PanelPunkIssueCoverLoader {
     static let shared = PanelPunkIssueCoverLoader()
-    private var busy = false
 
     func firstPage(chapter: Chapter, manga: Manga, bridge: JSBridge?) async -> String? {
-        while busy {
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return nil }
-        }
+        // This path only reads existing local files and cached page lists.
+        // Independent issues need not wait for each other.
         guard !Task.isCancelled else { return nil }
-        busy = true
-        defer { busy = false }
         if chapter.isDownloaded, let url = DownloadManager.shared.localURLs(for: chapter)?.first {
             return url.absoluteString
         }
@@ -2547,19 +2543,21 @@ private struct PanelPunkIssueCover: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .accessibilityHidden(true)
         .task(id: key + String(bridge != nil)) {
-            if let url = PanelPunkArtwork.cachedURL(manga, chapter) {
-                if let image = PanelPunkArtwork.cachedImage(url) { metadataImage = image; return }
-                if let image = await PanelPunkArtwork.image(url), !Task.isCancelled {
-                    metadataImage = image
-                    return
-                }
+            let cachedURL = PanelPunkArtwork.cachedURL(manga, chapter)
+            if let cachedURL, let image = PanelPunkArtwork.cachedImage(cachedURL) {
+                metadataImage = image
+                return
             }
-            guard !Task.isCancelled else { return }
             let result = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
             guard !Task.isCancelled else { return }
             page = result
-            if let url = await PanelPunkArtwork.cover(manga, chapter: chapter) {
-                metadataImage = await PanelPunkArtwork.image(url)
+            // Show already-cached reading artwork while metadata artwork loads.
+            // Do not download the same failed URL twice in one card task.
+            let artworkURL: String?
+            if let cachedURL { artworkURL = cachedURL }
+            else { artworkURL = await PanelPunkArtwork.cover(manga, chapter: chapter) }
+            if let artworkURL, let image = await PanelPunkArtwork.image(artworkURL), !Task.isCancelled {
+                metadataImage = image
             }
         }
     }

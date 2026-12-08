@@ -5,7 +5,13 @@ struct PanelPunkExternalDetail: View {
     @State private var enriched: PanelPunkExternalComic?
     @State private var metadataError: String?
     @State private var streamPunkUnavailable = false
+    @State private var readingSourceComic: PanelPunkExternalComic?
     @Environment(\.openURL) private var openURL
+
+    init(comic: PanelPunkExternalComic, showReadingSources: Bool = false) {
+        self.comic = comic
+        _readingSourceComic = State(initialValue: showReadingSources ? comic : nil)
+    }
 
     private var displayed: PanelPunkExternalComic { enriched ?? comic }
 
@@ -13,6 +19,9 @@ struct PanelPunkExternalDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 detailHeader
+                if let readingSourceComic {
+                    PanelPunkReadingSources(comic: readingSourceComic)
+                }
                 if comic.id.hasPrefix("verse:") { PanelPunkVerseCredit() }
                 if comic.id.hasPrefix("gcd:"), let id = Int(comic.id.split(separator: ":").last ?? "") {
                     PanelPunkGCDCredit()
@@ -125,13 +134,15 @@ struct PanelPunkExternalDetail: View {
             }
             Text("Metadata · \(displayed.provider)").font(.caption).foregroundStyle(.white.opacity(0.75))
         } actions: {
-            NavigationLink {
-                PanelPunkReadingSources(comic: displayed)
+            Button {
+                if readingSourceComic == nil { readingSourceComic = displayed }
             } label: {
-                Label("Find Reading Source", systemImage: "magnifyingglass")
+                Label(readingSourceComic == nil ? "Find Reading Source" : "Reading Sources",
+                      systemImage: readingSourceComic == nil ? "magnifyingglass" : "books.vertical")
                     .font(.headline).padding(.horizontal, 20).padding(.vertical, 12)
                     .foregroundStyle(.white).background(Color.red, in: Capsule())
             }.buttonStyle(.plain)
+                .disabled(readingSourceComic != nil)
         }
         .padding(.horizontal, -YomiTokens.Layout.screenMargin)
     }
@@ -145,8 +156,6 @@ private extension Array where Element == String {
 private struct PanelPunkReadingSources: View {
     let comic: PanelPunkExternalComic
     @AppStorage("ppSourceLayout") private var sourceLayout = PanelPunkIssueLayout.grid.rawValue
-    @AppStorage("ppDetailCoverSize") private var coverSize = 1
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var matches: [Manga] = []
     @State private var cachedIssueCounts: [String: Int] = [:]
     @State private var loading = true
@@ -154,24 +163,10 @@ private struct PanelPunkReadingSources: View {
     @State private var attempt = 0
     @Environment(\.yomiCanvas) private var canvas
 
-    private var displayed: PanelPunkExternalComic { comic }
     private var layout: PanelPunkIssueLayout { PanelPunkIssueLayout(rawValue: sourceLayout) ?? .grid }
-    private var fallbackSource: Manga? { comic.sources.first ?? matches.first }
-    private var sourceCredits: String? {
-        guard let source = fallbackSource else { return nil }
-        let credits = PanelPunkMetron.heroCredits(source)
-        return credits.isEmpty ? nil : credits
-    }
-    private var synopsis: String? { displayed.summary ?? fallbackSource?.summary }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-                if let synopsis, !Notation.synopsisText(synopsis).isEmpty {
-                    PanelPunkCaptionHeader(title: "Synopsis", icon: "text.bubble")
-                    PanelPunkSynopsis(synopsis, previewLines: 6)
-                }
+        VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     PanelPunkCaptionHeader(title: "Sources", icon: "books.vertical")
                     if !matches.isEmpty {
@@ -191,10 +186,8 @@ private struct PanelPunkReadingSources: View {
                     }
                 }
                 sourceResults
-                if comic.id.hasPrefix("verse:") { PanelPunkVerseCredit() }
-                if comic.id.hasPrefix("gcd:") { PanelPunkGCDCredit() }
                 if loading {
-                    ProgressView("Searching enabled sources…").font(.subheadline)
+                    ProgressView(matches.isEmpty ? "Searching enabled sources…" : "Searching remaining sources…").font(.subheadline)
                 } else {
                     if matches.isEmpty {
                         ContentUnavailableView("No matching sources", systemImage: "books.vertical",
@@ -207,14 +200,9 @@ private struct PanelPunkReadingSources: View {
                         Button("Retry", systemImage: "arrow.clockwise") { attempt += 1 }
                     }.buttonStyle(.bordered)
                 }
-            }
-            .padding(YomiTokens.Layout.screenMargin)
-            .frame(maxWidth: 840, alignment: .leading)
-            .frame(maxWidth: .infinity)
         }
-        .background(canvas.bg.ignoresSafeArea())
-        .navigationTitle("Choose a Source")
-        .navigationBarTitleDisplayMode(.inline)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: matches.map(\.id)) {
             let ids = matches.map(\.id)
             guard !ids.isEmpty else { return }
@@ -237,32 +225,6 @@ private struct PanelPunkReadingSources: View {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
-    }
-
-    private var header: some View {
-        PanelPunkDetailHero(title: displayed.displayTitle,
-                            preferred: displayed.cover ?? fallbackSource?.coverURL,
-                            fallback: fallbackSource?.coverURL,
-                            coverWidth: PanelPunkShelfSize.width(coverSize, base: sizeClass == .compact ? 100 : 120),
-                            topPadding: 28) {
-            if let publication = displayed.publicationLabel ?? fallbackSource.flatMap({ PanelPunkMetron.publicationYear($0) }) {
-                Text(publication).font(.subheadline.weight(.semibold))
-            }
-            if let publisher = displayed.publisher ?? fallbackSource.flatMap({ PanelPunkMetron.publishers($0).first }) {
-                Text(publisher).font(.subheadline.weight(.semibold))
-            }
-            if let date = displayed.date { Label(date, systemImage: "calendar").font(.footnote) }
-            if !displayed.credits.isEmpty {
-                if let scope = displayed.creditScope { Text(scope).font(.caption) }
-                Text(displayed.credits.joined(separator: " · ")).font(.footnote)
-            } else if let sourceCredits { Text(sourceCredits).font(.footnote) }
-            let genres = displayed.genres.isEmpty ? (fallbackSource.map { PanelPunkMetron.genres($0) } ?? []) : displayed.genres
-            if !genres.isEmpty { Text(genres.joined(separator: " · ")).font(.caption) }
-            if let count = displayed.issueCount { Text("\(count) issues").font(.footnote) }
-        } actions: {
-            EmptyView()
-        }
-        .padding(.horizontal, -YomiTokens.Layout.screenMargin)
     }
 
     @ViewBuilder private var sourceResults: some View {
@@ -411,7 +373,7 @@ private struct ExternalPosterActions: ViewModifier {
                 NavigationLink { PanelPunkExternalDetail(comic: comic) } label: {
                     Label("View Details", systemImage: "info.circle")
                 }
-                NavigationLink { PanelPunkReadingSources(comic: comic) } label: {
+                NavigationLink { PanelPunkExternalDetail(comic: comic, showReadingSources: true) } label: {
                     Label("Find Reading Source", systemImage: "magnifyingglass")
                 }
             }
@@ -508,7 +470,7 @@ struct PanelPunkExternalShelf: View {
             if !Task.isCancelled && !loaded { canRetry = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            if title == "Creator Spotlight" || title == "New Releases" { day = Calendar.current.startOfDay(for: Date()) }
+            if title == "Today's Creator" || title == "New Releases" { day = Calendar.current.startOfDay(for: Date()) }
         }
     }
 
@@ -540,7 +502,7 @@ struct PanelPunkExternalShelf: View {
                 switch title {
                 case "New Releases": try await Task.sleep(for: .milliseconds(1500))
                 case "Story Arcs": try await Task.sleep(for: .milliseconds(3500))
-                case "Creator Spotlight": try await Task.sleep(for: .milliseconds(5000))
+                case "Today's Creator": try await Task.sleep(for: .milliseconds(5000))
                 default: break
                 }
             }

@@ -833,16 +833,16 @@ private struct ExcludedCategoriesView: View {
         }
         return decoded
     }
-    static func match(_ manga: Manga, token: String) async throws -> Series? {
+    static func match(_ manga: Manga, token: String, maximumWait: TimeInterval? = nil) async throws -> Series? {
         let title = base(manga.title)
         guard !title.isEmpty else { return nil }
         var query = [URLQueryItem(name: "name", value: title)]
         if let y = year(manga.title) { query.append(URLQueryItem(name: "year_began", value: String(y))) }
-        let page: Page = try await get("series/", query: query, token: token)
+        let page: Page = try await get("series/", query: query, token: token, maximumWait: maximumWait)
         let candidates = page.results.filter { normalized(base($0.series)) == normalized(title) && (year(manga.title) == nil || $0.year_began == year(manga.title)) }
         guard page.next == nil, candidates.count == 1, let candidate = candidates.first, candidate.publisher != nil else { return nil }
         do {
-            let detail: Series = try await get("series/\(candidate.id)/", token: token)
+            let detail: Series = try await get("series/\(candidate.id)/", token: token, maximumWait: maximumWait)
             return detail
         } catch let error as NSError where error.domain == "MetronDecode" {
             // The exact search match is usable even if the detail schema differs.
@@ -1210,6 +1210,7 @@ struct PanelPunkOutlineNumber: View {
     static var attempted: [String: Date] = [:]
     static var nextIssueArtworkPage: [String: Int] = [:]
     static var nextCVArtworkOffset: [String: Int] = [:]
+    private static var requestedIssueNumbers: [String: Set<String>] = [:]
     static var covers: [String: [String: String]] = {
         (try? JSONDecoder().decode([String: [String: String]].self, from: Data(contentsOf: file))) ?? [:]
     }()
@@ -1306,19 +1307,40 @@ struct PanelPunkOutlineNumber: View {
         let key = PanelPunkMetron.key(manga)
         let issue = String(Double(n))
         if let url = covers[key]?[issue] { return url }
-        while busy { do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil } }
+        requestedIssueNumbers[key, default: []].insert(issue)
+        while busy {
+            if let url = covers[key]?[issue] { return url }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return nil }
+        }
         if let url = covers[key]?[issue] { return url }
         guard !Task.isCancelled, (attempted[key] ?? .distantPast) < Date(), !PanelPunkMetron.token().isEmpty || !apiKey().isEmpty else { return nil }
         busy = true
-        defer { busy = false }
+        defer {
+            busy = false
+            requestedIssueNumbers.removeValue(forKey: key)
+        }
         attempted[key] = Date(timeIntervalSinceNow: 900)
         var found = covers[key] ?? [:]
+        func publish() {
+            covers[key] = found
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? JSONEncoder().encode(covers).write(to: file, options: .atomic)
+        }
+        func needsMore() -> Bool {
+            (requestedIssueNumbers[key] ?? [issue]).contains { found[$0] == nil }
+        }
         do {
             let token = PanelPunkMetron.token()
             if !token.isEmpty {
                 let series: PanelPunkMetron.Series?
                 if let stored = PanelPunkMetron.cache[key] { series = stored.series }
-                else { series = try await PanelPunkMetron.match(manga, token: token) }
+                else {
+                    series = try await PanelPunkMetron.match(manga, token: token, maximumWait: 10)
+                    if let series {
+                        PanelPunkMetron.cache[key] = .init(series: series)
+                        try? PanelPunkMetron.persist()
+                    }
+                }
                 if let series {
                     var pageNumber = nextIssueArtworkPage[key, default: 1]
                     let endPage = pageNumber + 2
@@ -1327,31 +1349,41 @@ struct PanelPunkOutlineNumber: View {
                         let page: IssuePage = try await PanelPunkMetron.get("issue/", query: [.init(name: "series_id", value: String(series.id)), .init(name: "page", value: String(pageNumber))], token: token, maximumWait: 10)
                         for item in page.results { if let image = item.image, image.hasPrefix("https://") { found[number(item.number)] = image } }
                         nextIssueArtworkPage[key] = page.next == nil ? 0 : pageNumber + 1
-                        if page.next == nil { break }
+                        publish()
+                        if page.next == nil || !needsMore() { break }
                         pageNumber += 1
                     }
                 }
             }
         } catch { /* Secondary provider may still be available. */ }
-        if found[issue] == nil && !apiKey().isEmpty && !Task.isCancelled {
+        if needsMore() && !apiKey().isEmpty && !Task.isCancelled {
             do {
-                let title = PanelPunkMetron.base(manga.title)
-                let volumes: [CVVolume] = try await cv("volumes/", [.init(name: "filter", value: "name:" + title), .init(name: "field_list", value: "id,name,start_year")])
-                let matches = volumes.filter { PanelPunkMetron.normalized($0.name) == PanelPunkMetron.normalized(title) && (PanelPunkMetron.year(manga.title) == nil || $0.start_year == PanelPunkMetron.year(manga.title).map { String($0) }) }
-                if matches.count == 1, let volume = matches.first {
+                let volume: CVVolume?
+                if let stored = metadata[key] {
+                    volume = stored.volume
+                } else {
+                    let title = PanelPunkMetron.base(manga.title)
+                    let volumes: [CVVolume] = try await cv("volumes/", [.init(name: "filter", value: "name:" + title), .init(name: "field_list", value: "id,name,start_year,description,image,publisher"), .init(name: "limit", value: "100")], maximumWait: 10)
+                    let matches = volumes.filter { PanelPunkMetron.normalized($0.name) == PanelPunkMetron.normalized(title) && (PanelPunkMetron.year(manga.title) == nil || $0.start_year == PanelPunkMetron.year(manga.title).map { String($0) }) }
+                    volume = volumes.count < 100 && matches.count == 1 ? matches.first : nil
+                    if let volume {
+                        metadata[key] = .init(volume: volume)
+                        try? persistMetadata()
+                    }
+                }
+                if let volume {
                     let offset = nextCVArtworkOffset[key, default: 0]
                     if offset >= 0 {
                         try Task.checkCancellation()
                         let items: [CVIssue] = try await cv("issues/", [.init(name: "filter", value: "volume:" + String(volume.id)), .init(name: "field_list", value: "issue_number,image"), .init(name: "limit", value: "100"), .init(name: "offset", value: String(offset))], maximumWait: 10)
                         for item in items { if let image = item.image?.medium_url, image.hasPrefix("https://"), found[number(item.issue_number)] == nil { found[number(item.issue_number)] = image } }
                         nextCVArtworkOffset[key] = items.count < 100 ? -1 : offset + 100
+                        publish()
                     }
                 }
             } catch { }
         }
-        covers[key] = found
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(covers).write(to: file, options: .atomic)
+        publish()
         if Task.isCancelled { attempted.removeValue(forKey: key) }
         return found[issue]
     }
