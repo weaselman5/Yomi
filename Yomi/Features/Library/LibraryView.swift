@@ -1590,6 +1590,9 @@ struct PanelPunkCollectionTitles: View {
             if (name == "Publishers" && publisher != "All") || (name == "Collections" && collection != "All") {
                 PanelPunkLogoTitle(name: headerName, publisher: name == "Publishers", height: 72, variant: "wide") { Text(headerName).font(.system(size: 28, weight: .black).italic()) }
             } else { PanelPunkCaptionHeader(title: headerName, icon: "books.vertical", fontSize: 22) }
+            if let description = PanelPunkBrowseCopy.description(name) {
+                Text(description).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Text("\(external == nil ? filtered.count : filteredExternal.count) comics").font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.top, 4)
     }
@@ -2148,6 +2151,9 @@ private struct PanelPunkHomeHubs: View {
     let collections: [String: Set<String>]
     @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
     @AppStorage("ppPublisherLogoSize") private var publisherLogoSize = 1
+    @AppStorage("ppPullboxReleasesEnabled") private var pullboxEnabled = false
+    @State private var upcomingCovers: [URL] = []
+    @State private var myUpcomingCovers: [URL] = []
     private var posterWidth: CGFloat { PanelPunkShelfSize.width(size, base: 135) }
     private var watchlist: [Manga] { titles.filter { $0.readingStatus == .planToRead } }
     @AppStorage("ppDailyPickKeys") private var dailyKeys = ""
@@ -2224,6 +2230,26 @@ private struct PanelPunkHomeHubs: View {
                 }
             }
         }
+        .task(id: "\(pullboxEnabled):\(section.rawValue):\(cards.map(\.id).joined(separator: "|")):\(section == .library ? titles.map(\.id).joined(separator: "|") : "")") {
+            guard pullboxEnabled else { upcomingCovers = []; myUpcomingCovers = []; return }
+            guard cards.contains(where: { $0.id == "Release Calendar" || $0.id == "My Upcoming Issues" }) else { return }
+            do {
+                let weeks = try await PanelPunkPullbox.upcoming()
+                try Task.checkCancellation()
+                let comics = PanelPunkDiscovery.unique(weeks.flatMap { PanelPunkPullbox.comics($0) })
+                    .sorted {
+                        if $0.date != $1.date { return ($0.date ?? "9999") < ($1.date ?? "9999") }
+                        return PanelPunkPullbox.popularityOrder($0, $1)
+                    }
+                let dated = comics.filter { $0.date != nil }
+                if section == .discover {
+                    upcomingCovers = Array(dated.compactMap(\.cover).prefix(3))
+                } else {
+                    let matches = PanelPunkPullbox.libraryMatches(dated, library: titles)
+                    myUpcomingCovers = Array(dated.filter { matches.contains($0.id) }.compactMap(\.cover).prefix(3))
+                }
+            } catch { /* Keep existing thumbnails if the feed is cooling down. */ }
+        }
     }
 
     @ViewBuilder private func libraryCard(_ name: String, size: Int) -> some View {
@@ -2252,14 +2278,14 @@ private struct PanelPunkHomeHubs: View {
             }.buttonStyle(.plain)
         case "My Upcoming Issues":
             NavigationLink { PanelPunkPullboxCalendar(initialMode: "My Library") } label: {
-                tile(name, size: size, color: .red, items: [], icon: "calendar.badge.clock")
+                tile(name, size: size, color: .red, items: [], icon: "calendar.badge.clock", covers: myUpcomingCovers)
             }.buttonStyle(.plain)
         case "Punk Roulette":
             NavigationLink { PanelPunkRoulette(titles: titles) } label: {
                 HStack(spacing: 8) {
                     Image("OnboardingIcon").resizable().scaledToFit().frame(width: 42, height: 48)
                     Text("?").font(.system(size: 32, weight: .black)).foregroundStyle(Color(red: 1, green: 0.92, blue: 0.76))
-                    Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.6)
+                    PanelPunkHubTitle(name: name)
                 }.padding(12).frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))
                     .foregroundStyle(.white)
                     .background(LinearGradient(colors: [.teal, .teal.opacity(0.85), .teal.opacity(0.65)],
@@ -2297,7 +2323,7 @@ private struct PanelPunkHomeHubs: View {
             }.buttonStyle(.plain)
         } else if name == "Release Calendar" {
             NavigationLink { PanelPunkPullboxCalendar() } label: {
-                tile(name, size: size, color: .red, items: [], icon: "calendar")
+                tile(name, size: size, color: .red, items: [], icon: "calendar", covers: upcomingCovers)
             }.buttonStyle(.plain)
         } else if name == PanelPunkEisners.title {
             NavigationLink { PanelPunkEisnersView() } label: {
@@ -2365,8 +2391,8 @@ private struct PanelPunkHomeHubs: View {
                         .offset(x: CGFloat(entry.offset - 1) * 12)
                 }
                 }
-            }.frame(width: PanelPunkShelfSize.width(size, base: 80))
-            Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.65)
+            }.frame(width: PanelPunkShelfSize.width(size, base: 68))
+            PanelPunkHubTitle(name: name)
             Spacer(minLength: 0)
         }.padding(12).frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))
             .foregroundStyle(.white)
@@ -2603,4 +2629,14 @@ private struct PanelPunkRoulette: View {
         }
     }
 
+}
+
+// Shared home hub typography: titles wrap, rather than scaling each card to a different font size.
+struct PanelPunkHubTitle: View {
+    let name: String
+    var body: some View {
+        Text(name).font(.system(size: 13, weight: .bold)).lineLimit(2, reservesSpace: true)
+            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(name)
+    }
 }

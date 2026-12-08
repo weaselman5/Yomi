@@ -1128,7 +1128,13 @@ struct GlobalSearchView: View {
                     pendingCount = max(0, pendingCount - 1)
                     if var section = result {
                         section.mangas = section.mangas.filter { !SafeMode.hidesGenres($0.genres) }
-                        sections.append(section)
+                        let label = (section.sourceName + " " + section.id).lowercased()
+                            .filter { $0.isLetter || $0.isNumber }
+                        if label.contains("batcave") {
+                            sections.insert(section, at: 0)
+                        } else {
+                            sections.append(section)
+                        }
                     }
                 }
             }

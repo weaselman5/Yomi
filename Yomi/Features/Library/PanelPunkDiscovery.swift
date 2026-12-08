@@ -786,14 +786,24 @@ extension PanelPunkDiscovery {
         }
     }
 
+    // Prefer Batcave without forcing a migration or bypassing disabled/safety settings.
+    private static func preferredReadingSource(_ id: String) -> Bool {
+        let label = SourceStatus.sourceName(id) + " " + id
+        return label.lowercased().filter { $0.isLetter || $0.isNumber }.contains("batcave")
+    }
+
     static func sourceMatches(_ comic: PanelPunkExternalComic, update: ([Manga]) -> Void = { _ in }) async throws -> [Manga] {
-        let sources = await enabledSources()
+        let enabled = await enabledSources()
+        let sources = enabled.filter { preferredReadingSource($0.id) } + enabled.filter { !preferredReadingSource($0.id) }
         try Task.checkCancellation()
         guard !sources.isEmpty else { throw Failure.noSources }
         let name = comic.searchTitle
         let match = ComicMigrationMatch(comic.year.map { "\(name) (\($0))" } ?? name)
         let queries = match.queries + [match.fallbackQuery].compactMap { $0 }
-        var matches = comic.sources.filter { manga in sources.contains { $0.id == manga.sourceId } }
+        func preferredFirst(_ items: [Manga]) -> [Manga] {
+            items.filter { preferredReadingSource($0.sourceId) } + items.filter { !preferredReadingSource($0.sourceId) }
+        }
+        var matches = preferredFirst(comic.sources.filter { manga in sources.contains { $0.id == manga.sourceId } })
         if !matches.isEmpty { update(matches) }
         var seen = Set(matches.map(\.id))
         var lastError: Error?
@@ -810,7 +820,7 @@ extension PanelPunkDiscovery {
                     }
                     let appended = compatible.filter { seen.insert($0.id).inserted }
                     if !appended.isEmpty {
-                        matches += appended
+                        matches = preferredFirst(matches + appended)
                         update(matches)
                     }
                     if !compatible.isEmpty { break }
@@ -1442,27 +1452,41 @@ nonisolated struct PanelPunkPullboxInfo: Codable, Sendable {
         let notes: String?
     }
     nonisolated struct Envelope<T: Codable>: Codable { let data: T; let meta: PageMeta? }
-    nonisolated struct PageMeta: Codable { let current_page: Int?; let last_page: Int? }
+    nonisolated struct PageMeta: Codable { let current_page: Int?; let last_page: Int?; let total: Int? }
     static func request<T: Codable>(_ path: String, query: [URLQueryItem] = [], fresh: Bool = false) async throws -> T {
+        let result: Envelope<T> = try await envelope(path, query: query, fresh: fresh)
+        return result.data
+    }
+    static func envelope<T: Codable>(_ path: String, query: [URLQueryItem] = [], fresh: Bool = false) async throws -> Envelope<T> {
         let token = PanelPunkProviderSecrets.read("verse")
         guard !token.isEmpty else { throw NSError(domain: "VerseDB", code: 401, userInfo: [NSLocalizedDescriptionKey: "Add your VerseDB API token in Metadata Providers."]) }
         var components = URLComponents(string: "https://versedb.com/api/v1/" + path)!
         if !query.isEmpty { components.queryItems = query }
         let envelope: Envelope<T> = try await PanelPunkProviderHTTP.get("verse", url: components.url!, token: token, scheme: "Bearer", fresh: fresh)
-        return envelope.data
+        return envelope
+    }
+    static func namePage(_ path: String, query: String, page: Int, fresh: Bool = false) async throws -> Envelope<[Name]> {
+        var params = [URLQueryItem(name: "page", value: String(page)), .init(name: "limit", value: "40")]
+        if !query.isEmpty { params.append(.init(name: "q", value: query)) }
+        return try await envelope(path, query: params, fresh: fresh)
     }
     static func names(_ path: String, query: String, page: Int) async throws -> [Name] {
         var params = [URLQueryItem(name: "page", value: String(page)), .init(name: "limit", value: "20")]
         if !query.isEmpty { params.append(.init(name: "q", value: query)) }
         return try await request(path, query: params)
     }
-    static func issues(path: String = "issues", query: String = "", page: Int = 1, keyOnly: Bool = false) async throws -> [PanelPunkExternalComic] {
+    static func issuePage(path: String = "issues", query: String = "", page: Int = 1, keyOnly: Bool = false, fresh: Bool = false) async throws -> ([PanelPunkExternalComic], PageMeta?, Int) {
         var params = [URLQueryItem(name: "page", value: String(page)), .init(name: "limit", value: "20"), .init(name: "include", value: "series")]
         if keyOnly { params.append(.init(name: "key_issues_only", value: "true")) }
         if !query.isEmpty { params.append(.init(name: "q", value: query)) }
-        let records: [Issue] = try await request(path, query: params)
+        let response: Envelope<[Issue]> = try await envelope(path, query: params, fresh: fresh)
+        let records = response.data
         let safe = SafeMode.filter
-        return records.filter { !safe.isOn || ($0.is_nsfw == false && ($0.min_age ?? 0) < 18) }.map(\.comic)
+        return (records.filter { !safe.isOn || ($0.is_nsfw == false && ($0.min_age ?? 0) < 18) }.map(\.comic), response.meta, records.count)
+    }
+    static func issues(path: String = "issues", query: String = "", page: Int = 1, keyOnly: Bool = false) async throws -> [PanelPunkExternalComic] {
+        let response = try await issuePage(path: path, query: query, page: page, keyOnly: keyOnly)
+        return response.0
     }
     static func issue(_ id: Int) async throws -> Issue { try await request("issues/\(id)") }
 }

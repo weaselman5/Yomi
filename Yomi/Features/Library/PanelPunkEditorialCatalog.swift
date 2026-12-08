@@ -46,6 +46,9 @@ struct PanelPunkEditorialCatalog<Controls: View, Footer: View>: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             PanelPunkCaptionHeader(title: title, icon: icon, fontSize: 24)
+            if let description = PanelPunkBrowseCopy.description(title) {
+                Text(description).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Text("\(comics.count) comics")
                 .font(.subheadline).foregroundStyle(.secondary)
         }
@@ -607,10 +610,14 @@ struct PanelPunkGCDBrowse: View {
     @State private var status = ""
     @State private var page = 1
     @State private var hasMore = false
+    @State private var loading = false
 
     var body: some View {
         List {
             Section {
+                if let blurb = PanelPunkBrowseCopy.description("Historical Comics") {
+                    Text(blurb).font(.subheadline).foregroundStyle(.secondary)
+                }
                 PanelPunkGCDCredit()
                 if PanelPunkGCD.installed {
                     TextField("Search historical series", text: $query).textFieldStyle(.roundedBorder)
@@ -631,18 +638,20 @@ struct PanelPunkGCDBrowse: View {
                     }
                 }
             }
-            if hasMore { Button("More series") { page += 1 } }
+            PanelPunkBrowsePagination(page: $page, lastPage: nil, hasMore: hasMore, loading: loading)
         }
         .navigationTitle("Historical Comics")
         .onChange(of: query) { _, _ in items = []; page = 1; hasMore = false }
         .task(id: "\(query):\(page)") {
             guard PanelPunkGCD.installed else { return }
+            loading = true
+            defer { if !Task.isCancelled { loading = false } }
             let term = query, number = page
             do {
                 try await Task.sleep(for: .milliseconds(350))
                 let result = try await Task.detached(priority: .userInitiated) { try PanelPunkGCD.search(term, page: number) }.value
                 try Task.checkCancellation()
-                if number == 1 { items = result } else { items += result }
+                items = result
                 hasMore = result.count == 50
                 status = result.isEmpty && number == 1 && term.count >= 2 ? "No matching series" : ""
             } catch { if !Task.isCancelled { status = error.localizedDescription } }
@@ -765,66 +774,139 @@ struct PanelPunkGCDLibraryLink: View {
 struct PanelPunkVerseDirectory: View {
     let title: String
     let path: String
+    var entityPath: String? = nil
+    var parent: PanelPunkVerse.Name? = nil
     @State private var query = ""
     @State private var page = 1
     @State private var items: [PanelPunkVerse.Name] = []
+    @State private var selected: PanelPunkVerse.Name?
     @State private var status: String?
     @State private var loading = false
+    @State private var lastPage: Int?
+    @State private var total: Int?
     @State private var hasMore = false
     @State private var retry = 0
     @Environment(\.yomiCanvas) private var canvas
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                PanelPunkCaptionHeader(title: title, icon: "person.3", fontSize: 24)
-                PanelPunkVerseCredit()
-                TextField("Search " + title.lowercased(), text: $query).textFieldStyle(.roundedBorder)
-                if let status { Text(status).font(.footnote); Button("Retry") { retry += 1 } }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 106, maximum: 180), spacing: 12)], spacing: 14) {
-                    ForEach(items) { entry in
-                        NavigationLink {
-                            PanelPunkVerseEntityView(path: path, entry: entry)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                RoundedRectangle(cornerRadius: 9).fill(canvas.surface1)
-                                    .aspectRatio(1, contentMode: .fit)
-                                    .overlay {
-                                        if let cover = entry.cover {
-                                            CoverImage(url: cover).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-                                        } else { Image(systemName: "person.crop.circle").font(.largeTitle).foregroundStyle(.red) }
-                                    }.clipShape(RoundedRectangle(cornerRadius: 9))
-                                Text(entry.label).font(.caption.bold()).lineLimit(2, reservesSpace: true)
-                            }
-                        }.buttonStyle(.plain)
-                    }
-                }
-                if loading { ProgressView("Loading names…") }
-                if hasMore && !loading { Button("More names") { page += 1 }.buttonStyle(.bordered) }
-                if !loading && items.isEmpty && status == nil { Text("No matching names").foregroundStyle(.secondary) }
-                if PanelPunkProviderSecrets.read("verse").isEmpty {
-                    NavigationLink("Connect VerseDB") { PanelPunkProviderConnection(provider: "verse") }
-                }
-            }.padding(YomiTokens.Layout.screenMargin)
+    private var kind: String { entityPath ?? path }
+    private var icon: String {
+        switch kind {
+        case "teams": "person.3"
+        case "story-arcs": "point.3.connected.trianglepath.dotted"
+        case "universes": "globe.americas"
+        case "creators": "person.crop.rectangle"
+        default: "person.crop.circle"
         }
-        .background(canvas.bg.ignoresSafeArea())
-        .navigationTitle(title)
-        .onChange(of: query) { _, _ in items = []; page = 1; hasMore = false }
+    }
+
+    var body: some View {
+        Group {
+            if let selected, ["characters", "teams", "creators"].contains(kind) {
+                PanelPunkVerseIssuesView(title: selected.label, path: "\(kind)/\(selected.id)/issues",
+                                         entry: selected, entityPath: kind, directoryFilters: AnyView(filters),
+                                         onBrowseNames: { self.selected = nil })
+                    .id(selected.id)
+            } else {
+                PanelPunkCollectionTitles(name: title, titles: [], external: [],
+                                          extraFilters: AnyView(filters), directoryResults: AnyView(results))
+            }
+        }
+        .onChange(of: query) { _, _ in selected = nil; items = []; page = 1; hasMore = false; lastPage = nil; total = nil }
         .task(id: "\(query):\(page):\(retry)") {
             loading = true
             defer { if !Task.isCancelled { loading = false } }
             let term = query, number = page
             do {
-                try await Task.sleep(for: .milliseconds(650))
-                let result = try await PanelPunkVerse.names(path, query: term, page: number)
+                if number == 1 { try await Task.sleep(for: .milliseconds(650)) }
+                let result = try await PanelPunkVerse.namePage(path, query: term, page: number, fresh: retry > 0)
                 try Task.checkCancellation()
-                if number == 1 { items = [] }
-                var seen = Set(items.map(\.id))
-                items += result.filter { seen.insert($0.id).inserted }
-                hasMore = result.count >= 20
+                items = result.data
+                lastPage = result.meta?.last_page
+                total = result.meta?.total
+                hasMore = lastPage.map { number < $0 } ?? (result.data.count == 40)
                 status = nil
             } catch { if !Task.isCancelled { status = error.localizedDescription } }
         }
+    }
+
+    private var filters: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Search names", text: $query).textFieldStyle(.roundedBorder)
+            if selected != nil {
+                Button("Browse all names", systemImage: "square.grid.2x2") { selected = nil }
+                    .buttonStyle(.bordered).tint(.red)
+            }
+            if ["characters", "teams", "creators"].contains(kind), !items.isEmpty {
+                Picker("Name", selection: Binding<Int?>(get: { selected?.id }, set: { id in
+                    selected = items.first { $0.id == id }
+                })) {
+                    Text("All names").tag(nil as Int?)
+                    ForEach(items) { Text($0.label).tag(Optional($0.id)) }
+                }.pickerStyle(.menu)
+            }
+            PanelPunkBrowsePagination(page: $page, lastPage: lastPage, hasMore: hasMore, loading: loading)
+            if let status {
+                Text(status).font(.caption)
+                Button("Retry") { retry += 1 }
+            }
+            PanelPunkVerseCredit()
+        }
+    }
+
+    private var results: some View {
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 14) {
+                PanelPunkCaptionHeader(title: title, icon: icon, fontSize: 22).id("verseNamesTop")
+                if let blurb = PanelPunkBrowseCopy.description(title) {
+                    Text(blurb).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let parent {
+                    if let text = parent.description ?? parent.biography, !text.isEmpty { PanelPunkSynopsis(text) }
+                    Text("Story arcs in this universe").font(.headline)
+                }
+                Text(total.map { "\($0.formatted()) names · Choose one to explore" } ?? "\(items.count) names")
+                    .font(.caption).foregroundStyle(.secondary)
+                PanelPunkVerseCredit()
+                PanelPunkBrowsePagination(page: $page, lastPage: lastPage, hasMore: hasMore, loading: loading)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 105, maximum: 170), spacing: 12)], spacing: 14) {
+                    ForEach(items) { entry in
+                        if ["characters", "teams", "creators"].contains(kind) {
+                            Button { selected = entry } label: { card(entry) }.buttonStyle(.plain)
+                        } else {
+                            NavigationLink { AnyView(PanelPunkVerseEntityView(path: kind, entry: entry)) } label: { card(entry) }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                if loading { ProgressView("Loading names…").frame(maxWidth: .infinity).padding() }
+                else if let status {
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                    Button("Retry") { retry += 1 }.buttonStyle(.bordered).tint(.red)
+                } else if items.isEmpty {
+                    ContentUnavailableView("No matching names", systemImage: icon)
+                }
+                PanelPunkBrowsePagination(page: $page, lastPage: lastPage, hasMore: hasMore, loading: loading)
+                if PanelPunkProviderSecrets.read("verse").isEmpty {
+                    NavigationLink("Connect VerseDB") { PanelPunkProviderConnection(provider: "verse") }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: page) { _, _ in selected = nil; proxy.scrollTo("verseNamesTop", anchor: .top) }
+        }
+    }
+
+    private func card(_ entry: PanelPunkVerse.Name) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            RoundedRectangle(cornerRadius: 9).fill(canvas.surface1)
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if let cover = entry.cover {
+                        CoverImage(url: cover).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                    } else { Image(systemName: icon).font(.largeTitle).foregroundStyle(.red) }
+                }.clipShape(RoundedRectangle(cornerRadius: 9))
+            Text(entry.label).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                .lineLimit(2, reservesSpace: true).frame(maxWidth: .infinity, alignment: .leading)
+        }.contentShape(Rectangle())
     }
 }
 
@@ -834,55 +916,52 @@ struct PanelPunkVerseEntityView: View {
     @State private var detail: PanelPunkVerse.Name?
     @State private var loading = false
     @State private var error: String?
-    @State private var children: [PanelPunkVerse.Name] = []
     @State private var attempt = 0
 
     var body: some View {
         if ["characters", "teams", "creators"].contains(path) {
             PanelPunkVerseIssuesView(title: entry.label, path: "\(path)/\(entry.id)/issues", entry: entry, entityPath: path)
+        } else if path == "universes" {
+            AnyView(PanelPunkVerseDirectory(title: entry.label, path: "universes/\(entry.id)/story-arcs",
+                                           entityPath: "story-arcs", parent: entry))
         } else {
-            List {
-                Section {
-                    if let cover = (detail ?? entry).cover {
-                        CoverImage(url: cover).frame(width: 100, height: 140).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-                    Text(entry.label).font(.title2.bold())
-                    PanelPunkVerseCredit()
-                    if let text = (detail ?? entry).description ?? (detail ?? entry).biography { PanelPunkSynopsis(text) }
-                    if loading { ProgressView() }
-                    if let error { Text(error).font(.caption); Button("Retry") { attempt += 1 } }
-                }
-                if path == "universes" {
-                    Section("Story arcs") {
-                        ForEach(children) { child in
-                            NavigationLink(child.label) { AnyView(PanelPunkVerseEntityView(path: "story-arcs", entry: child)) }
-                        }
-                    }
-                }
-                if path == "story-arcs" {
-                    Section {
-                        Link("Explore story arcs on VerseDB", destination: URL(string: "https://versedb.com/")!)
-                        Text("VerseDB supplies arc details, but its public API does not document a complete arc-to-issue listing. Use the existing Story Arcs directory for associated comics.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        NavigationLink("Original Story Arcs directory") { PanelPunkDirectoryView(directory: .arcs) }
-                    }
-                }
-            }
-            .navigationTitle(entry.label)
+            PanelPunkCollectionTitles(name: entry.label, titles: [], external: [],
+                extraFilters: AnyView(arcFilters), directoryResults: AnyView(arcProfile))
             .task(id: attempt) {
                 loading = true
                 defer { if !Task.isCancelled { loading = false } }
                 do {
-                    let result: PanelPunkVerse.Name = try await PanelPunkVerse.request("\(path)/\(entry.id)")
-                    if !Task.isCancelled { detail = result }
-                    if path == "universes" {
-                        let result = try await PanelPunkVerse.names("universes/\(entry.id)/story-arcs", query: "", page: 1)
-                        if !Task.isCancelled { children = result }
-                    }
-                    error = nil
+                    let result: PanelPunkVerse.Name = try await PanelPunkVerse.request("\(path)/\(entry.id)", fresh: attempt > 0)
+                    if !Task.isCancelled { detail = result; error = nil }
                 } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
             }
         }
+    }
+
+    private var arcFilters: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PanelPunkVerseCredit()
+            NavigationLink("Find related comics") { PanelPunkDirectoryView(directory: .arcs, initialQuery: entry.label) }
+            if error != nil { Button("Retry") { attempt += 1 } }
+        }
+    }
+
+    private var arcProfile: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PanelPunkCaptionHeader(title: entry.label, icon: "point.3.connected.trianglepath.dotted", fontSize: 22)
+            if let cover = (detail ?? entry).cover {
+                CoverImage(url: cover).frame(width: 112, height: 160).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            if let text = (detail ?? entry).description ?? (detail ?? entry).biography { PanelPunkSynopsis(text) }
+            if loading { ProgressView("Loading story arc…") }
+            if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+            PanelPunkVerseCredit()
+            Text("Find the issues in this storyline using the existing Story Arcs provider. VerseDB does not currently supply a complete issue list for every arc.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            NavigationLink { PanelPunkDirectoryView(directory: .arcs, initialQuery: entry.label) } label: {
+                Label("Find related comics", systemImage: "books.vertical")
+            }.buttonStyle(.borderedProminent).tint(.red)
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -892,6 +971,10 @@ struct PanelPunkVerseIssuesView: View {
     var keyOnly = false
     var entry: PanelPunkVerse.Name? = nil
     var entityPath: String? = nil
+    var directoryFilters: AnyView? = nil
+    var onBrowseNames: (() -> Void)? = nil
+    @State private var lastPage: Int?
+    @State private var total: Int?
     @State private var query = ""
     @State private var items: [PanelPunkExternalComic] = []
     @State private var detail: PanelPunkVerse.Name?
@@ -902,43 +985,63 @@ struct PanelPunkVerseIssuesView: View {
     @State private var retry = 0
 
     var body: some View {
-        PanelPunkEditorialCatalog(title: title, icon: keyOnly ? "key" : "books.vertical", comics: items) {
-            VStack(alignment: .leading, spacing: 10) {
-                PanelPunkVerseCredit()
-                if let entry, let entityPath {
-                    if let text = (detail ?? entry).description ?? (detail ?? entry).biography { PanelPunkSynopsis(text) }
-                    if detail == nil {
-                        Button("Load profile details") {
-                            Task {
-                                let result: PanelPunkVerse.Name? = try? await PanelPunkVerse.request("\(entityPath)/\(entry.id)")
-                                detail = result
-                            }
-                        }.buttonStyle(.bordered)
-                    }
-                }
-                if path == "issues" { TextField("Search issues", text: $query).textFieldStyle(.roundedBorder) }
-                if keyOnly { Text("Issues with a documented key reason. Open an issue for first appearances, origins and other significance.").font(.caption).foregroundStyle(.secondary) }
-            }
-        } footer: {
-            if loading { ProgressView() }
-            if let error { Text(error).font(.caption); Button("Retry") { retry += 1 } }
-            if hasMore && !loading { Button("More issues") { page += 1 }.buttonStyle(.bordered) }
-            if !loading && items.isEmpty && error == nil { ContentUnavailableView("No matching issues", systemImage: "book.closed") }
-        }
-        .onChange(of: query) { _, _ in items = []; page = 1; hasMore = false }
+        PanelPunkCollectionTitles(name: title, titles: [], external: items,
+            extraFilters: AnyView(filters), resultsHeader: AnyView(header), resultsFooter: AnyView(footer))
+        .onChange(of: query) { _, _ in items = []; page = 1; hasMore = false; lastPage = nil; total = nil }
         .task(id: "\(query):\(page):\(retry)") {
             loading = true
             defer { if !Task.isCancelled { loading = false } }
             let number = page
             do {
                 if path == "issues" { try await Task.sleep(for: .milliseconds(650)) }
-                let result = try await PanelPunkVerse.issues(path: path, query: query, page: number, keyOnly: keyOnly)
+                let result = try await PanelPunkVerse.issuePage(path: path, query: query, page: number, keyOnly: keyOnly, fresh: retry > 0)
                 try Task.checkCancellation()
-                items = PanelPunkDiscovery.unique((number == 1 ? [] : items) + result)
-                hasMore = !result.isEmpty
+                items = PanelPunkDiscovery.unique(result.0)
+                lastPage = result.1?.last_page
+                total = result.1?.total
+                hasMore = lastPage.map { number < $0 } ?? (result.2 == 20)
                 error = nil
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
+    }
+
+    private var filters: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let directoryFilters { directoryFilters; Divider() }
+            if path == "issues" { TextField("Search issues", text: $query).textFieldStyle(.roundedBorder) }
+            if let total { Text("\(total.formatted()) catalog results").font(.caption) }
+            PanelPunkBrowsePagination(page: $page, lastPage: lastPage, hasMore: hasMore, loading: loading)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PanelPunkVerseCredit()
+            if let onBrowseNames { Button("Browse all names", systemImage: "square.grid.2x2", action: onBrowseNames).buttonStyle(.bordered).tint(.red) }
+            if let entry, let entityPath {
+                if let cover = (detail ?? entry).cover {
+                    CoverImage(url: cover).frame(width: 100, height: 130).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                if let text = (detail ?? entry).description ?? (detail ?? entry).biography { PanelPunkSynopsis(text) }
+                if detail == nil {
+                    Button("Load profile details") {
+                        Task {
+                            let result: PanelPunkVerse.Name? = try? await PanelPunkVerse.request("\(entityPath)/\(entry.id)")
+                            detail = result
+                        }
+                    }.buttonStyle(.bordered).tint(.red)
+                }
+            }
+            if let total { Text("\(total.formatted()) catalog results · Page \(page)").font(.caption).foregroundStyle(.secondary) }
+            PanelPunkBrowsePagination(page: $page, lastPage: lastPage, hasMore: hasMore, loading: loading)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var footer: some View {
+        if loading { ProgressView("Loading issues…").padding() }
+        if let error { Text(error).font(.caption); Button("Retry") { retry += 1 }.buttonStyle(.bordered).tint(.red) }
+        if !loading && items.isEmpty && error == nil { ContentUnavailableView("No matching issues", systemImage: "book.closed") }
+        PanelPunkBrowsePagination(page: $page, lastPage: lastPage, hasMore: hasMore, loading: loading)
     }
 }
 
@@ -1002,5 +1105,67 @@ struct PanelPunkVerseIssueExtras: View {
             variants = try await PanelPunkVerse.request("issues/\(id)/variants")
             variantMessage = variants.isEmpty ? "No variants documented." : ""
         } catch { variantMessage = error.localizedDescription }
+    }
+}
+
+
+// Shared editorial copy and explicit paging across Discover and My Library hubs.
+enum PanelPunkBrowseCopy {
+    static func description(_ title: String) -> String? {
+        switch title {
+        case "Essentials": "A handpicked starting point for comic readers — landmark stories, influential graphic novels and acclaimed runs worth exploring."
+        case "Story Arcs": "Explore major storylines, crossovers and multi-issue events, then discover the comics that tell each story."
+        case "Eisner Awards": "Explore acclaimed comics and graphic novels recognized by the Will Eisner Comic Industry Awards."
+        case "From Page to Screen": "Discover the comics behind films and television, and explore the stories that inspired their adaptations."
+        case "Characters": "Explore heroes, villains and supporting characters, with profiles and associated comics where available."
+        case "Teams": "Discover superhero teams, villain groups and other alliances through their appearances and stories."
+        case "Creators", "Creator Spotlight", "Today's Creator": "Explore the writers, artists and other creators behind your favorite comics, and discover their published work."
+        case "Universes": "Explore fictional continuities and alternate worlds, with connected characters and stories where indexed."
+        case "Release Calendar": "Plan your reading around upcoming comic releases, browse release weeks and revisit recently published issues."
+        case "My Upcoming Issues": "See upcoming releases that match the series already saved in your library."
+        case "New Releases": "Discover the latest published issues and collected editions."
+        case "Coming Soon": "Explore upcoming comics and collected editions before they arrive."
+        case "Most Anticipated": "Discover upcoming releases ranked by community pull-list activity."
+        case "New Series": "Discover upcoming first issues and find a new series to follow."
+        case "Key Issues": "Explore significant comic issues, including first appearances, origins and important story developments."
+        case "Historical Comics": "Browse historical series and issue dates using the offline Grand Comics Database."
+        case "Locations": "Explore fictional cities, worlds and other places that appear in comic stories."
+        case "Imprints": "Discover publishing labels and the comics released under them."
+        case "Publishers": "Browse comics by the publishers behind them."
+        case "Writers": "Find saved comics by the writers who crafted their stories."
+        case "Artists": "Find saved comics by the artists who brought their stories to life."
+        case "Genres": "Explore your comics by theme and genre."
+        case "Decades": "Explore comics from different publication eras."
+        case "Collections": "Browse your personal collections and automatically grouped series."
+        case "All Comics": "Browse, filter and sort every comic saved in your library."
+        case "Reading": "Pick up where you left off and explore the comics you are currently reading."
+        case "Completed": "Revisit the comics you have finished reading."
+        case "My Favorites": "Revisit the comics you have marked as favorites."
+        default: nil
+        }
+    }
+}
+
+struct PanelPunkBrowsePagination: View {
+    @Binding var page: Int
+    let lastPage: Int?
+    let hasMore: Bool
+    let loading: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { page = max(1, page - 1) } label: {
+                Image(systemName: "chevron.left").frame(minWidth: 30, minHeight: 32)
+            }.disabled(loading || page <= 1).accessibilityLabel("Previous page")
+            Spacer(minLength: 0)
+            Text(lastPage.map { "Page \(page) of \(max(1, $0))" } ?? "Page \(page)")
+                .font(.caption.weight(.semibold)).monospacedDigit().multilineTextAlignment(.center)
+            Spacer(minLength: 0)
+            Button { page += 1 } label: {
+                Image(systemName: "chevron.right").frame(minWidth: 30, minHeight: 32)
+            }.disabled(loading || !hasMore).accessibilityLabel("Next page")
+        }
+        .buttonStyle(.bordered).tint(.red)
+        .padding(6).background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
     }
 }

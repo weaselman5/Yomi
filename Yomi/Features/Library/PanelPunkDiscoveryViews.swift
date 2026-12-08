@@ -550,6 +550,11 @@ struct PanelPunkDirectoryView: View {
     @State private var attempt = 0
     @Environment(\.yomiCanvas) private var canvas
 
+    init(directory: PanelPunkDiscovery.Directory, initialQuery: String = "") {
+        self.directory = directory
+        _query = State(initialValue: initialQuery)
+    }
+
     var body: some View {
         Group {
             if let entity {
@@ -599,13 +604,17 @@ struct PanelPunkDirectoryView: View {
                 Text(error).font(.caption)
                 Button("Retry") { attempt += 1 }
             }
-            if !loading, hasMore { Button("More names") { page += 1 } }
+            PanelPunkBrowsePagination(page: $page, lastPage: nil, hasMore: hasMore, loading: loading)
         }
     }
 
     private var directoryGrid: some View {
         VStack(alignment: .leading, spacing: 14) {
             PanelPunkCaptionHeader(title: directory.rawValue, icon: directory.icon, fontSize: 22)
+            if let blurb = PanelPunkBrowseCopy.description(directory.rawValue) {
+                Text(blurb).font(.subheadline).foregroundStyle(.secondary)
+            }
+            PanelPunkBrowsePagination(page: $page, lastPage: nil, hasMore: hasMore, loading: loading)
             Text("\(entities.count) names · Choose one to explore comics")
                 .font(.caption).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 105, maximum: 170), spacing: 12)], spacing: 14) {
@@ -625,7 +634,7 @@ struct PanelPunkDirectoryView: View {
                     Text(error).font(.caption).foregroundStyle(.secondary)
                 }
                 if error != nil { Button("Retry") { attempt += 1 }.buttonStyle(.bordered).tint(.red) }
-                if hasMore { Button("More names") { page += 1 }.buttonStyle(.borderedProminent).tint(.red) }
+                PanelPunkBrowsePagination(page: $page, lastPage: nil, hasMore: hasMore, loading: loading)
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -665,11 +674,11 @@ struct PanelPunkDirectoryView: View {
                 try await PanelPunkDiscovery.entities(directory, search: term, page: currentPage, fresh: attempt > 0)
             }
             try Task.checkCancellation()
-            if currentPage == 1 { entities = [] }
-            var seen = Set(entities.map(\.id))
+            var seen = Set<Int>()
             let next = results.filter { seen.insert($0.id).inserted }
-            entities += next
-            hasMore = !showsFeaturedArcs && !next.isEmpty
+            let previous = Set(entities.map(\.id))
+            entities = next
+            hasMore = !showsFeaturedArcs && !next.isEmpty && (currentPage == 1 || Set(next.map(\.id)) != previous)
             error = nil
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
@@ -726,8 +735,8 @@ struct PanelPunkEntityComics: View {
             do {
                 let results = try await PanelPunkDiscovery.bibliography(directory, entity: entity, page: page, fresh: attempt > 0)
                 try Task.checkCancellation()
-                let merged = PanelPunkDiscovery.unique(comics + results)
-                hasMore = merged.count > comics.count
+                let merged = PanelPunkDiscovery.unique(results)
+                hasMore = !merged.isEmpty && (page == 1 || Set(merged.map(\.id)) != Set(comics.map(\.id)))
                 comics = merged
                 error = nil
                 loading = false
@@ -797,7 +806,7 @@ struct PanelPunkEntityComics: View {
                 ContentUnavailableView("No comics available", systemImage: "books.vertical", description: error.map { Text($0) })
             }
             if error != nil { Button("Retry") { attempt += 1 }.padding() }
-            if hasMore { Button("Load More") { page += 1 }.padding() }
+            PanelPunkBrowsePagination(page: $page, lastPage: nil, hasMore: hasMore, loading: loading)
         }
     }
 }
@@ -893,8 +902,8 @@ struct PanelPunkDirectoryTile: View {
                             .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
                             .offset(x: CGFloat(entry.offset - 1) * 12)
                     }
-                }.frame(width: PanelPunkShelfSize.width(size, base: 80))
-                Text(directory.rawValue).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.65)
+                }.frame(width: PanelPunkShelfSize.width(size, base: 68))
+                PanelPunkHubTitle(name: directory.rawValue)
                 Spacer(minLength: 0)
             }
             .padding(12)
