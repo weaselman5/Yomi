@@ -1,5 +1,39 @@
 import SwiftUI
 
+enum PanelPunkIssueLayout: String, CaseIterable, Identifiable {
+    case row = "Row"
+    case grid = "Grid"
+    case list = "List"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .row: "rectangle.split.3x1"
+        case .grid: "square.grid.2x2"
+        case .list: "list.bullet"
+        }
+    }
+
+    static func resolve(_ stored: String, legacyCovers: Bool) -> Self {
+        Self(rawValue: stored) ?? (legacyCovers ? .grid : .list)
+    }
+}
+
+struct PanelPunkIssueLayoutPreference: DynamicProperty {
+    @AppStorage("ppIssueLayout") private var stored = ""
+    @AppStorage("ppIssueCoverLayout") private var legacyCovers = true
+
+    var value: PanelPunkIssueLayout {
+        get { PanelPunkIssueLayout.resolve(stored, legacyCovers: legacyCovers) }
+        nonmutating set { stored = newValue.rawValue }
+    }
+
+    var selection: Binding<PanelPunkIssueLayout> {
+        Binding(get: { value }, set: { value = $0 })
+    }
+}
+
 enum PanelPunkDetailRow: String, CaseIterable {
     case synopsis = "Synopsis"
     case notes = "Notes"

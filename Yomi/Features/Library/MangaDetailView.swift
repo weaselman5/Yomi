@@ -40,7 +40,7 @@ struct MangaDetailView: View {
     // Feature 2 — Chapter pagination + filter
     @AppStorage("ppIssueSize") private var issueSize = 1
     @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
-    @AppStorage("ppIssueCoverLayout") private var issueCoverLayout = true
+    private var issueLayout = PanelPunkIssueLayoutPreference()
     @State private var issueRange: Int? = nil
     @State private var displayedChapterCount: Int = 50
     @State private var chaptersDescending: Bool = true
@@ -989,7 +989,7 @@ struct MangaDetailView: View {
                     .listRowSeparator(.hidden)
                 }
                 let filtered = displayedChapters
-                if issueCoverLayout && !isSelectingChapters && !filtered.isEmpty {
+                if issueLayout.value != .list && !isSelectingChapters && !filtered.isEmpty {
                     issueCarousel(filtered)
                 } else {
                 let shown = Array(filtered.prefix(displayedChapterCount))
@@ -1032,18 +1032,22 @@ struct MangaDetailView: View {
         }
     }
 
-    private func issueLayoutButton(_ icon: String, label: String, covers: Bool) -> some View {
-        Button {
-            issueCoverLayout = covers
+    private var issueLayoutMenu: some View {
+        Menu {
+            Picker("Issues layout", selection: issueLayout.selection) {
+                ForEach(PanelPunkIssueLayout.allCases) { layout in
+                    Label(layout.rawValue, systemImage: layout.icon).tag(layout)
+                }
+            }
         } label: {
-            Image(systemName: icon)
+            Image(systemName: issueLayout.value.icon)
                 .font(.subheadline.weight(.semibold))
-                .padding(8)
-                .foregroundStyle(issueCoverLayout == covers ? Color.white : canvas.textSecondary)
-                .background(issueCoverLayout == covers ? Color.accentColor : Color.clear, in: Capsule())
+                .frame(minWidth: 42, minHeight: 36)
+                .foregroundStyle(canvas.textPrimary)
+                .background(canvas.surface1, in: Capsule())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
+        .accessibilityLabel("Issues layout")
+        .accessibilityValue(issueLayout.value.rawValue)
     }
 
     private func issueRangeLabel(_ items: [Chapter], start: Int) -> String {
@@ -1080,12 +1084,35 @@ struct MangaDetailView: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.accentColor)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .top), count: [5, 4, 3, 2][min(max(issueSize, 0), 3)]), alignment: .center, spacing: 16) {
-                ForEach(subset) { chapter in
-                    issueCoverCard(chapter)
+            Group {
+                if issueLayout.value == .row {
+                    let width = PanelPunkShelfSize.width(issueSize, base: 115)
+                    ScrollViewReader { reader in
+                        ScrollView(.horizontal) {
+                            LazyHStack(alignment: .top, spacing: 12) {
+                                ForEach(subset) { chapter in
+                                    issueCoverCard(chapter, width: width).id(chapter.id)
+                                }
+                            }.padding(.vertical, 4)
+                        }
+                        .scrollIndicators(.visible)
+                        .onAppear {
+                            if issueRange == nil, let resume = resumeChapter?.id,
+                               subset.contains(where: { $0.id == resume }) {
+                                reader.scrollTo(resume, anchor: .leading)
+                            }
+                        }
+                    }
+                } else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .top),
+                                            count: [5, 4, 3, 2][min(max(issueSize, 0), 3)]),
+                              alignment: .center, spacing: 16) {
+                        ForEach(subset) { chapter in
+                            issueCoverCard(chapter)
+                        }
+                    }.padding(.vertical, 4)
                 }
             }
-            .padding(.vertical, 4)
             .background { PanelPunkCatalogDots() }
             .id(selected)
         }
@@ -1097,12 +1124,12 @@ struct MangaDetailView: View {
         .listRowSeparator(.hidden)
     }
 
-    private func issueCoverCard(_ chapter: Chapter) -> some View {
+    private func issueCoverCard(_ chapter: Chapter, width: CGFloat? = nil) -> some View {
         return Button {
             if canOpenReader { chapterForNav = chapter }
         } label: {
             VStack(spacing: 6) {
-                PanelPunkIssueCover(chapter: chapter, manga: manga, bridge: bridge, width: nil)
+                PanelPunkIssueCover(chapter: chapter, manga: manga, bridge: bridge, width: width)
                     .overlay(alignment: .topTrailing) {
                         if !chapter.isRead {
                             Circle().fill(Color.accentColor).frame(width: 9, height: 9).padding(7)
@@ -1124,7 +1151,8 @@ struct MangaDetailView: View {
                     Text(chapter.name).font(.caption).lineLimit(1)
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(width: width)
+            .frame(maxWidth: width == nil ? .infinity : width)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -1220,12 +1248,7 @@ struct MangaDetailView: View {
             }
             Spacer()
             if !chapters.isEmpty && !isSelectingChapters {
-                HStack(spacing: 2) {
-                    issueLayoutButton("square.grid.2x2", label: "Covers", covers: true)
-                    issueLayoutButton("list.bullet", label: "List", covers: false)
-                }
-                .padding(3)
-                .background(canvas.surface1, in: Capsule())
+                issueLayoutMenu
             }
             if !chapters.isEmpty {
                 Menu {

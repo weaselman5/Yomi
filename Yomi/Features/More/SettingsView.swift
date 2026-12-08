@@ -1064,6 +1064,7 @@ struct PanelPunkHomeSettings: View {
     @AppStorage("ppHeroSize") private var hero = 1
     @AppStorage("ppIssueSize") private var issue = 1
     @AppStorage("ppDetailCoverSize") private var detailCover = 1
+    private var issueLayout = PanelPunkIssueLayoutPreference()
     var body: some View {
         Form {
             ForEach(PanelPunkHomeSection.allCases) { section in
@@ -1072,8 +1073,19 @@ struct PanelPunkHomeSettings: View {
             picker("Publisher logos", $publisherLogo)
             picker("Hero height", $hero)
             picker("Comic detail cover", $detailCover)
+            Picker("Issues layout", selection: issueLayout.selection) {
+                ForEach(PanelPunkIssueLayout.allCases) { layout in
+                    Label(layout.rawValue, systemImage: layout.icon).tag(layout)
+                }
+            }
             picker("Issue covers", $issue)
-            Button("Restore Defaults") { publisherLogo = 1; hero = 1; issue = 1; detailCover = 1 }
+            Button("Restore Defaults") {
+                publisherLogo = 1
+                hero = 1
+                issue = 1
+                detailCover = 1
+                issueLayout.value = .grid
+            }
         }.navigationTitle("Customize Home")
     }
     private func picker(_ title: String, _ value: Binding<Int>) -> some View {
