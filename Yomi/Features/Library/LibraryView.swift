@@ -1,5 +1,6 @@
 import SwiftUI
 import Kingfisher
+import AVFoundation
 
 struct LibraryView: View {
     @State private var viewModel: LibraryViewModel
@@ -2098,6 +2099,14 @@ private struct PanelPunkHomeHubs: View {
                         hub("Completed", color: .orange, items: titles.filter { $0.readingStatus == .completed })
                         Button { appRouter.selectedTab = AppRouter.tabHistory } label: { tile("History", color: .purple, items: []) }.buttonStyle(.plain)
                         Button { appRouter.selectedTab = AppRouter.tabUpdates } label: { tile("Updates", color: .red, items: []) }.buttonStyle(.plain)
+                        NavigationLink { PanelPunkRoulette(titles: titles) } label: {
+                            HStack(spacing: 8) {
+                                Image("OnboardingIcon").resizable().scaledToFit().frame(width: 42, height: 48)
+                                Text("?").font(.system(size: 32, weight: .black)).foregroundStyle(Color(red: 1, green: 0.92, blue: 0.76))
+                                Text("Punk Roulette").font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.6)
+                            }.padding(12).frame(width: PanelPunkShelfSize.width(librarySize, base: 205), height: PanelPunkShelfSize.width(librarySize, base: 105))
+                            .foregroundStyle(.white).background(LinearGradient(colors: [.red, Color(red: 0.55, green: 0.04, blue: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
+                        }.buttonStyle(.plain)
                     }.padding(.leading, 2).padding(.trailing, 12)
                 }
             }
@@ -2153,5 +2162,162 @@ private struct PanelPunkHomeHubs: View {
         }.padding(12).frame(width: PanelPunkShelfSize.width(size ?? librarySize, base: 205), height: PanelPunkShelfSize.width(size ?? librarySize, base: 105))
             .foregroundStyle(.white)
             .background(LinearGradient(colors: [color, color.opacity(0.85), color.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct PanelPunkRoulette: View {
+    let titles: [Manga]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("ppRouletteSound") private var sound = true
+    @State private var spin = UUID()
+    @State private var completedSpin: UUID?
+    @State private var picked: Manga?
+    @State private var lastPick: String?
+    @State private var dealt = Set<String>()
+    @State private var tiles: [Manga] = []
+    @State private var winningTileIndex = 0
+    @State private var wallStarted: Date?
+    @State private var player: AVAudioPlayer?
+    @State private var logoFlash = false
+    private let shuffleDuration: TimeInterval = 2.0
+
+    var body: some View {
+        GeometryReader { geo in
+            if geo.size.width >= 700 {
+                HStack(spacing: 0) {
+                    wall(size: CGSize(width: geo.size.width * 0.60, height: geo.size.height))
+                    panel.frame(width: geo.size.width * 0.40)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    wall(size: CGSize(width: geo.size.width, height: geo.size.height * 0.40))
+                    panel
+                }
+            }
+        }
+        .background(Color(red: 0.07, green: 0.06, blue: 0.08).ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .navigationTitle("Punk Roulette").navigationBarTitleDisplayMode(.inline)
+        .task(id: spin) { if completedSpin != spin { await deal(spin) } }
+        .onDisappear { player?.stop(); player = nil }
+    }
+
+    private var panel: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                Image("PanelPunkWordmark").resizable().scaledToFit().frame(height: 38)
+                    .brightness(logoFlash ? 0.45 : 0)
+                    .shadow(color: .red.opacity(logoFlash ? 1 : 0), radius: 18)
+                    .scaleEffect(logoFlash && !reduceMotion ? 1.07 : 1)
+                Text("PUNK ROULETTE").font(.system(size: 20, weight: .black)).tracking(2)
+                if let picked {
+                    result(picked).transition(reduceMotion ? .identity : .scale(scale: 0.96).combined(with: .opacity))
+                } else if completedSpin == spin {
+                    Text("No unfinished comics available.").foregroundStyle(.secondary)
+                } else {
+                    ProgressView("Shuffling…").padding()
+                }
+            }.padding(20).frame(maxWidth: .infinity)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func wall(size: CGSize) -> some View {
+        let moving = wallStarted != nil && picked == nil && !reduceMotion
+        let width = max(1, size.width / 4.5)
+        let pitch = width * 1.5 + 10
+        let rows = Int(ceil((size.height + size.width * 0.2) / (2 * pitch))) + 1
+        return ZStack {
+            Color.black
+            if !tiles.isEmpty {
+                TimelineView(.animation(paused: !moving)) { timeline in
+                    let progress = wallProgress(at: timeline.date, moving: moving)
+                    ZStack {
+                        ForEach(0..<7, id: \.self) { column in
+                            wallColumn(column, progress: progress, width: width, pitch: pitch, rows: rows, size: size)
+                        }
+                    }.frame(width: size.width, height: size.height).rotationEffect(.degrees(-11))
+                }
+            }
+        }.frame(width: size.width, height: size.height).clipped().accessibilityHidden(true)
+    }
+
+    private func wallColumn(_ column: Int, progress: CGFloat, width: CGFloat, pitch: CGFloat, rows: Int, size: CGSize) -> some View {
+        let travel = (column.isMultiple(of: 2) ? -1 : 1) * (12 + column % 3)
+        let cursor = CGFloat(travel) * progress + (column.isMultiple(of: 2) ? 0.5 : 0)
+        let center = Int(floor(cursor))
+        return ForEach((center - rows)...(center + rows), id: \.self) { row in
+            let index = winningTileIndex + row - travel + (column - 3) * 5
+            let entry = tiles[(index % tiles.count + tiles.count) % tiles.count]
+            let selected = picked != nil && column == 3 && row == travel
+            let muted = picked != nil && !selected
+            CoverImage(url: PanelPunkArtwork.seriesCover(entry) ?? entry.coverURL)
+                .frame(width: width, height: width * 1.5).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .saturation(muted ? 0 : 1).opacity(muted ? 0.56 : 1)
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.red, lineWidth: selected ? 4 : 0) }
+                .position(x: size.width / 2 + CGFloat(column - 3) * (width + 10),
+                          y: size.height / 2 + (CGFloat(row) - cursor) * pitch)
+        }
+    }
+
+    private func wallProgress(at date: Date, moving: Bool) -> CGFloat {
+        guard moving, let wallStarted else { return 1 }
+        let elapsed = CGFloat(min(1, max(0, date.timeIntervalSince(wallStarted) / shuffleDuration)))
+        if elapsed <= 0.60 { return elapsed / 0.60 * 0.75 }
+        let remaining = 1 - (elapsed - 0.60) / 0.40
+        return 1 - 0.25 * remaining * remaining * remaining * remaining
+    }
+
+    private func result(_ manga: Manga) -> some View {
+        VStack(spacing: 12) {
+            CoverImage(url: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
+                .frame(width: 120, height: 180).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+            Text(PanelPunkMetron.displayTitle(manga)).font(.title2.bold()).multilineTextAlignment(.center)
+            Text(PanelPunkMetron.heroMetadata(manga)).font(.subheadline).foregroundStyle(.secondary)
+            Text(PanelPunkMetron.heroCredits(manga)).font(.caption).foregroundStyle(.secondary)
+            Text(Notation.plainText(PanelPunkArtwork.summary(manga) ?? manga.summary ?? "")).font(.subheadline).lineLimit(5)
+            HStack {
+                NavigationLink { MangaDetailView(manga: manga, readOnArrival: true) } label: { Label("Read", systemImage: "book") }.buttonStyle(.borderedProminent).tint(.red)
+                NavigationLink { MangaDetailView(manga: manga) } label: { Text("Details") }.buttonStyle(.bordered)
+            }
+            Button { player?.stop(); picked = nil; wallStarted = nil; logoFlash = false; spin = UUID() } label: {
+                Label("Try Again", systemImage: "shuffle").frame(maxWidth: .infinity)
+            }.buttonStyle(.borderedProminent).tint(.red)
+        }
+    }
+
+    @MainActor private func deal(_ current: UUID) async {
+        var seen = Set<String>()
+        let candidates = titles.filter { $0.readingStatus != .completed && seen.insert(PanelPunkMetron.key($0)).inserted }
+        let fresh = candidates.filter { !dealt.contains(PanelPunkMetron.key($0)) }
+        let alternatives = candidates.filter { PanelPunkMetron.key($0) != lastPick }
+        guard let winner = fresh.randomElement() ?? alternatives.randomElement() ?? candidates.first else {
+            completedSpin = current; return
+        }
+        var entries = Array(candidates.filter { $0.id != winner.id }.shuffled().prefix(17))
+        winningTileIndex = Int.random(in: 0...entries.count)
+        entries.insert(winner, at: winningTileIndex)
+        tiles = entries
+        player?.stop(); player = nil
+        if sound, let url = Bundle.main.url(forResource: "11 Punck", withExtension: "wav"),
+           let audio = try? AVAudioPlayer(contentsOf: url) {
+            audio.prepareToPlay(); player = audio
+        }
+        wallStarted = Date()
+        player?.play()
+        let preload = Task {
+            if let url = PanelPunkArtwork.seriesCover(winner) ?? winner.coverURL {
+                _ = try? await KingfisherManager.shared.retrieveImage(with: url)
+            }
+        }
+        defer { preload.cancel() }
+        try? await Task.sleep(for: .seconds(shuffleDuration))
+        guard !Task.isCancelled, spin == current else { return }
+        lastPick = PanelPunkMetron.key(winner); dealt.insert(PanelPunkMetron.key(winner))
+        completedSpin = current
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { picked = winner; logoFlash = true }
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled, spin == current else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { logoFlash = false }
     }
 }

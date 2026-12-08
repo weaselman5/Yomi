@@ -118,7 +118,10 @@ struct MangaDetailView: View {
     @Environment(\.yomiCanvas) private var canvas
     @Environment(\.dismiss) private var dismiss
 
-    init(manga: Manga) {
+    private let readOnArrival: Bool
+    @State private var didAutoRead = false
+    init(manga: Manga, readOnArrival: Bool = false) {
+        self.readOnArrival = readOnArrival
         _manga = State(initialValue: manga)
         let prefs = ChapterListPrefs.load(titleId: manga.id, defaultDescending: true)
         _chaptersDescending = State(initialValue: prefs.descending)
@@ -415,6 +418,10 @@ struct MangaDetailView: View {
         .task {
             await adoptSavedState()
             await loadChaptersPassingCloudflare()
+            if readOnArrival && !didAutoRead && canOpenReader, let chapter = resumeChapter {
+                didAutoRead = true
+                chapterForNav = chapter
+            }
             if manga.inLibrary && !SourceStatus.isInstalled(manga) && !recoveryOffered && !Task.isCancelled {
                 recoveryOffered = true
                 showRecovery = true

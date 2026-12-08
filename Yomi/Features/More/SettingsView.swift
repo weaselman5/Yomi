@@ -35,6 +35,7 @@ private enum ConnectionTestStatus: Equatable {
 /// native controls, no cards or separators. Regrouped by what each setting is about — the old "Library" card
 /// mixed grid, tabs, downloads and background refresh. The duplicate About card is gone (More → About has it).
 struct SettingsView: View {
+    @AppStorage("ppRouletteSound") private var rouletteSound = true
     @State private var settings = AppSettings.shared
     @State private var notifications = NotificationManager.shared
     @State private var libraryCategories: [Category] = []
@@ -80,6 +81,7 @@ struct SettingsView: View {
                     Text("More").tag(AppRouter.tabMore)
                 }
                 NavigationLink("Customize Home") { PanelPunkHomeSettings() }
+                Toggle("Punk Roulette sound", isOn: $rouletteSound)
                 NavigationLink("Customize tabs") { CustomizeTabsView() }
             } header: { CalmSectionHeader("Library") }
 
