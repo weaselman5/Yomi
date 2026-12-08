@@ -18,6 +18,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var issueCount: Int? = nil
     var sources: [Manga] = []
     var screenAdaptations: [PanelPunkScreenAdaptation]? = nil
+    var eisnerAwards: [PanelPunkEisnerAward]? = nil
 
     var searchTitle: String { seriesTitle ?? title }
     var displayTitle: String {

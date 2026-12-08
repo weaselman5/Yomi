@@ -2239,6 +2239,11 @@ private struct PanelPunkHomeHubs: View {
             Button { appRouter.selectedTab = AppRouter.tabBrowse } label: {
                 tile(name, size: size, color: .blue, items: [])
             }.buttonStyle(.plain)
+        } else if name == PanelPunkEisners.title {
+            NavigationLink { PanelPunkEisnersView() } label: {
+                tile(name, size: size, color: .brown, items: [], icon: "trophy",
+                     covers: Array(PanelPunkEisners.comics.compactMap(\.cover).prefix(3)))
+            }.buttonStyle(.plain)
         } else if name == PanelPunkAdaptations.title {
             NavigationLink { PanelPunkAdaptationsView() } label: {
                 tile(name, size: size, color: .indigo, items: [], icon: "film",
