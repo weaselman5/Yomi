@@ -23,7 +23,7 @@ struct LibraryView: View {
     private var integratedAmbient: some View {
         let hero = ambientHeroHeight
         let sharpHeight = hero + ambientResumeHeight
-        let total = sharpHeight + 350
+        let total = sharpHeight + 850
         return GeometryReader { geo in
             ZStack(alignment: .topTrailing) {
                 if let image = spotlightAmbient {
@@ -57,8 +57,9 @@ struct LibraryView: View {
                     .clipped()
                     .mask(LinearGradient(stops: [
                         .init(color: .white, location: 0),
-                        .init(color: .white, location: min(0.75, (hero + 90) / total)),
-                        .init(color: .white.opacity(0.55), location: 0.78),
+                        .init(color: .white, location: min(0.65, (sharpHeight + 40) / total)),
+                        .init(color: .white.opacity(0.72), location: 0.68),
+                        .init(color: .white.opacity(0.28), location: 0.88),
                         .init(color: .clear, location: 1)
                     ], startPoint: .top, endPoint: .bottom))
                     .id(ObjectIdentifier(image))
@@ -2119,8 +2120,10 @@ private struct PanelPunkSpotlight: View {
                         }
                     }.padding(.top, 8)
                 }.padding(.horizontal, 24).padding(.top, 40).frame(maxWidth: 380, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in interacting = true }.onEnded { _ in interacting = false })
-            }.frame(height: PanelPunkShelfSize.width(heroSize, base: 390)).foregroundStyle(.white)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: PanelPunkShelfSize.width(heroSize, base: 390)).foregroundStyle(.white)
                 .overlay(alignment: .top) {
                     HStack(spacing: 18) {
                         HStack(spacing: 8) { Image("OnboardingIcon").resizable().scaledToFit().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 5)); HStack(spacing: 0) { Text("PANEL").foregroundStyle(.white); Text("PUNK").foregroundStyle(.red) }.font(.system(size: 23, weight: .black, design: .default)) }
@@ -2128,7 +2131,11 @@ private struct PanelPunkSpotlight: View {
                         Button { appRouter.selectedTab = AppRouter.tabBrowse } label: { Image(systemName: "magnifyingglass") }
                         Button { appRouter.selectedTab = AppRouter.tabUpdates } label: { Image(systemName: "arrow.clockwise") }
                         Button { appRouter.selectedTab = AppRouter.tabMore } label: { Image(systemName: "gearshape") }
-                    }.font(.title3.weight(.semibold)).foregroundStyle(.white).buttonStyle(.plain).padding(16).background(alignment: .top) { Color.black.opacity(0.2) }
+                    }.font(.title3.weight(.semibold)).foregroundStyle(.white).buttonStyle(.plain).padding(16)
+                        .frame(maxWidth: .infinity)
+                        .background(alignment: .top) {
+                            if resumeBackground != "Integrated" { Color.black.opacity(0.2) }
+                        }
                 }
                 .clipped()
                 .background {
