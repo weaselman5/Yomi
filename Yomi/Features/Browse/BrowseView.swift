@@ -820,7 +820,7 @@ private struct SearchScreen: View {
 
 // MARK: - GlobalSearchView
 
-private struct GlobalSearchView: View {
+struct GlobalSearchView: View {
     @State private var extensionManager = ExtensionManager.shared
     @State private var searchQuery: String
     @State private var isSearchPresented = true

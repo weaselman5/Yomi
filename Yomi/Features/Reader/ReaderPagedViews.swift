@@ -12,6 +12,7 @@ struct MangaReaderView: View {
     @Binding var currentPage: Int
     @Binding var showOverlay: Bool
     var isRTL: Bool = true
+    var onPageTurn: () -> Void = {}
 
     @State private var settings = AppSettings.shared
     @State private var viewportIsLandscape = false
@@ -49,14 +50,19 @@ struct MangaReaderView: View {
     private var spreadSelection: Binding<Int> {
         Binding(
             get: { spreadStart(for: currentPage) },
-            set: { currentPage = $0 }
+            set: { page in
+                guard page != spreadStart(for: currentPage) else { return }
+                onPageTurn()
+                currentPage = page
+            }
         )
     }
 
     var body: some View {
         ZStack {
             if pageCurl {
-                ComicCurlPager(groups: spreadGroups, selection: spreadSelection, rtl: isRTL, zoomed: isZoomed) { group in
+                ComicCurlPager(groups: spreadGroups, selection: $currentPage, selectedSpread: spreadStart(for: currentPage),
+                               rtl: isRTL, zoomed: isZoomed, onPageTurn: onPageTurn) { group in
                     AnyView(spreadContent(group))
                 }
                 .ignoresSafeArea()
@@ -116,7 +122,8 @@ struct MangaReaderView: View {
         guard let idx = groups.firstIndex(where: { $0.first == spreadStart(for: currentPage) }) else { return }
         let targetIdx = forward ? min(idx + 1, groups.count - 1) : max(idx - 1, 0)
         let next = groups[targetIdx].first!
-        if next != currentPage {
+        if targetIdx != idx {
+            onPageTurn()
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             withMotion(.easeInOut(duration: 0.3)) { currentPage = next }   // slide, like novel Pages mode
         }
@@ -280,13 +287,18 @@ struct VerticalPagedReaderView: View {
     let pages: [String]
     @Binding var currentPage: Int
     @Binding var showOverlay: Bool
+    var onPageTurn: () -> Void = {}
     @State private var isZoomed = false
     @State private var settings = AppSettings.shared
     @State private var viewSize: CGSize = .zero
 
     var body: some View {
         GeometryReader { geo in
-            TabView(selection: $currentPage) {
+            TabView(selection: Binding(get: { currentPage }, set: { page in
+                guard page != currentPage else { return }
+                onPageTurn()
+                currentPage = page
+            })) {
                 ForEach(Array(pages.enumerated()), id: \.offset) { index, url in
                     MangaPageView(url: url, isZoomed: $isZoomed)
                         .readerPageMenu(url: url)
@@ -319,6 +331,7 @@ struct VerticalPagedReaderView: View {
     private func step(_ delta: Int) {
         let target = min(max(currentPage + delta, 0), pages.count - 1)
         guard target != currentPage else { return }
+        onPageTurn()
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         withMotion(.easeInOut(duration: 0.3)) { currentPage = target }
     }
@@ -330,6 +343,7 @@ struct GuidedComicReader: View {
     let pages: [String]
     @Binding var currentPage: Int
     @Binding var showOverlay: Bool
+    var onPageTurn: () -> Void = {}
     @State private var panels: [CGRect] = []
     @State private var panel = 0
     @State private var aspect: CGFloat = 1
@@ -383,6 +397,7 @@ struct GuidedComicReader: View {
                         backward = false
                         displayedImage = image
                         if crossing {
+                            onPageTurn()
                             ready = true
                             withAnimation(.easeInOut(duration: 0.38), completionCriteria: .logicallyComplete) {
                                 transitionOffset = 0
@@ -525,8 +540,10 @@ struct GuidedComicReader: View {
 private struct ComicCurlPager: UIViewControllerRepresentable {
     let groups: [[Int]]
     @Binding var selection: Int
+    let selectedSpread: Int
     let rtl: Bool
     let zoomed: Bool
+    let onPageTurn: () -> Void
     let content: ([Int]) -> AnyView
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -537,7 +554,7 @@ private struct ComicCurlPager: UIViewControllerRepresentable {
         controller.isDoubleSided = false
         controller.dataSource = context.coordinator
         controller.delegate = context.coordinator
-        if let page = context.coordinator.page(selection) {
+        if let page = context.coordinator.page(selectedSpread) {
             controller.setViewControllers([page], direction: .forward, animated: false)
         }
         return controller
@@ -548,13 +565,13 @@ private struct ComicCurlPager: UIViewControllerRepresentable {
         for gesture in controller.gestureRecognizers { gesture.isEnabled = !zoomed }
         guard !c.transitioning else { return }
         let old = (controller.viewControllers?.first as? Leaf)?.index
-        if old == selection, let leaf = controller.viewControllers?.first as? Leaf,
-           let group = groups.first(where: { $0.first == selection }) {
+        if old == selectedSpread, let leaf = controller.viewControllers?.first as? Leaf,
+           let group = groups.first(where: { $0.first == selectedSpread }) {
             leaf.rootView = content(group)
             return
         }
-        guard let page = c.page(selection) else { return }
-        let forward = (selection > (old ?? selection)) != rtl
+        guard let page = c.page(selectedSpread) else { return }
+        let forward = (selectedSpread > (old ?? selectedSpread)) != rtl
         c.transitioning = true
         controller.setViewControllers([page], direction: forward ? .forward : .reverse, animated: old != nil) { _ in
             c.transitioning = false
@@ -572,6 +589,8 @@ private struct ComicCurlPager: UIViewControllerRepresentable {
     final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
         var parent: ComicCurlPager
         var transitioning = false
+        private var interactiveTurn: UUID?
+        private var sounded = false
         init(_ parent: ComicCurlPager) { self.parent = parent }
         func page(_ index: Int) -> Leaf? {
             guard let group = parent.groups.first(where: { $0.first == index }) else { return nil }
@@ -592,12 +611,23 @@ private struct ComicCurlPager: UIViewControllerRepresentable {
         }
         func pageViewController(_ pageViewController: UIPageViewController, willTransitionTo pendingViewControllers: [UIViewController]) {
             transitioning = true
+            sounded = false
+            let turn = UUID()
+            interactiveTurn = turn
+            pageViewController.transitionCoordinator?.notifyWhenInteractionChanges { [weak self] context in
+                guard let self, interactiveTurn == turn, !context.isCancelled, !sounded else { return }
+                sounded = true
+                parent.onPageTurn()
+            }
         }
         func pageViewController(_ pageViewController: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
             transitioning = false
+            interactiveTurn = nil
             if completed, let leaf = pageViewController.viewControllers?.first as? Leaf {
+                if !sounded { parent.onPageTurn() }
                 parent.selection = leaf.index
             }
+            sounded = false
         }
     }
 }

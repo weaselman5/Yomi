@@ -22,8 +22,37 @@ func consistent(_ db: DatabaseQueue) throws -> (integrity: [String], fk: Int) {
 let migrator = DatabaseManager.makeMigrator()
 let names = migrator.migrations
 check("migration ids are unique", Set(names).count == names.count, "\(names)")
-check("migration ids are ordered by version", names.first == "v1_initial" && names.last?.hasPrefix("v34") == true,
+check("migration ids are ordered by version", names.first == "v1_initial" && names.last == "v36_panelpunk_favorite",
       "\(names.first ?? "") … \(names.last ?? "")")
+
+// Build #90 titles retain their library, reading, and list state when favorites is added.
+do {
+    let db = try DatabaseQueue()
+    try migrator.migrate(db, upTo: "v35_panelpunk_library_added")
+    try db.write { db in
+        try db.execute(sql: """
+            INSERT INTO manga (id, path, sourceId, title, inLibrary, readingStatus)
+            VALUES ('favorite-test', '/favorite', 'source', 'Favorite Test', 1, 'reading')
+            """)
+        try db.execute(sql: "INSERT INTO category (id, name, sort) VALUES ('custom', 'Custom', 0)")
+        try db.execute(sql: "INSERT INTO manga_category (mangaId, categoryId) VALUES ('favorite-test', 'custom')")
+    }
+    try migrator.migrate(db)
+    let original = try db.read { try Row.fetchOne($0, sql: "SELECT * FROM manga WHERE id = 'favorite-test'") }
+    let defaultFavorite: Bool? = original?["panelPunkFavorite"]
+    check("favorite: existing titles start unset", defaultFavorite == nil)
+    try db.write { db in
+        try db.execute(sql: "UPDATE manga SET panelPunkFavorite = 1 WHERE id = 'favorite-test'")
+        try db.execute(sql: "UPDATE manga SET inLibrary = 0 WHERE id = 'favorite-test'")
+    }
+    try db.read { db in
+        let row = try Row.fetchOne(db, sql: "SELECT * FROM manga WHERE id = 'favorite-test'")
+        check("favorite: retained after library removal", row?["panelPunkFavorite"] as Bool? == true)
+        check("favorite: reading status preserved", row?["readingStatus"] as String? == "reading")
+        let membership = try String.fetchOne(db, sql: "SELECT categoryId FROM manga_category WHERE mangaId = 'favorite-test'")
+        check("favorite: custom membership preserved", membership == "custom")
+    }
+} catch { check("favorite migration ran", false, "\(error)") }
 
 // MARK: 1. Fresh install
 

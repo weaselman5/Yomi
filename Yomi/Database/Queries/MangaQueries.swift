@@ -91,6 +91,30 @@ enum MangaQueries {
         }
     }
 
+    nonisolated static func favorite(id: String) throws -> Bool? {
+        try appDatabase.read { db in
+            try Bool.fetchOne(db, sql: "SELECT panelPunkFavorite FROM manga WHERE id = ?", arguments: [id])
+        }
+    }
+
+    nonisolated static func favorites(in db: Database) throws -> [Manga] {
+        try Manga.filter(Column("panelPunkFavorite") == true).order(Column("title").asc).fetchAll(db)
+    }
+
+    @discardableResult
+    nonisolated static func toggleFavorite(_ manga: Manga) throws -> Bool {
+        let favorite = try appDatabase.write { db in
+            try manga.insert(db, onConflict: .ignore)
+            let previous = try Bool.fetchOne(db, sql: "SELECT panelPunkFavorite FROM manga WHERE id = ?",
+                                             arguments: [manga.id]) ?? false
+            try db.execute(sql: "UPDATE manga SET panelPunkFavorite = ? WHERE id = ?",
+                           arguments: [!previous, manga.id])
+            return !previous
+        }
+        markCloudDirty(.manga, key: manga.id)
+        return favorite
+    }
+
     // MARK: - Write
 
     /// Toggles inLibrary, sets lastUpdatedAt to now and returns the row as saved. Writes only those two columns:

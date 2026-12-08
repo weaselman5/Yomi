@@ -1,0 +1,132 @@
+import SwiftUI
+
+enum PanelPunkHomeSection: String, CaseIterable, Identifiable {
+    case rows = "Home Rows"
+    case discover = "Discover Cards"
+    case library = "My Library Cards"
+    case detail = "Comic Details"
+
+    var id: String { rawValue }
+
+    var defaults: [String] {
+        switch self {
+        case .rows: ["Resume", "Recently Added", "Daily Picks", "My Library", "Discover", "Watchlist", "New Releases", "Popular", "Essentials", "Story Arcs", "Creator Spotlight"]
+        case .discover: ["Sources", "Decades", "Collections", "Publishers", "Writers", "Artists", "Genres", "Characters", "Teams", "Locations", "Imprints"]
+        case .library: ["All Comics", "Reading", "Completed", "History", "New Issues", "Punk Roulette", "My Favorites"]
+        case .detail: ["You May Also Like"]
+        }
+    }
+
+    func legacySizeKey(_ item: String) -> String? {
+        guard self == .rows else { return nil }
+        switch item {
+        case "Resume": return "ppResumeSize"
+        case "Recently Added": return "ppRecentSize"
+        case "Daily Picks": return "ppShuffleSize"
+        case "My Library": return "ppLibrarySize"
+        case "Discover": return "ppDiscoverSize"
+        default: return nil
+        }
+    }
+}
+
+struct PanelPunkLayoutItem: Codable, Identifiable {
+    let id: String
+    var visible = true
+    var size: Int?
+}
+
+struct PanelPunkHomeLayout: RawRepresentable {
+    static let key = "ppHomeLayout"
+    private var sections: [String: [PanelPunkLayoutItem]] = [:]
+
+    init() {}
+    init?(rawValue: String) {
+        if !rawValue.isEmpty {
+            guard let decoded = try? JSONDecoder().decode([String: [PanelPunkLayoutItem]].self, from: Data(rawValue.utf8)) else { return nil }
+            sections = decoded
+        }
+    }
+
+    var rawValue: String {
+        guard let data = try? JSONEncoder().encode(sections) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    subscript(section: PanelPunkHomeSection) -> [PanelPunkLayoutItem] {
+        get {
+            var seen = Set<String>()
+            let stored = (sections[section.rawValue] ?? []).filter { section.defaults.contains($0.id) && seen.insert($0.id).inserted }
+            return stored + section.defaults.filter { !seen.contains($0) }.map { PanelPunkLayoutItem(id: $0) }
+        }
+        set { sections[section.rawValue] = newValue }
+    }
+
+    func size(_ item: PanelPunkLayoutItem, in section: PanelPunkHomeSection, fallback: Int = 1) -> Int {
+        if let size = item.size { return size }
+        if let key = section.legacySizeKey(item.id) { return UserDefaults.standard.object(forKey: key) as? Int ?? fallback }
+        return fallback
+    }
+
+    mutating func restore(_ section: PanelPunkHomeSection) {
+        sections[section.rawValue] = nil
+        for item in section.defaults {
+            if let key = section.legacySizeKey(item) { UserDefaults.standard.removeObject(forKey: key) }
+        }
+    }
+}
+
+struct PanelPunkLayoutEditor: View {
+    let section: PanelPunkHomeSection
+    @AppStorage(PanelPunkHomeLayout.key) private var layout = PanelPunkHomeLayout()
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(layout[section]) { item in
+                    VStack(alignment: .leading) {
+                        Toggle(item.id, isOn: binding(item, \.visible, default: true))
+                        Picker("Size", selection: sizeBinding(item)) {
+                            Text("Compact").tag(0)
+                            Text("Standard").tag(1)
+                            Text("Large").tag(2)
+                            if layout.size(item, in: section) == 3 { Text("Extra Large").tag(3) }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                }
+                .onMove { source, target in
+                    var items = layout[section]
+                    items.move(fromOffsets: source, toOffset: target)
+                    layout[section] = items
+                }
+            }
+            Button("Restore Defaults") { layout.restore(section) }
+        }
+        .navigationTitle(section.rawValue)
+        .toolbar { if section != .detail { EditButton() } }
+    }
+
+    private func binding<T>(_ item: PanelPunkLayoutItem, _ key: WritableKeyPath<PanelPunkLayoutItem, T>, default fallback: T) -> Binding<T> {
+        Binding {
+            layout[section].first { $0.id == item.id }?[keyPath: key] ?? fallback
+        } set: { value in
+            update(item) { $0[keyPath: key] = value }
+        }
+    }
+
+    private func sizeBinding(_ item: PanelPunkLayoutItem) -> Binding<Int> {
+        Binding {
+            layout.size(layout[section].first { $0.id == item.id } ?? item, in: section)
+        } set: { value in
+            update(item) { $0.size = value }
+        }
+    }
+
+    private func update(_ item: PanelPunkLayoutItem, change: (inout PanelPunkLayoutItem) -> Void) {
+        var items = layout[section]
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        change(&items[index])
+        layout[section] = items
+    }
+}

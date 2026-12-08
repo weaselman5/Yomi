@@ -159,7 +159,7 @@ struct ChapterReaderView: View {
                     .padding()
             } else if !pages.isEmpty {
                 if guidedView {
-                    GuidedComicReader(pages: pages, currentPage: $currentPage, showOverlay: $showOverlay)
+                    GuidedComicReader(pages: pages, currentPage: $currentPage, showOverlay: $showOverlay, onPageTurn: playPageTurn)
                 } else {
                 switch readerMode {
                 case .horizontalRTL:
@@ -167,14 +167,16 @@ struct ChapterReaderView: View {
                         pages: pages,
                         currentPage: $currentPage,
                         showOverlay: $showOverlay,
-                        isRTL: true
+                        isRTL: true,
+                        onPageTurn: playPageTurn
                     )
                 case .horizontalLTR:
                     MangaReaderView(
                         pages: pages,
                         currentPage: $currentPage,
                         showOverlay: $showOverlay,
-                        isRTL: false
+                        isRTL: false,
+                        onPageTurn: playPageTurn
                     )
                 case .verticalScroll:
                     WebtoonReaderView(
@@ -193,7 +195,8 @@ struct ChapterReaderView: View {
                     VerticalPagedReaderView(
                         pages: pages,
                         currentPage: $currentPage,
-                        showOverlay: $showOverlay
+                        showOverlay: $showOverlay,
+                        onPageTurn: playPageTurn
                     )
                 case .continuousRTL:
                     ContinuousHorizontalReaderView(
@@ -286,6 +289,10 @@ struct ChapterReaderView: View {
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = settings.keepScreenOn
             sessionStart = Date()
+            preparePageTurn()
+        }
+        .onChange(of: pageTurnSound) { _, enabled in
+            if enabled { preparePageTurn() }
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
@@ -368,12 +375,7 @@ struct ChapterReaderView: View {
             }
         }
         .onChange(of: nextPreload?.pages ?? []) { prefetchAhead() }
-        .onChange(of: currentPage) { oldPage, newPage in
-            if pageTurnSound && !guidedView && !isContinuousReaderMode && !isLoading && !isScrubbing && abs(newPage - oldPage) == 1 {
-                if pageTurnPlayer == nil { pageTurnPlayer = try? AVAudioPlayer(data: Self.pageTurnAudio()) }
-                pageTurnPlayer?.currentTime = 0
-                pageTurnPlayer?.play()
-            }
+        .onChange(of: currentPage) { _, newPage in
             prefetchAhead()
             if pages.count > 0 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             // #264: the banner is the paged modes' Next button, so it waits for the last page. Continuous modes
@@ -1042,6 +1044,18 @@ struct ChapterReaderView: View {
 }
 
 private extension ChapterReaderView {
+    private func preparePageTurn() {
+        guard pageTurnSound, pageTurnPlayer == nil else { return }
+        pageTurnPlayer = try? AVAudioPlayer(data: Self.pageTurnAudio())
+        pageTurnPlayer?.prepareToPlay()
+    }
+
+    private func playPageTurn() {
+        guard pageTurnSound, !isLoading, !isScrubbing else { return }
+        pageTurnPlayer?.currentTime = 0
+        pageTurnPlayer?.play()
+    }
+
     // Short synthesized paper rustle, no network or external audio asset.
     static func pageTurnAudio() -> Data {
         let rate = 22050

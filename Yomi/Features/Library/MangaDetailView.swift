@@ -39,6 +39,7 @@ struct MangaDetailView: View {
 
     // Feature 2 — Chapter pagination + filter
     @AppStorage("ppIssueSize") private var issueSize = 1
+    @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
     @AppStorage("ppIssueCoverLayout") private var issueCoverLayout = true
     @State private var issueRange: Int? = nil
     @State private var displayedChapterCount: Int = 50
@@ -282,6 +283,8 @@ struct MangaDetailView: View {
 
     @State private var showPanelPunkActions = false
     @State private var showPanelPunkLinks = false
+    @State private var confirmLibraryRemoval = false
+    @State private var recommendations: [PanelPunkExternalComic] = []
 
     var body: some View {
         List {
@@ -290,6 +293,15 @@ struct MangaDetailView: View {
             notesSection
             sourceMissingSection
             chaptersSection
+            if let shelf = homeLayout[.detail].first, shelf.visible {
+                PanelPunkRelatedShelf(comics: recommendations, size: homeLayout.size(shelf, in: .detail))
+            }
+        }
+        .task(id: homeLayout[.detail].first?.visible == true ? manga.id : "") {
+            guard homeLayout[.detail].first?.visible == true else { return }
+            if let related = try? await PanelPunkDiscovery.recommended(manga), !Task.isCancelled {
+                recommendations = related
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -379,6 +391,12 @@ struct MangaDetailView: View {
         }
         .navigationDestination(isPresented: $showDuplicate) {
             if let duplicateToOpen { MangaDetailView(manga: duplicateToOpen) }
+        }
+        .confirmationDialog("Remove from Library?", isPresented: $confirmLibraryRemoval, titleVisibility: .visible) {
+            Button("Remove from Library", role: .destructive) { Task { await toggleLibrary() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your reading history will be kept.")
         }
         .confirmationDialog("Already in your library?", isPresented: $showDuplicateDialog, titleVisibility: .visible) {
             ForEach(duplicates, id: \.manga.id) { entry in
@@ -554,7 +572,7 @@ struct MangaDetailView: View {
             Button {
                 Task { await heartTapped() }
             } label: {
-                Image(systemName: manga.inLibrary ? "heart.fill" : "heart")
+                Image(systemName: manga.inLibrary ? "books.vertical.fill" : "plus")
                     .accessibilityLabel(manga.inLibrary ? Text("Remove from Library") : Text("Add to Library"))
                     .foregroundStyle(manga.inLibrary ? Color.accentColor : .primary)
             }
@@ -679,6 +697,8 @@ struct MangaDetailView: View {
                         if !credits.isEmpty {
                             Text(credits).font(.footnote).foregroundStyle(.white.opacity(0.85))
                         }
+                        Label(SourceStatus.sourceName(manga.sourceId), systemImage: "books.vertical")
+                            .font(.footnote).foregroundStyle(.white.opacity(0.85))
                         if !metaLine.isEmpty {
                             Text(metaLine).font(.footnote).foregroundStyle(.white.opacity(0.85))
                         }
@@ -712,6 +732,7 @@ struct MangaDetailView: View {
 
                     // Local files are already on the phone (S148).
                     if !manga.isLocal { downloadMenu }
+                    PanelPunkFavoriteButton(manga: manga)
                 }
                 .padding(.top, 20)
             }
@@ -775,24 +796,8 @@ struct MangaDetailView: View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
                 if let rawSummary = PanelPunkArtwork.summary(manga) ?? manga.summary, !rawSummary.isEmpty {
-                    let summary = Notation.plainText(rawSummary
-                        .replacingOccurrences(of: #"(?i)</p\s*>|<br\s*/?>"#, with: "\n", options: .regularExpression))
-                    let paragraphs = summary.components(separatedBy: .newlines)
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                    if !paragraphs.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            PanelPunkCaptionHeader(title: "Synopsis", icon: "text.bubble")
-                            ForEach(Array(paragraphs.enumerated()), id: \.offset) { entry in
-                                Text(entry.element)
-                                    .font(.subheadline)
-                                    .foregroundStyle(canvas.textPrimary)
-                                    .lineSpacing(4)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .textSelection(.enabled)
-                            }
-                        }
-                    }
+                    PanelPunkCaptionHeader(title: "Synopsis", icon: "text.bubble")
+                    PanelPunkSynopsis(rawSummary)
                 }
                 if !manga.genres.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -1503,9 +1508,11 @@ struct MangaDetailView: View {
 
     // MARK: - Toggle Library
 
-    /// Adding checks the library for the same work first (E15); removing goes straight through.
+    /// Adding checks for duplicate titles; removing keeps the saved reading state.
     private func heartTapped() async {
-        if !manga.inLibrary {
+        if manga.inLibrary {
+            confirmLibraryRemoval = true
+        } else {
             let snapshot = manga
             // Safe Mode hides 18+ titles here too: the dialog would otherwise name and open them (#233).
             let safe = SafeMode.filter
@@ -1517,8 +1524,8 @@ struct MangaDetailView: View {
                 showDuplicateDialog = true
                 return
             }
+            await toggleLibrary()
         }
-        await toggleLibrary()
     }
 
     private func toggleLibrary() async {
@@ -1528,6 +1535,7 @@ struct MangaDetailView: View {
                 try MangaQueries.toggleLibrary(manga: snapshot)
             }.value
             manga = updated
+            NotificationCenter.default.post(name: .panelPunkLibraryChanged, object: nil)
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             // Request notification permission on first library save
             if manga.inLibrary && !AppSettings.shared.hasRequestedNotifications {

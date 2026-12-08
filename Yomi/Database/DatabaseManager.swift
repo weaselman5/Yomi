@@ -548,6 +548,9 @@ final class DatabaseManager {
                 END
                 """)
         }
+        migrator.registerMigration("v36_panelpunk_favorite") { db in
+            try db.alter(table: "manga") { $0.add(column: "panelPunkFavorite", .boolean) }
+        }
         return migrator
     }
 

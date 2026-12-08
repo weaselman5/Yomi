@@ -10,14 +10,13 @@ struct MangaCoverCell: View {
     var onLongPress: (() -> Void)? = nil
     var onSelect: (() -> Void)? = nil
     var onReadingStatusChange: ((ReadingStatus) -> Void)? = nil
-    var onRemoveFromLibrary: (() -> Void)? = nil
+    var categoryID: String? = nil
     @Environment(\.yomiCanvas) private var canvas
     @State private var unreadCount: Int = 0
     @State private var downloadedCount: Int = 0
     @State private var sourceName: String? = nil
     @State private var sourceMissing = false
     @State private var dbInLibrary: Bool = false
-    @State private var currentReadingStatus: ReadingStatus = .none
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -37,36 +36,8 @@ struct MangaCoverCell: View {
                     .onTapGesture { onSelect?() }
             }
         }
-        .contextMenu {
-            if !isSelecting {
-                Button {
-                    onLongPress?()
-                } label: {
-                    Label("Select", systemImage: "checkmark.circle")
-                }
-                Menu {
-                    ForEach(ReadingStatus.allCases) { status in
-                        Button {
-                            onReadingStatusChange?(status)
-                            currentReadingStatus = status
-                        } label: {
-                            Label(status.label, systemImage: status.systemImage)
-                            if currentReadingStatus == status {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                } label: {
-                    Label("Reading Status", systemImage: "bookmark")
-                }
-                Divider()
-                Button(role: .destructive) {
-                    onRemoveFromLibrary?()
-                } label: {
-                    Label("Remove from Library", systemImage: "trash")
-                }
-            }
-        }
+        .modifier(PanelPunkComicMenu(manga: manga, available: !isSelecting, categoryID: categoryID,
+                                    select: onLongPress, changeReadingStatus: onReadingStatusChange))
         .overlay(alignment: .topLeading) {
             if isSelecting {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -95,7 +66,6 @@ struct MangaCoverCell: View {
             unreadCount            = u
             downloadedCount        = d
             dbInLibrary            = fetched?.inLibrary ?? false
-            currentReadingStatus   = fetched?.readingStatus ?? manga.readingStatus
             sourceName = ExtensionManager.shared.installed.first(where: { $0.id == manga.sourceId })?.name
             sourceMissing = !SourceStatus.isInstalled(manga)
         }

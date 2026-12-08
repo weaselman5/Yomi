@@ -97,8 +97,14 @@ enum MigrationService {
             target.readingSeconds = max(target.readingSeconds, oldManga.readingSeconds)
             let originalAdded = try Double.fetchOne(db, sql: "SELECT MIN(libraryAddedAt) FROM manga WHERE id IN (?, ?) AND inLibrary = 1", arguments: [oldManga.id, newManga.id])
             try target.save(db)
-            if !options.keepOld, let originalAdded {
-                try db.execute(sql: "UPDATE manga SET libraryAddedAt = ? WHERE id = ?", arguments: [originalAdded, newManga.id])
+            if !options.keepOld {
+                if let originalAdded {
+                    try db.execute(sql: "UPDATE manga SET libraryAddedAt = ? WHERE id = ?", arguments: [originalAdded, newManga.id])
+                }
+                if try Bool.fetchOne(db, sql: "SELECT panelPunkFavorite FROM manga WHERE id = ?", arguments: [oldManga.id]) == true {
+                    try db.execute(sql: "UPDATE manga SET panelPunkFavorite = 1 WHERE id = ?", arguments: [newManga.id])
+                    try db.execute(sql: "UPDATE manga SET panelPunkFavorite = 0 WHERE id = ?", arguments: [oldManga.id])
+                }
             }
 
             for chapter in newChapters { try chapter.insert(db, onConflict: .ignore) }

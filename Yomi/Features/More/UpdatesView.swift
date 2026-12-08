@@ -687,7 +687,7 @@ struct UpdatesView: View {
                 .refreshable { await runRefresh() }
             }
         }
-        .navigationTitle("Updates")
+        .navigationTitle("New Issues")
         .overlay(alignment: .top) {
             if let summary = refreshSummary {
                 Button { showSummary = true } label: {

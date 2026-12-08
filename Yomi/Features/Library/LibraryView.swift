@@ -1,6 +1,7 @@
 import SwiftUI
 import Kingfisher
 import AVFoundation
+import GRDB
 
 struct LibraryView: View {
     @State private var viewModel: LibraryViewModel
@@ -8,8 +9,8 @@ struct LibraryView: View {
     @State private var settings = AppSettings.shared
     @Environment(\.yomiCanvas) private var canvas
     @AppStorage("panelPunkHiddenRecent") private var hiddenRecent = ""
-    @AppStorage("ppRecentSize") private var recentSize = 1
-    private var recentWidth: CGFloat { PanelPunkShelfSize.width(recentSize, base: 135) }
+    @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
+    @State private var favorites: [Manga] = []
     @State private var spotlightIndex = 0
     @State private var featured: [Manga] = []
     @State private var spotlightLabels: [String: String] = [:]
@@ -24,7 +25,7 @@ struct LibraryView: View {
         let ids = shownManga.map { $0.id + ":" + String($0.lastReadAt?.timeIntervalSince1970 ?? 0) }.joined(separator: ",")
         let dates = viewModel.libraryAddedDates.count
         let unread = viewModel.unreadCounts.values.reduce(0, +)
-        let categories = viewModel.categories.map(\.name).joined(separator: ",")
+        let categories = favorites.map(\.id).joined(separator: ",")
         return ids + "|\(dates)|\(unread)|" + categories
     }
     private func refreshSpotlight() {
@@ -36,14 +37,7 @@ struct LibraryView: View {
         let daily = pool.sorted { rank($0) < rank($1) }
         let resume = pool.filter { $0.lastReadAt != nil && $0.readingStatus != .completed && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }.sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
         let recent = pool.filter { viewModel.libraryAddedDates[$0.id] != nil }.sorted { (viewModel.libraryAddedDates[$0.id] ?? 0) > (viewModel.libraryAddedDates[$1.id] ?? 0) }
-        var favoriteIDs = Set<String>()
-        let favoriteNames = ["favorites", "favourites", "favorite", "favourite"]
-        for category in viewModel.categories {
-            let name = category.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if favoriteNames.contains(name), let ids = try? CategoryQueries.mangaIds(inCategory: category.id) {
-                favoriteIDs.formUnion(ids)
-            }
-        }
+        let favoriteIDs = Set(favorites.map(\.id))
         let favorites = daily.filter { favoriteIDs.contains($0.id) }
         let unread = daily.filter { $0.lastReadAt == nil && $0.readingStatus != .completed && $0.readingStatus != .reading && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }
         let groups: [(String, [Manga])] = [("RESUME", resume), ("RECENTLY ADDED", recent), ("DAILY PICK", daily), ("FAVORITE", favorites), ("UNREAD", unread)]
@@ -72,11 +66,12 @@ struct LibraryView: View {
         return result
     }
     @State private var catalogOpen = false
-    private var cinematicHome: Bool { !catalogOpen && !isSelecting && showsManga && !shownManga.isEmpty && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil && viewModel.statusFilter == nil && !viewModel.sourceFilterActive }
+    private var cinematicHome: Bool { !catalogOpen && !isSelecting && showsManga && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil && viewModel.statusFilter == nil && !viewModel.sourceFilterActive }
     @State private var isSelecting = false
     @State private var showCoverRepair = false
     @State private var selectedIds: Set<String> = []
     @State private var selectedNovelIds: Set<String> = []
+    @State private var confirmRemoveSelected = false
     @State private var showNewCategorySheet = false
     @State private var newCategoryName = ""
     @State private var selectedNovel: Novel? = nil
@@ -100,6 +95,54 @@ struct LibraryView: View {
     private var showsNovels: Bool { !showsTypeSwitch || contentType == "novels" }
     private var shownManga: [Manga] { showsManga ? viewModel.displayedManga : [] }
     private var shownNovels: [Novel] { showsNovels ? viewModel.displayedNovels : [] }
+
+    private func observeFavorites() async {
+        let observation = ValueObservation.tracking { db in
+            try MangaQueries.favorites(in: db)
+        }
+        do {
+            for try await comics in observation.values(in: appDatabase, scheduling: .immediate) {
+                favorites = comics.filter(SafeMode.filter.allows)
+            }
+        } catch {
+            if !Task.isCancelled { favorites = [] }
+        }
+    }
+
+    @ViewBuilder private func homeRow(_ item: PanelPunkLayoutItem) -> some View {
+        let size = homeLayout.size(item, in: .rows)
+        switch item.id {
+        case "Resume":
+            ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels, branded: true).padding(.bottom, 12)
+        case "Recently Added":
+            let dates = viewModel.libraryAddedDates
+            let hidden = Set(hiddenRecent.split(separator: ",").map(String.init))
+            let recent = shownManga.filter {
+                dates[$0.id] != nil && !hidden.contains(Data($0.id.utf8).base64EncodedString())
+            }.sorted {
+                (dates[$0.id] ?? 0) > (dates[$1.id] ?? 0)
+            }.prefix(20)
+            if !recent.isEmpty {
+                let width = PanelPunkShelfSize.width(size, base: 135)
+                PanelPunkShelf {
+                    PanelPunkVerticalShelfLabel(title: item.id, icon: "clock", height: width * 1.5 + 36)
+                } content: {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(recent) { manga in
+                            PanelPunkHomePoster(manga: manga, unread: viewModel.unreadCounts[manga.id] ?? 0, width: width) {
+                                hiddenRecent += "," + Data(manga.id.utf8).base64EncodedString()
+                            }
+                        }
+                    }
+                }.padding(.vertical, 10)
+            }
+        case "Daily Picks", "Watchlist", "My Library", "Discover":
+            PanelPunkHomeHubs(row: item.id, size: size, titles: shownManga,
+                              favorites: favorites, collections: item.id == "Discover" ? collectionMembership : [:])
+        default:
+            PanelPunkExternalShelf(title: item.id, size: size)
+        }
+    }
 
     /// What a category chip counts: the type the switch shows.
     private func shownCount(_ categoryId: String) -> Int {
@@ -168,7 +211,7 @@ struct LibraryView: View {
                 if !hasAnyContent && !viewModel.hasLoaded {
                     // First read still running (#252): an empty canvas, not the empty-library screen.
                     Color.clear
-                } else if !hasAnyContent && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil {
+                } else if !hasAnyContent && (!cinematicHome || viewModel.errorMessage != nil) && viewModel.searchText.isEmpty && viewModel.selectedCategoryId == nil {
                     if let error = viewModel.errorMessage {
                         // A failed library read (DB corruption, disk I/O) used to render as the
                         // ordinary "you haven't added anything yet" empty state — indistinguishable
@@ -206,7 +249,7 @@ struct LibraryView: View {
                             appRouter.selectedTab = AppRouter.tabBrowse
                         }
                     }
-                } else if !hasAnyContent {
+                } else if !hasAnyContent && !cinematicHome {
                     // Keep the chips here too, or an empty category leaves no way back to "All".
                     VStack(spacing: 0) {
                         typeSwitch
@@ -223,42 +266,18 @@ struct LibraryView: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             if !cinematicHome { typeSwitch; categoryTabBar }
-                            if cinematicHome {
+                            if cinematicHome && !shownManga.isEmpty {
                                 spotlightHero
                                     .padding(.bottom, 0)
                             } else if catalogOpen && !isSelecting {
                                 Button { catalogOpen = false } label: { Label("Home", systemImage: "chevron.left") }.padding()
                             }
-                            if cinematicHome { ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels, branded: true).padding(.bottom, 12) }
                             if cinematicHome {
-                                let dates = viewModel.libraryAddedDates
-                                let recent = Array(shownManga.filter { dates[$0.id] != nil && !hiddenRecent.split(separator: ",").contains(Substring(Data($0.id.utf8).base64EncodedString())) }.sorted {
-                                    (dates[$0.id] ?? 0) > (dates[$1.id] ?? 0)
-                                }.prefix(20))
-                                if !recent.isEmpty {
-                                    HStack(alignment: .top, spacing: 4) {
-                                        PanelPunkVerticalShelfLabel(title: "Recently Added", icon: "clock", height: recentWidth * 1.5 + 36)
-                                        ScrollView(.horizontal, showsIndicators: false) {
-                                            LazyHStack(alignment: .top, spacing: 12) {
-                                                ForEach(recent) { manga in
-                                                    NavigationLink(destination: MangaDetailView(manga: manga)) {
-                                                        VStack(alignment: .leading, spacing: 4) {
-                                                            PanelPunkPoster(manga: manga, unread: viewModel.unreadCounts[manga.id] ?? 0, width: recentWidth)
-                                                            Text(manga.title).font(.caption.weight(.medium)).lineLimit(2)
-                                                        }.frame(width: recentWidth, alignment: .leading)
-                                                    }.buttonStyle(.plain)
-                                                    .contextMenu {
-                                                        Button("Find Artwork & Metadata", systemImage: "photo.badge.plus") { Task { _ = await PanelPunkArtwork.recoverArtwork(manga) } }
-                                                        Button("Remove from Recently Added", systemImage: "eye.slash") {
-                                                            hiddenRecent += "," + Data(manga.id.utf8).base64EncodedString()
-                                                        }
-                                                    }
-                                                }
-                                            }.padding(.leading, 2).padding(.trailing, YomiTokens.Layout.screenMargin)
-                                        }
-                                    }.padding(.vertical, 10)
+                                LazyVStack(spacing: 14) {
+                                    ForEach(homeLayout[.rows].filter(\.visible)) { item in
+                                        homeRow(item)
+                                    }
                                 }
-                                PanelPunkHomeHubs(titles: shownManga, collections: collectionMembership, openCatalog: { catalogOpen = true })
                             }
                             if !cinematicHome && !shownManga.isEmpty {
                                 // Show "Manga" header only when novels are also present
@@ -291,41 +310,19 @@ struct LibraryView: View {
                                                 }
                                             }
                                             .contentShape(Rectangle())
-                                            .contextMenu {
-                                                if !isSelecting {
-                                                    Button {
-                                                        withMotion(.spring(duration: 0.2)) {
-                                                            isSelecting = true
-                                                            selectedIds.insert(manga.id)
-                                                        }
-                                                    } label: {
-                                                        Label("Select", systemImage: "checkmark.circle")
+                                            .modifier(PanelPunkComicMenu(
+                                                manga: manga, available: !isSelecting, categoryID: viewModel.selectedCategoryId,
+                                                select: {
+                                                    withMotion(.spring(duration: 0.2)) {
+                                                        isSelecting = true
+                                                        selectedIds.insert(manga.id)
                                                     }
-                                                    Menu {
-                                                        ForEach(ReadingStatus.allCases) { status in
-                                                            Button {
-                                                                let id = manga.id
-                                                                Task.detached { try? MangaQueries.updateReadingStatus(mangaId: id, status: status) }
-                                                            } label: {
-                                                                Label(status.label, systemImage: status.systemImage)
-                                                            }
-                                                        }
-                                                    } label: {
-                                                        Label("Reading Status", systemImage: "bookmark")
-                                                    }
-                                                    Divider()
-                                                    Button(role: .destructive) {
-                                                        let m = manga
-                                                        // Write first, then reload — a separate reload task could read before the removal landed (S184).
-                                                        Task {
-                                                            _ = await Task.detached { try? MangaQueries.toggleLibrary(manga: m) }.value
-                                                            await viewModel.loadLibrary()
-                                                        }
-                                                    } label: {
-                                                        Label("Remove from Library", systemImage: "trash")
-                                                    }
+                                                },
+                                                changeReadingStatus: { status in
+                                                    let id = manga.id
+                                                    Task.detached { try? MangaQueries.updateReadingStatus(mangaId: id, status: status) }
                                                 }
-                                            }
+                                            ))
                                             Divider().padding(.leading, 76)
                                         }
                                     }
@@ -356,14 +353,7 @@ struct LibraryView: View {
                                                     let id = manga.id
                                                     Task.detached { try? MangaQueries.updateReadingStatus(mangaId: id, status: status) }
                                                 },
-                                                onRemoveFromLibrary: {
-                                                    let m = manga
-                                                    // Write first, then reload — a separate reload task could read before the removal landed (S184).
-                                                    Task {
-                                                        _ = await Task.detached { try? MangaQueries.toggleLibrary(manga: m) }.value
-                                                        await viewModel.loadLibrary()
-                                                    }
-                                                }
+                                                categoryID: viewModel.selectedCategoryId
                                             )
                                         }
                                     }
@@ -512,10 +502,20 @@ struct LibraryView: View {
                     }
                 }
             }
+            .task { await observeFavorites() }
+            .onReceive(NotificationCenter.default.publisher(for: .panelPunkLibraryChanged)) { _ in
+                Task { await viewModel.loadLibrary() }
+            }
             .background(canvas.bg.ignoresSafeArea())
             .navigationTitle(isSelecting
                 ? { let total = selectedIds.count + selectedNovelIds.count; return total == 0 ? "Select" : "\(total) selected" }()
                 : "Library")
+            .confirmationDialog("Remove selected titles from Library?", isPresented: $confirmRemoveSelected, titleVisibility: .visible) {
+                Button("Remove from Library", role: .destructive) { Task { await removeSelected() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your reading history will be kept.")
+            }
             .sheet(isPresented: $showCoverRepair, onDismiss: { Task { await viewModel.loadLibrary() } }) {
                 NavigationStack { PanelPunkCoverRepairView(titles: viewModel.mangas) }
             }
@@ -688,7 +688,7 @@ struct LibraryView: View {
             }
             .disabled(selectedIds.isEmpty)
             Spacer()
-            Button { Task { await removeSelected() } } label: {
+            Button { confirmRemoveSelected = true } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "trash").font(.title3)
                     Text("Remove").font(YomiTokens.Font.grotesk(11, weight: .medium))
@@ -1309,6 +1309,26 @@ struct PanelPunkCollectionsView: View {
     }
 }
 
+private struct PanelPunkFavoritesPage: View {
+    @State private var titles: [Manga] = []
+
+    var body: some View {
+        PanelPunkCollectionTitles(name: "My Favorites", titles: titles)
+            .task {
+                let observation = ValueObservation.tracking { db in
+                    try MangaQueries.favorites(in: db)
+                }
+                do {
+                    for try await comics in observation.values(in: appDatabase, scheduling: .immediate) {
+                        titles = comics.filter(SafeMode.filter.allows)
+                    }
+                } catch {
+                    if !Task.isCancelled { titles = [] }
+                }
+            }
+    }
+}
+
 private struct PanelPunkCollectionTitles: View {
     @Environment(\.colorScheme) private var scheme
     private var dark: Bool { scheme == .dark }
@@ -1318,13 +1338,15 @@ private struct PanelPunkCollectionTitles: View {
     let name: String
     let titles: [Manga]
     var collections: [String: Set<String>] = [:]
+    @State private var updatedCollections: [String: Set<String>]?
     @State private var collection = "All"
     @State private var collectionType = "All Collections"
     @State private var automatic: [String: Set<String>] = [:]
     private var activeCollections: [String: Set<String>] {
-        if collectionType == "My Collections" { return collections }
+        let custom = updatedCollections ?? collections
+        if collectionType == "My Collections" { return custom }
         if collectionType == "Automatic Collections" { return automatic }
-        return collections.merging(automatic) { $0.union($1) }
+        return custom.merging(automatic) { $0.union($1) }
     }
     private func generateCollections() -> [String: Set<String>] {
         var groups: [String: Set<String>] = [:]
@@ -1533,7 +1555,7 @@ private struct PanelPunkCollectionTitles: View {
                             CoverImage(url: PanelPunkArtwork.seriesCover(title) ?? title.coverURL).clipShape(RoundedRectangle(cornerRadius: 8))
                             Text(PanelPunkMetron.displayTitle(title)).font(.caption).lineLimit(2)
                         }
-                    }.buttonStyle(.plain).modifier(PanelPunkArtworkRecovery(manga: title))
+                    }.buttonStyle(.plain).modifier(PanelPunkComicMenu(manga: title))
                 }
             }.padding()
         }.frame(maxWidth: .infinity).background { PanelPunkCatalogDots() }
@@ -1550,6 +1572,17 @@ private struct PanelPunkCollectionTitles: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(wide ? .hidden : .automatic, for: .navigationBar)
         .task { if name == "Collections" { automatic = generateCollections() } }
+        .onReceive(NotificationCenter.default.publisher(for: .panelPunkLibraryChanged)) { _ in
+            guard name == "Collections", let categories = try? CategoryQueries.fetchAll() else { return }
+            var memberships: [String: Set<String>] = [:]
+            for category in categories {
+                if let ids = try? CategoryQueries.mangaIds(inCategory: category.id) {
+                    memberships[category.name, default: []].formUnion(ids)
+                }
+            }
+            updatedCollections = memberships
+            if collection != "All", activeCollections[collection] == nil { collection = "All" }
+        }
         .onChange(of: collectionType) { _, _ in collection = "All" }
         .toolbar { if !wide { Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { showFilters = true } } }
         .sheet(isPresented: $showFilters) { NavigationStack { filters.navigationTitle("Filters").toolbar { Button("Done") { showFilters = false } } } }
@@ -1821,26 +1854,6 @@ private struct PanelPunkCollage: View {
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
-private struct PanelPunkArtworkRecovery: ViewModifier {
-    let manga: Manga
-    @State private var result = ""
-    @State private var showing = false
-    @State private var working = false
-    func body(content: Content) -> some View {
-        content.contextMenu {
-            Button("Find Artwork & Metadata", systemImage: "photo.badge.plus") {
-                working = true
-                Task {
-                    result = await PanelPunkArtwork.recoverArtwork(manga)
-                    working = false
-                    showing = true
-                }
-            }.disabled(working)
-        }
-        .alert("Artwork search", isPresented: $showing) { Button("OK", role: .cancel) {} } message: { Text(result) }
-    }
-}
-
 private struct PanelPunkPoster: View {
     let manga: Manga
     let unread: Int
@@ -2046,15 +2059,32 @@ private struct PanelPunkSpotlight: View {
         }
     }
 }
+private struct PanelPunkHomePoster: View {
+    let manga: Manga
+    let unread: Int
+    let width: CGFloat
+    var hide: (() -> Void)? = nil
+
+    var body: some View {
+        NavigationLink { MangaDetailView(manga: manga) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                PanelPunkPoster(manga: manga, unread: unread, width: width)
+                Text(manga.title).font(.caption.weight(.medium)).lineLimit(2)
+            }.frame(width: width, alignment: .leading)
+        }.buttonStyle(.plain).modifier(PanelPunkComicMenu(manga: manga, hideShelfItem: hide))
+    }
+}
+
 private struct PanelPunkHomeHubs: View {
+    let row: String
+    let size: Int
     let titles: [Manga]
+    let favorites: [Manga]
     let collections: [String: Set<String>]
-    let openCatalog: () -> Void
-    @AppStorage("ppShuffleSize") private var shuffleSize = 1
-    @AppStorage("ppLibrarySize") private var librarySize = 1
-    @AppStorage("ppDiscoverSize") private var discoverSize = 1
+    @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
     @AppStorage("ppPublisherLogoSize") private var publisherLogoSize = 1
-    private var shuffleWidth: CGFloat { PanelPunkShelfSize.width(shuffleSize, base: 135) }
+    private var posterWidth: CGFloat { PanelPunkShelfSize.width(size, base: 135) }
+    private var watchlist: [Manga] { titles.filter { $0.readingStatus == .planToRead } }
     @AppStorage("ppDailyPickKeys") private var dailyKeys = ""
     @AppStorage("ppDailyPickDay") private var dailyDay = ""
     private var today: String { Calendar.current.startOfDay(for: Date()).description }
@@ -2074,70 +2104,121 @@ private struct PanelPunkHomeHubs: View {
         }
     }
     var body: some View {
-        VStack(spacing: 14) {
-            HStack(alignment: .top, spacing: 4) {
-                Button { shufflePicks(force: true) } label: { PanelPunkVerticalShelfLabel(title: "Daily Picks", icon: "shuffle", height: shuffleWidth * 1.5 + 36) }.buttonStyle(.plain).accessibilityLabel("Shuffle Daily Picks")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(shuffled) { manga in
-                            NavigationLink(destination: MangaDetailView(manga: manga)) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    PanelPunkPoster(manga: manga, unread: 0, width: shuffleWidth)
-                                    Text(manga.title).font(.caption.weight(.medium)).lineLimit(2)
-                                }.frame(width: shuffleWidth)
-                            }.buttonStyle(.plain).modifier(PanelPunkArtworkRecovery(manga: manga))
-                        }
-                    }.padding(.leading, 2).padding(.trailing, 12)
-                }
+        switch row {
+        case "Daily Picks":
+            PanelPunkShelf {
+                Button { shufflePicks(force: true) } label: {
+                    PanelPunkVerticalShelfLabel(title: row, icon: "shuffle", height: posterWidth * 1.5 + 36)
+                }.buttonStyle(.plain).accessibilityLabel("Shuffle Daily Picks")
+            } content: {
+                posters(shuffled)
             }
-            HStack(alignment: .top, spacing: 4) {
-                PanelPunkVerticalShelfLabel(title: "My Library", icon: "books.vertical", height: PanelPunkShelfSize.width(librarySize, base: 110))
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        NavigationLink(destination: PanelPunkCollectionTitles(name: "All Comics", titles: titles)) { tile("All Comics", color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
-                        hub("Reading", color: .blue, items: titles.filter { $0.readingStatus == .reading || $0.lastReadAt != nil })
-                        hub("Completed", color: .orange, items: titles.filter { $0.readingStatus == .completed })
-                        Button { appRouter.selectedTab = AppRouter.tabHistory } label: { tile("History", color: .purple, items: []) }.buttonStyle(.plain)
-                        Button { appRouter.selectedTab = AppRouter.tabUpdates } label: { tile("Updates", color: .red, items: []) }.buttonStyle(.plain)
-                        NavigationLink { PanelPunkRoulette(titles: titles) } label: {
-                            HStack(spacing: 8) {
-                                Image("OnboardingIcon").resizable().scaledToFit().frame(width: 42, height: 48)
-                                Text("?").font(.system(size: 32, weight: .black)).foregroundStyle(Color(red: 1, green: 0.92, blue: 0.76))
-                                Text("Punk Roulette").font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.6)
-                            }.padding(12).frame(width: PanelPunkShelfSize.width(librarySize, base: 205), height: PanelPunkShelfSize.width(librarySize, base: 105))
-                            .foregroundStyle(.white).background(LinearGradient(colors: [.red, Color(red: 0.55, green: 0.04, blue: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
-                        }.buttonStyle(.plain)
-                    }.padding(.leading, 2).padding(.trailing, 12)
-                }
+            .onAppear { shufflePicks() }
+            .onChange(of: titles.map(\.id)) { _, _ in shufflePicks() }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in shufflePicks() }
+        case "Watchlist":
+            if !watchlist.isEmpty {
+                PanelPunkShelf {
+                    PanelPunkVerticalShelfLabel(title: row, icon: "bookmark", height: posterWidth * 1.5 + 36)
+                } content: { posters(watchlist) }
             }
-            HStack(alignment: .top, spacing: 4) {
-                PanelPunkVerticalShelfLabel(title: "Discover", icon: "safari", height: PanelPunkShelfSize.width(discoverSize, base: 110))
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        Button { appRouter.selectedTab = AppRouter.tabBrowse } label: { tile("Sources", size: discoverSize, color: .blue, items: []) }.buttonStyle(.plain)
-                        NavigationLink(destination: PanelPunkCollectionTitles(name: "Decades", titles: titles)) { tile("Decades", size: discoverSize, color: .brown, items: Array(titles.prefix(3))) }.buttonStyle(.plain)
-                        NavigationLink(destination: PanelPunkCollectionTitles(name: "Collections", titles: titles, collections: collections)) { tile("Collections", size: discoverSize, color: .red, items: Array(titles.suffix(3))) }.buttonStyle(.plain)
-                        ForEach(PanelPunkCollectionsView.Kind.allCases) { kind in
-                            NavigationLink(destination: PanelPunkCollectionTitles(name: kind.rawValue, titles: titles)) {
-                                tile(kind.rawValue, size: discoverSize, color: kind == .publisher ? .orange : kind == .genre ? .purple : kind == .writer ? .blue : .teal, items: Array(titles.dropFirst((PanelPunkCollectionsView.Kind.allCases.firstIndex(of: kind) ?? 0) * 3).prefix(3)))
-                            }.buttonStyle(.plain)
-                        }
-                    }.padding(.leading, 2).padding(.trailing, 12)
-                }
-            }
-        }.onAppear { shufflePicks() }
-        .onChange(of: titles.map(\.id)) { _, _ in shufflePicks() }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in shufflePicks() }
+        case "My Library":
+            cardShelf(.library, icon: "books.vertical")
+        default:
+            cardShelf(.discover, icon: "safari")
+        }
     }
-    private func hub(_ name: String, color: Color, items: [Manga]) -> some View {
+
+    private func posters(_ comics: [Manga]) -> some View {
+        LazyHStack(alignment: .top, spacing: 12) {
+            ForEach(comics) { manga in PanelPunkHomePoster(manga: manga, unread: 0, width: posterWidth) }
+        }
+    }
+
+    private func cardShelf(_ section: PanelPunkHomeSection, icon: String) -> some View {
+        let cards = homeLayout[section].filter(\.visible)
+        let height = cards.map { PanelPunkShelfSize.width(homeLayout.size($0, in: section, fallback: size), base: 110) }.max() ?? 0
+        return PanelPunkShelf {
+            PanelPunkVerticalShelfLabel(title: row, icon: icon, height: height)
+        } content: {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(cards) { card in
+                    let cardSize = homeLayout.size(card, in: section, fallback: size)
+                    if section == .library { libraryCard(card.id, size: cardSize) }
+                    else { discoverCard(card.id, size: cardSize) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func libraryCard(_ name: String, size: Int) -> some View {
+        switch name {
+        case "All Comics":
+            hub(name, size: size, color: .red, items: titles)
+        case "Reading":
+            hub(name, size: size, color: .blue, items: titles.filter { $0.readingStatus == .reading || $0.lastReadAt != nil })
+        case "Completed":
+            hub(name, size: size, color: .orange, items: titles.filter { $0.readingStatus == .completed })
+        case "History":
+            Button { appRouter.selectedTab = AppRouter.tabHistory } label: {
+                tile(name, size: size, color: .purple, items: [])
+            }.buttonStyle(.plain)
+        case "New Issues":
+            Button { appRouter.selectedTab = AppRouter.tabUpdates } label: {
+                tile(name, size: size, color: .red, items: [])
+            }.buttonStyle(.plain)
+        case "Punk Roulette":
+            NavigationLink { PanelPunkRoulette(titles: titles) } label: {
+                HStack(spacing: 8) {
+                    Image("OnboardingIcon").resizable().scaledToFit().frame(width: 42, height: 48)
+                    Text("?").font(.system(size: 32, weight: .black)).foregroundStyle(Color(red: 1, green: 0.92, blue: 0.76))
+                    Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.6)
+                }.padding(12).frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))
+                    .foregroundStyle(.white)
+                    .background(LinearGradient(colors: [.teal, .teal.opacity(0.85), .teal.opacity(0.65)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain)
+        default:
+            NavigationLink { PanelPunkFavoritesPage() } label: {
+                tile(name, size: size, color: Color(red: 0.43, green: 0.27, blue: 0.40), items: favorites, icon: "heart")
+            }.buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder private func discoverCard(_ name: String, size: Int) -> some View {
+        if name == "Sources" {
+            Button { appRouter.selectedTab = AppRouter.tabBrowse } label: {
+                tile(name, size: size, color: .blue, items: [])
+            }.buttonStyle(.plain)
+        } else if let directory = PanelPunkDiscovery.Directory(rawValue: name) {
+            PanelPunkDirectoryTile(directory: directory, size: size)
+        } else if name == "Collections" {
+            NavigationLink { PanelPunkCollectionTitles(name: name, titles: titles, collections: collections) } label: {
+                tile(name, size: size, color: .red, items: Array(titles.suffix(3)))
+            }.buttonStyle(.plain)
+        } else {
+            let kind = PanelPunkCollectionsView.Kind(rawValue: name)
+            let color: Color = switch kind {
+            case .publisher: .orange
+            case .writer: .blue
+            case .artist: .teal
+            case .genre: .purple
+            case nil: .brown
+            }
+            hub(name, size: size, color: color, items: titles)
+        }
+    }
+
+    private func hub(_ name: String, size: Int, color: Color, items: [Manga]) -> some View {
         NavigationLink(destination: PanelPunkCollectionTitles(name: name, titles: items)) {
-            tile(name, color: color, items: items)
+            tile(name, size: size, color: color, items: Array(items.prefix(3)))
         }.buttonStyle(.plain)
     }
-    private func tile(_ name: String, size: Int? = nil, color: Color, items: [Manga]) -> some View {
+
+    private func tile(_ name: String, size: Int, color: Color, items: [Manga], icon: String = "books.vertical") -> some View {
         HStack(spacing: 8) {
             ZStack {
-                if items.isEmpty { Image(systemName: "books.vertical").font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
+                if items.isEmpty { Image(systemName: icon).font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
                 if name == PanelPunkCollectionsView.Kind.publisher.rawValue {
                     ForEach(Array(["marvel", "dc-comics", "image-comics"].enumerated()), id: \.offset) { entry in
                         ZStack {
@@ -2150,16 +2231,16 @@ private struct PanelPunkHomeHubs: View {
                     }
                 } else {
                 ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { entry in
-                    CoverImage(url: PanelPunkArtwork.seriesCover(entry.element) ?? entry.element.coverURL).frame(width: PanelPunkShelfSize.width(size ?? librarySize, base: 48), height: PanelPunkShelfSize.width(size ?? librarySize, base: 72)).clipped()
+                    CoverImage(url: PanelPunkArtwork.seriesCover(entry.element) ?? entry.element.coverURL).frame(width: PanelPunkShelfSize.width(size, base: 48), height: PanelPunkShelfSize.width(size, base: 72)).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
                         .offset(x: CGFloat(entry.offset - 1) * 12)
                 }
                 }
-            }.frame(width: PanelPunkShelfSize.width(size ?? librarySize, base: 80))
+            }.frame(width: PanelPunkShelfSize.width(size, base: 80))
             Text(name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.65)
             Spacer(minLength: 0)
-        }.padding(12).frame(width: PanelPunkShelfSize.width(size ?? librarySize, base: 205), height: PanelPunkShelfSize.width(size ?? librarySize, base: 105))
+        }.padding(12).frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))
             .foregroundStyle(.white)
             .background(LinearGradient(colors: [color, color.opacity(0.85), color.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
     }
@@ -2179,6 +2260,10 @@ private struct PanelPunkRoulette: View {
     @State private var wallStarted: Date?
     @State private var player: AVAudioPlayer?
     @State private var logoFlash = false
+    @State private var metadata: PanelPunkExternalComic?
+    @State private var issueCount: Int?
+    @State private var readCount: Int?
+    @State private var metadataTask: Task<Void, Never>?
     private let shuffleDuration: TimeInterval = 2.0
 
     var body: some View {
@@ -2199,7 +2284,11 @@ private struct PanelPunkRoulette: View {
         .environment(\.colorScheme, .dark)
         .navigationTitle("Punk Roulette").navigationBarTitleDisplayMode(.inline)
         .task(id: spin) { if completedSpin != spin { await deal(spin) } }
-        .onDisappear { player?.stop(); player = nil }
+        .onDisappear {
+            player?.stop()
+            player = nil
+            metadataTask?.cancel()
+        }
     }
 
     private var panel: some View {
@@ -2269,18 +2358,57 @@ private struct PanelPunkRoulette: View {
     }
 
     private func result(_ manga: Manga) -> some View {
-        VStack(spacing: 12) {
-            CoverImage(url: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
+        let title = PanelPunkMetron.displayTitle(manga)
+        let publisher = metadata?.publisher ?? PanelPunkMetron.publishers(manga).first
+        let year = PanelPunkMetron.publicationYear(manga) ?? metadata?.year.map { String($0) }
+        let genres = metadata?.genres.isEmpty == false ? metadata?.genres ?? [] : PanelPunkMetron.genres(manga)
+        let credits = PanelPunkMetron.heroCredits(manga)
+        return VStack(spacing: 12) {
+            CoverImage(url: metadata?.cover ?? PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
                 .frame(width: 120, height: 180).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
-            Text(PanelPunkMetron.displayTitle(manga)).font(.title2.bold()).multilineTextAlignment(.center)
-            Text(PanelPunkMetron.heroMetadata(manga)).font(.subheadline).foregroundStyle(.secondary)
-            Text(PanelPunkMetron.heroCredits(manga)).font(.caption).foregroundStyle(.secondary)
-            Text(Notation.plainText(PanelPunkArtwork.summary(manga) ?? manga.summary ?? "")).font(.subheadline).lineLimit(5)
+            PanelPunkLogoTitle(name: title, height: 65, variant: "wide") {
+                Text(title).font(.title2.bold()).multilineTextAlignment(.center)
+            }
+            if let publisher {
+                PanelPunkLogoTitle(name: publisher, publisher: true, height: 36, variant: "wide") {
+                    Text(publisher).font(.subheadline.bold())
+                }
+            }
+            if let year { Text(year).font(.subheadline).foregroundStyle(.secondary) }
+            if !credits.isEmpty { Text(credits).font(.caption).foregroundStyle(.secondary) }
+            if let extra = metadata?.credits, !extra.isEmpty, credits.isEmpty {
+                Text(extra.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+            }
+            if !genres.isEmpty { Text(genres.joined(separator: " · ")).font(.caption) }
+            if let count = issueCount ?? metadata?.issueCount {
+                Text("\(count) issues").font(.subheadline)
+            }
+            if let readCount, let issueCount, issueCount > 0 {
+                ProgressView(value: Double(readCount), total: Double(issueCount))
+                    .tint(.red).accessibilityLabel("Reading progress")
+                Text("\(readCount) of \(issueCount) issues read").font(.caption).foregroundStyle(.secondary)
+            } else if let lastRead = manga.lastReadAt {
+                Text(lastRead, style: .relative).font(.caption).foregroundStyle(.secondary)
+            }
+            Label(SourceStatus.sourceName(manga.sourceId), systemImage: "books.vertical").font(.caption)
+            if let summary = metadata?.summary ?? PanelPunkArtwork.summary(manga) ?? manga.summary, !summary.isEmpty {
+                PanelPunkSynopsis(summary).id(manga.id).multilineTextAlignment(.leading)
+            }
             HStack {
                 NavigationLink { MangaDetailView(manga: manga, readOnArrival: true) } label: { Label("Read", systemImage: "book") }.buttonStyle(.borderedProminent).tint(.red)
                 NavigationLink { MangaDetailView(manga: manga) } label: { Text("Details") }.buttonStyle(.bordered)
             }
-            Button { player?.stop(); picked = nil; wallStarted = nil; logoFlash = false; spin = UUID() } label: {
+            Button {
+                player?.stop()
+                metadataTask?.cancel()
+                picked = nil
+                metadata = nil
+                issueCount = nil
+                readCount = nil
+                wallStarted = nil
+                logoFlash = false
+                spin = UUID()
+            } label: {
                 Label("Try Again", systemImage: "shuffle").frame(maxWidth: .infinity)
             }.buttonStyle(.borderedProminent).tint(.red)
         }
@@ -2305,12 +2433,7 @@ private struct PanelPunkRoulette: View {
         }
         wallStarted = Date()
         player?.play()
-        let preload = Task {
-            if let url = PanelPunkArtwork.seriesCover(winner) ?? winner.coverURL {
-                _ = try? await KingfisherManager.shared.retrieveImage(with: url)
-            }
-        }
-        defer { preload.cancel() }
+        metadataTask = Task { await preload(winner, spin: current) }
         try? await Task.sleep(for: .seconds(shuffleDuration))
         guard !Task.isCancelled, spin == current else { return }
         lastPick = PanelPunkMetron.key(winner); dealt.insert(PanelPunkMetron.key(winner))
@@ -2320,4 +2443,36 @@ private struct PanelPunkRoulette: View {
         guard !Task.isCancelled, spin == current else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { logoFlash = false }
     }
+    private func preload(_ winner: Manga, spin current: UUID) async {
+        let id = winner.id
+        let chapters = await Task.detached {
+            MangaDetailView.readingList((try? ChapterQueries.fetchAll(mangaId: id)) ?? [], mangaId: id)
+        }.value
+        guard !Task.isCancelled, current == spin else { return }
+        issueCount = chapters.isEmpty ? nil : chapters.count
+        readCount = chapters.filter(\.isRead).count
+
+        async let artwork: Void = preloadArtwork(winner)
+        let name = ComicMigrationMatch(winner.title)
+        if let comic = try? await PanelPunkDiscovery.searchSeries(name.title, year: name.year.flatMap(Int.init)),
+           let detail = try? await PanelPunkDiscovery.detail(comic), !Task.isCancelled, current == spin {
+            metadata = detail
+        }
+        await artwork
+    }
+
+    private func preloadArtwork(_ winner: Manga) async {
+        if let url = PanelPunkArtwork.seriesCover(winner) ?? winner.coverURL {
+            _ = try? await KingfisherManager.shared.retrieveImage(with: url)
+        }
+        guard !Task.isCancelled else { return }
+        if UserDefaults.standard.object(forKey: "ppTitleLogos") as? Bool ?? true {
+            _ = await PanelPunkLogoComics.logo(PanelPunkMetron.displayTitle(winner), variant: "wide")
+        }
+        if UserDefaults.standard.object(forKey: "ppPublisherLogos") as? Bool ?? true,
+           let publisher = PanelPunkMetron.publishers(winner).first {
+            _ = await PanelPunkLogoComics.logo(publisher, variant: "wide")
+        }
+    }
+
 }

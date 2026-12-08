@@ -55,6 +55,7 @@ struct SettingsView: View {
             Section {
                 NavigationLink("Metadata · Metron") { PanelPunkMetronSettings() }
                 NavigationLink("Logo Comics") { PanelPunkLogoSettings() }
+                NavigationLink("API Diagnostics") { PanelPunkDiagnostics() }
             }
 
             Section {
@@ -1054,25 +1055,18 @@ enum PanelPunkShelfSize {
     }
 }
 struct PanelPunkHomeSettings: View {
-    @AppStorage("ppResumeSize") private var resume = 1
-    @AppStorage("ppRecentSize") private var recent = 1
-    @AppStorage("ppShuffleSize") private var shuffle = 1
-    @AppStorage("ppLibrarySize") private var library = 1
-    @AppStorage("ppDiscoverSize") private var discover = 1
     @AppStorage("ppPublisherLogoSize") private var publisherLogo = 1
     @AppStorage("ppHeroSize") private var hero = 1
     @AppStorage("ppIssueSize") private var issue = 1
     var body: some View {
         Form {
-            picker("Resume", $resume)
-            picker("Recently Added", $recent)
-            picker("Daily Picks", $shuffle)
-            picker("My Library", $library)
-            picker("Discover", $discover)
+            ForEach(PanelPunkHomeSection.allCases) { section in
+                NavigationLink(section.rawValue) { PanelPunkLayoutEditor(section: section) }
+            }
             picker("Publisher logos", $publisherLogo)
             picker("Hero height", $hero)
             picker("Issue covers", $issue)
-            Button("Reset sizes") { resume = 1; recent = 1; shuffle = 1; library = 1; discover = 1; publisherLogo = 1; hero = 1; issue = 1 }
+            Button("Restore Defaults") { publisherLogo = 1; hero = 1; issue = 1 }
         }.navigationTitle("Customize Home")
     }
     private func picker(_ title: String, _ value: Binding<Int>) -> some View {
@@ -1204,20 +1198,29 @@ struct PanelPunkOutlineNumber: View {
         return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
     static func cv<T: Decodable>(_ path: String, _ query: [URLQueryItem]) async throws -> [T] {
-        while nextCV > Date() { try await Task.sleep(for: .seconds(1)) }
-        nextCV = Date(timeIntervalSinceNow: 20)
-        var u = URLComponents(string: "https://comicvine.gamespot.com/api/" + path)!
-        u.queryItems = query + [.init(name: "api_key", value: apiKey()), .init(name: "format", value: "json")]
-        var req = URLRequest(url: u.url!)
-        req.setValue("PanelPunk/1.0", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: req)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            nextCV = Date(timeIntervalSinceNow: 3600)
-            throw URLError(.badServerResponse)
-        }
+        let data = try await cvData(path, query)
         let page = try JSONDecoder().decode(CVPage<T>.self, from: data)
-        guard page.status_code == 1 else { throw URLError(.badServerResponse) }
+        guard page.status_code == 1 else { throw NSError(domain: "Comic Vine API", code: page.status_code) }
         return page.results
+    }
+
+    static func cvData(_ path: String, _ query: [URLQueryItem]) async throws -> Data {
+        while nextCV > Date() { try await Task.sleep(for: .seconds(1)) }
+        try Task.checkCancellation()
+        nextCV = Date(timeIntervalSinceNow: 20)
+        var url = URLComponents(string: "https://comicvine.gamespot.com/api/" + path)!
+        url.queryItems = query + [.init(name: "api_key", value: apiKey()), .init(name: "format", value: "json")]
+        var request = URLRequest(url: url.url!)
+        request.setValue("PanelPunk/1.0", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 35
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 429 {
+            let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 3600
+            nextCV = max(nextCV, Date(timeIntervalSinceNow: max(retry, 20)))
+        }
+        guard http.statusCode == 200 else { throw NSError(domain: "Comic Vine HTTP", code: http.statusCode) }
+        return data
     }
     static var imageMemory = NSCache<NSString, UIImage>()
     static func imageFile(_ url: String) -> URL {

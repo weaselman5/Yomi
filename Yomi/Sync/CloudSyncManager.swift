@@ -669,6 +669,7 @@ private extension CloudSyncManager {
             base["excludedScanlators"] = excluded.isEmpty ? nil : excluded
             // Reading mode chosen in the reader for this title (v34); nil = follows Settings.
             base["readerMode"] = try? MangaQueries.readerMode(mangaId: manga.id)
+            base["panelPunkFavorite"] = try? MangaQueries.favorite(id: manga.id)
         case .novel:
             guard let novel = try? NovelQueries.fetchOne(id: mapping.key) else { return nil }
             populate(base, from: novel)
@@ -863,6 +864,10 @@ extension CloudSyncManager {
             manga.readingStatus  = ReadingStatus(rawValue: record["readingStatus"] as? String ?? "none") ?? .none
             manga.notes          = record["notes"] as? String
             try manga.save(db)
+            if let favorite = record["panelPunkFavorite"] as? Bool {
+                try db.execute(sql: "UPDATE manga SET panelPunkFavorite = ? WHERE id = ?",
+                               arguments: [favorite, id])
+            }
             try ChapterQueries.replaceExcludedScanlators(Set(record["excludedScanlators"] as? [String] ?? []),
                                                          mangaId: id, db: db)
             try db.execute(sql: "UPDATE manga SET readerMode = ? WHERE id = ?",

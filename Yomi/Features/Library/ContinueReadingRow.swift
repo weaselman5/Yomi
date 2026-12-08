@@ -54,7 +54,10 @@ struct ContinueReadingRow: View {
     }
     @Environment(\.yomiCanvas) private var canvas
 
-    @AppStorage("ppResumeSize") private var resumeSize = 1
+    @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
+    private var resumeSize: Int {
+        homeLayout.size(homeLayout[.rows].first { $0.id == "Resume" } ?? PanelPunkLayoutItem(id: "Resume"), in: .rows)
+    }
     private var storyboardRailHeight: CGFloat {
         PanelPunkShelfSize.width(resumeSize, base: 235) * 0.8 + 53
     }
@@ -67,9 +70,9 @@ struct ContinueReadingRow: View {
             if !visibleItems.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     if branded {
-                        HStack(alignment: .top, spacing: 4) {
+                        PanelPunkShelf {
                             PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: storyboardRailHeight, branded: true)
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        } content: {
                             LazyHStack(alignment: .top, spacing: 5) {
                                 if let first = visibleItems.first {
                                     resumeCell(first)
@@ -85,8 +88,6 @@ struct ContinueReadingRow: View {
                                     .environment(\.panelPunkStoryboardRole, 2)
                                 }
                             }
-                            .padding(.leading, 2).padding(.trailing, YomiTokens.Layout.screenMargin)
-                        }
                         }
                     } else {
                         HStack(alignment: .top, spacing: 4) {
@@ -120,16 +121,17 @@ struct ContinueReadingRow: View {
     }
 
     private func resumeCell(_ item: ContinueItem) -> some View {
-        Group {
-            switch item {
-            case .manga(let manga): ContinueReadingCell(manga: manga)
-            case .novel(let novel): ContinueReadingNovelCell(novel: novel)
-            }
-        }
-        .contextMenu {
-            Button("Remove from Continue Reading", systemImage: "eye.slash") {
-                hiddenResume += "," + token(item)
-            }
+        switch item {
+        case .manga(let manga):
+            ContinueReadingCell(manga: manga)
+                .modifier(PanelPunkComicMenu(manga: manga, hideShelfItem: { hiddenResume += "," + token(item) }))
+        case .novel(let novel):
+            ContinueReadingNovelCell(novel: novel)
+                .contextMenu {
+                    Button("Remove from Continue Reading", systemImage: "eye.slash") {
+                        hiddenResume += "," + token(item)
+                    }
+                }
         }
     }
 
@@ -268,7 +270,10 @@ private struct ContinueShelfLabel: View {
 
     var preview: UIImage? = nil
     var pageNumber: Int? = nil
-    @AppStorage("ppResumeSize") private var resumeSize = 1
+    @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
+    private var resumeSize: Int {
+        homeLayout.size(homeLayout[.rows].first { $0.id == "Resume" } ?? PanelPunkLayoutItem(id: "Resume"), in: .rows)
+    }
     @Environment(\.panelPunkStoryboardRole) private var storyboardRole
     private var baseWidth: CGFloat { PanelPunkShelfSize.width(resumeSize, base: 235) }
     private var width: CGFloat { storyboardRole == 1 ? baseWidth * 0.82 : storyboardRole == 2 ? baseWidth * 0.88 : baseWidth }
