@@ -8,12 +8,7 @@ struct PanelPunkSynopsis: View {
     @State private var fullHeight: CGFloat = 0
 
     init(_ summary: String) {
-        text = Notation.plainText(summary
-            .replacingOccurrences(of: #"(?i)</p\s*>"#, with: "\n\n", options: .regularExpression)
-            .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
-            .replacingOccurrences(of: #"<[a-zA-Z/][^>]*>"#, with: "", options: .regularExpression))
-            .replacingOccurrences(of: #"\n[ \t]*\n(?:[ \t]*\n)*"#, with: "\n\n", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        text = Notation.synopsisText(summary)
     }
 
     var body: some View {
@@ -87,7 +82,10 @@ struct PanelPunkShelf<Rail: View, Content: View>: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            rail.zIndex(atStart ? 1 : 0)
+            rail.opacity(atStart ? 1 : 0)
+                .allowsHitTesting(atStart)
+                .accessibilityHidden(!atStart)
+                .zIndex(atStart ? 1 : 0)
             ScrollView(.horizontal, showsIndicators: false) {
                 content.padding(.leading, 54)
                     .padding(.trailing, YomiTokens.Layout.screenMargin)

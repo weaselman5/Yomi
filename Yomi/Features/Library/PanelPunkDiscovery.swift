@@ -7,6 +7,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var seriesTitle: String? = nil
     var seriesID: String? = nil
     var year: Int? = nil
+    var yearEnd: Int? = nil
     var issue: String? = nil
     var tradePaperback: Bool? = nil
     var date: String? = nil
@@ -15,15 +16,42 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var publisher: String? = nil
     var genres: [String] = []
     var credits: [String] = []
+    var creditScope: String? = nil
     var issueCount: Int? = nil
     var sources: [Manga] = []
     var screenAdaptations: [PanelPunkScreenAdaptation]? = nil
     var eisnerAwards: [PanelPunkEisnerAward]? = nil
 
+    var publicationLabel: String? {
+        guard let year else { return nil }
+        if let yearEnd, yearEnd > year { return "\(year)–\(yearEnd)" }
+        return String(year)
+    }
     var searchTitle: String { seriesTitle ?? title }
     var displayTitle: String {
         if tradePaperback == true { return "\(title) · TPB" }
         return issue.map { "\(title) #\($0)" } ?? title
+    }
+    /// Keep already-known metadata and source matches when an API detail is incomplete.
+    func fillingMissing(from fallback: Self) -> Self {
+        var result = self
+        result.seriesTitle = seriesTitle ?? fallback.seriesTitle
+        result.seriesID = seriesID ?? fallback.seriesID
+        result.year = year ?? fallback.year
+        result.yearEnd = yearEnd ?? fallback.yearEnd
+        result.issue = issue ?? fallback.issue
+        result.tradePaperback = tradePaperback ?? fallback.tradePaperback
+        result.date = date ?? fallback.date
+        result.cover = cover ?? fallback.cover
+        if summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false { result.summary = fallback.summary }
+        result.publisher = publisher ?? fallback.publisher
+        if genres.isEmpty { result.genres = fallback.genres }
+        if credits.isEmpty { result.credits = fallback.credits; result.creditScope = fallback.creditScope }
+        result.issueCount = issueCount ?? fallback.issueCount
+        if sources.isEmpty { result.sources = fallback.sources }
+        result.screenAdaptations = screenAdaptations ?? fallback.screenAdaptations
+        result.eisnerAwards = eisnerAwards ?? fallback.eisnerAwards
+        return result
     }
     var provider: String {
         if id.hasPrefix("cv:") { return "Comic Vine" }
@@ -43,6 +71,24 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         let id: Int
         let name: String?
         let api_detail_url: String?
+        let role: String?
+
+        private enum CodingKeys: String, CodingKey { case id, name, api_detail_url, role }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            id = try fields.decode(Int.self, forKey: .id)
+            name = try fields.decodeIfPresent(String.self, forKey: .name)
+            api_detail_url = try fields.decodeIfPresent(String.self, forKey: .api_detail_url)
+            role = (try? fields.decode(String.self, forKey: .role))
+                ?? (try? fields.decode([String].self, forKey: .role)).map { $0.joined(separator: ", ") }
+        }
+
+        var creditLabel: String? {
+            guard let name else { return nil }
+            guard let role, !role.isEmpty else { return name }
+            return "\(name) · \(role)"
+        }
     }
 
     struct Entity: Codable, Identifiable {
@@ -56,6 +102,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         let id: Int
         let name: String?
         let description: String?
+        let deck: String?
         let image: PanelPunkArtwork.CVImage?
         let start_year: String?
         let count_of_issues: Int?
@@ -78,7 +125,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
                                          issue: issue_number, date: store_date,
                                          cover: (image?.medium_url ?? image?.super_url).flatMap(URL.init(string:)),
                                          summary: description, publisher: publisher?.name,
-                                         credits: person_credits?.compactMap(\.name) ?? [], issueCount: count_of_issues)
+                                         credits: person_credits?.compactMap(\.creditLabel) ?? [], issueCount: count_of_issues)
         }
     }
 
@@ -87,6 +134,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         let series: String?
         let name: String?
         let year_began: Int?
+        let year_end: Int?
         let issue_count: Int?
         let publisher: Entity?
         let genres: [Entity]?
@@ -96,7 +144,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         var comic: PanelPunkExternalComic {
             PanelPunkExternalComic(id: "metron:series:\(id)",
                                   title: name ?? ComicMigrationMatch(series ?? "Untitled").title,
-                                  year: year_began, summary: desc, publisher: publisher?.name,
+                                  year: year_began, yearEnd: year_end, summary: desc, publisher: publisher?.name,
                                   genres: genres?.map(\.name) ?? [], issueCount: issue_count)
         }
     }
@@ -113,9 +161,87 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
             let year_began: Int?
             let genres: [Entity]?
         }
+        /// The live Metron CreditReadSerializer emits {id, creator: "Name", role: [{id, name}]}.
+        /// Older PanelPunk caches may contain a nested creator object. Decode both without
+        /// letting one malformed optional credit invalidate the issue or the whole list.
         struct Credit: Codable {
-            let creator: Entity
-            let role: [Entity]
+            let creatorID: Int?
+            let creatorName: String?
+            let roles: [String]
+
+            var creator: Entity? {
+                guard let creatorID, let creatorName else { return nil }
+                return Entity(id: creatorID, name: creatorName, image: nil, desc: nil)
+            }
+
+            private enum CodingKeys: String, CodingKey { case id, creator, role, roles }
+            private struct NamedValue: Decodable {
+                let id: Int?
+                let name: String?
+                private enum CodingKeys: String, CodingKey { case id, name }
+                init(from decoder: Decoder) throws {
+                    if let value = try? decoder.singleValueContainer().decode(String.self) {
+                        id = nil
+                        name = value
+                    } else if let fields = try? decoder.container(keyedBy: CodingKeys.self) {
+                        id = (try? fields.decode(Int.self, forKey: .id))
+                            ?? (try? fields.decode(String.self, forKey: .id)).flatMap(Int.init)
+                        name = try? fields.decode(String.self, forKey: .name)
+                    } else {
+                        id = nil
+                        name = nil
+                    }
+                }
+            }
+
+            init(from decoder: Decoder) throws {
+                guard let fields = try? decoder.container(keyedBy: CodingKeys.self) else {
+                    creatorID = nil; creatorName = nil; roles = []
+                    return
+                }
+                let person = try? fields.decode(NamedValue.self, forKey: .creator)
+                creatorID = (try? fields.decode(Int.self, forKey: .id))
+                    ?? (try? fields.decode(String.self, forKey: .id)).flatMap(Int.init)
+                    ?? person?.id
+                creatorName = person?.name.flatMap { name in
+                    let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return value.isEmpty ? nil : value
+                }
+                var names: [String] = []
+                for key in [CodingKeys.role, .roles] {
+                    let values = (try? fields.decode([NamedValue].self, forKey: key))
+                        ?? (try? fields.decode(NamedValue.self, forKey: key)).map { [$0] } ?? []
+                    for name in values.compactMap(\.name) {
+                        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !value.isEmpty, !names.contains(value) { names.append(value) }
+                    }
+                }
+                roles = names
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var fields = encoder.container(keyedBy: CodingKeys.self)
+                try fields.encodeIfPresent(creatorID, forKey: .id)
+                try fields.encodeIfPresent(creatorName, forKey: .creator)
+                try fields.encode(roles, forKey: .role)
+            }
+        }
+
+        struct Credits: Codable {
+            let values: [Credit]
+            init(from decoder: Decoder) throws {
+                if let list = try? decoder.singleValueContainer().decode([Credit].self) {
+                    values = list
+                } else if let single = try? Credit(from: decoder), single.creatorName != nil {
+                    values = [single]
+                } else {
+                    values = []
+                }
+            }
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                try container.encode(values)
+            }
         }
         let id: Int
         let series: SeriesRef
@@ -125,7 +251,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         let image: String?
         let desc: String?
         let publisher: Entity?
-        let credits: [Credit]?
+        let credits: Credits?
         let characters: [Entity]?
 
         var comic: PanelPunkExternalComic {
@@ -133,9 +259,10 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
                                   seriesID: "metron:series:\(series.id)", year: series.year_began,
                                   issue: number, date: store_date,
                                   cover: image.flatMap(URL.init(string:)), summary: desc, publisher: publisher?.name,
-                                  genres: series.genres?.map(\.name) ?? [], credits: credits?.map {
-                let roles = $0.role.map(\.name).joined(separator: ", ")
-                return roles.isEmpty ? $0.creator.name : "\($0.creator.name) · \(roles)"
+                                  genres: series.genres?.map(\.name) ?? [], credits: credits?.values.compactMap {
+                guard let name = $0.creatorName else { return nil }
+                let roles = $0.roles.joined(separator: ", ")
+                return roles.isEmpty ? name : "\(name) · \(roles)"
             } ?? [])
         }
     }
@@ -150,6 +277,17 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
 
         var id: String { rawValue }
         var coverCacheKey: String { "ppDiscoverCovers." + rawValue }
+        func entityCoverCacheKey(_ id: Int) -> String { coverCacheKey + ".entity.\(id)" }
+        var icon: String {
+            switch self {
+            case .characters: "person.crop.circle"
+            case .teams: "person.3"
+            case .locations: "map"
+            case .imprints: "seal"
+            case .arcs: "point.3.connected.trianglepath.dotted"
+            case .creators: "person.crop.rectangle"
+            }
+        }
         var metronPath: String? {
             switch self {
             case .characters: "character"
@@ -350,8 +488,25 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         }
         return try await cvList(path + "s", query, fresh: fresh).compactMap {
             guard let name = $0.name else { return nil }
-            return Entity(id: $0.id, name: name, image: $0.image?.medium_url, desc: $0.description)
+            return Entity(id: $0.id, name: name, image: $0.image?.medium_url, desc: $0.description ?? $0.deck)
         }
+    }
+
+    /// Directory list endpoints omit Metron artwork/descriptions. Fetch only the selected
+    /// entity's detail, not a request per visible grid cell; use the existing provider cache.
+    static func entityDetail(_ directory: Directory, entity: Entity) async throws -> Entity {
+        if let path = directory.metronPath {
+            let detail: Entity = try await metron("\(path)/\(entity.id)")
+            return Entity(id: entity.id, name: detail.name, image: detail.image ?? entity.image,
+                          desc: detail.desc ?? entity.desc)
+        }
+        let isArc = directory == .arcs
+        let type = isArc ? "4045" : "4020"
+        let path = isArc ? "story_arc" : "location"
+        let field = isArc ? "issues" : "issue_credits"
+        let detail = try await cvDetail("\(path)/\(type)-\(entity.id)", fields: "id,name,description,deck,image,\(field)")
+        return Entity(id: entity.id, name: detail.name ?? entity.name,
+                      image: detail.image?.medium_url ?? entity.image, desc: detail.description ?? detail.deck ?? entity.desc)
     }
 
     static func bibliography(_ directory: Directory, entity: Entity, page: Int = 1, fresh: Bool = false) async throws -> [PanelPunkExternalComic] {
@@ -366,7 +521,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         let type = isArc ? "4045" : "4020"
         let path = isArc ? "story_arc" : "location"
         let field = isArc ? "issues" : "issue_credits"
-        let details = try await cvDetail("\(path)/\(type)-\(entity.id)", fields: "id,\(field)", fresh: fresh)
+        let details = try await cvDetail("\(path)/\(type)-\(entity.id)", fields: "id,name,description,deck,image,\(field)", fresh: fresh)
         let refs = Array((isArc ? details.issues : details.issue_credits) ?? [])
         let start = (page - 1) * 20
         let batch = refs.dropFirst(start).prefix(20)
@@ -392,7 +547,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         })
     }
 
-    static func detail(_ comic: PanelPunkExternalComic) async throws -> PanelPunkExternalComic {
+    static func detail(_ comic: PanelPunkExternalComic, includeSeriesCredits: Bool = false) async throws -> PanelPunkExternalComic {
         let parts = comic.id.split(separator: ":")
         guard parts.count == 3, let id = Int(parts[2]) else { return comic }
         if parts[0] == "cv" {
@@ -401,23 +556,28 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
             let fields = issue ? "id,name,description,image,issue_number,volume,store_date,person_credits"
                 : "id,name,description,image,start_year,publisher,count_of_issues,person_credits"
             let record = try await cvDetail("\(path)/\(parts[1])-\(id)", fields: fields)
-            return record.comic(resource: String(parts[1]))
+            return record.comic(resource: String(parts[1])).fillingMissing(from: comic)
         }
         if parts[0] == "metron", parts[1] == "issue" {
             let issue: Issue = try await metron("issue/\(id)")
             var result = issue.comic
             result.tradePaperback = comic.tradePaperback
             result.publisher = result.publisher ?? comic.publisher
-            return result
+            return result.fillingMissing(from: comic)
         }
         if parts[0] == "metron" {
             let series: Series = try await metron("series/\(id)")
-            var result = series.comic
-            if let cover = comic.cover {
-                result.cover = cover
-            } else {
+            var result = series.comic.fillingMissing(from: comic)
+            if result.cover == nil || (includeSeriesCredits && result.credits.isEmpty) {
                 let issues: Page<Issue>? = try? await metron("issue", [.init(name: "series_id", value: String(id))])
-                result.cover = issues?.results.lazy.compactMap { $0.comic.cover }.first
+                result.cover = result.cover ?? issues?.results.lazy.compactMap { $0.comic.cover }.first
+                if includeSeriesCredits, result.credits.isEmpty, let sample = issues?.results.first,
+                   let issue: Issue = try? await metron("issue/\(sample.id)"), !Task.isCancelled {
+                    result.credits = issue.comic.credits
+                    if !result.credits.isEmpty { result.creditScope = "Credits · Issue #\(issue.number)" }
+                    result.publisher = result.publisher ?? issue.comic.publisher
+                    if result.genres.isEmpty { result.genres = issue.comic.genres }
+                }
             }
             return result
         }
@@ -701,10 +861,10 @@ extension PanelPunkDiscovery {
                     if let character = issue.characters?.first {
                         candidates += try await bibliography(.characters, entity: character, fresh: fresh)
                     }
-                    if let person = issue.credits?.first(where: { credit in
-                        credit.role.contains { ["writer", "artist", "penciller", "penciler"].contains($0.name.lowercased()) }
-                    }) {
-                        let issues = try await creatorComics(person.creator, fresh: fresh)
+                    if let person = issue.credits?.values.first(where: { credit in
+                        credit.creator != nil && credit.roles.contains { ["writer", "artist", "penciller", "penciler"].contains($0.lowercased()) }
+                    }), let creator = person.creator {
+                        let issues = try await creatorComics(creator, fresh: fresh)
                         candidates += coveredSeries(issues.results)
                     }
                 }

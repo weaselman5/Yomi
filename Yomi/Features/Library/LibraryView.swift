@@ -129,7 +129,7 @@ struct LibraryView: View {
                 } content: {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(recent) { manga in
-                            PanelPunkHomePoster(manga: manga, unread: viewModel.unreadCounts[manga.id] ?? 0, width: width) {
+                            PanelPunkHomePoster(manga: manga, unread: viewModel.unreadCounts[manga.id] ?? 0, width: width, singleLineTitle: true) {
                                 hiddenRecent += "," + Data(manga.id.utf8).base64EncodedString()
                             }
                         }
@@ -1342,9 +1342,11 @@ struct PanelPunkCollectionTitles: View {
     var extraFilters: AnyView? = nil
     var resultsHeader: AnyView? = nil
     var resultsFooter: AnyView? = nil
+    var directoryResults: AnyView? = nil
     init(name: String, titles: [Manga], collections: [String: Set<String>] = [:],
          external: [PanelPunkExternalComic]? = nil, extraFilters: AnyView? = nil,
-         resultsHeader: AnyView? = nil, resultsFooter: AnyView? = nil) {
+         resultsHeader: AnyView? = nil, resultsFooter: AnyView? = nil,
+         directoryResults: AnyView? = nil) {
         self.name = name
         self.titles = titles
         self.collections = collections
@@ -1352,6 +1354,7 @@ struct PanelPunkCollectionTitles: View {
         self.extraFilters = extraFilters
         self.resultsHeader = resultsHeader
         self.resultsFooter = resultsFooter
+        self.directoryResults = directoryResults
         _sort = State(initialValue: external == nil ? "A–Z" : "As listed")
     }
 
@@ -1554,7 +1557,7 @@ struct PanelPunkCollectionTitles: View {
                     VStack(alignment: .leading, spacing: 16) {
                         if let extraFilters { extraFilters; Divider() }
                         if !primaryTitle.isEmpty { primaryControls; Divider() }
-                        secondaryControls
+                        if directoryResults == nil { secondaryControls }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -1589,9 +1592,12 @@ struct PanelPunkCollectionTitles: View {
     private func grid(_ count: Int, width: CGFloat) -> some View {
         let posterWidth = max(1, (width - 32 - CGFloat(count - 1) * 12) / CGFloat(count))
         return ScrollView {
-            catalogHeader
-            if let resultsHeader { resultsHeader.padding(.horizontal) }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count), spacing: 16) {
+            if let directoryResults {
+                directoryResults
+            } else {
+                catalogHeader
+                if let resultsHeader { resultsHeader.padding(.horizontal) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count), spacing: 16) {
                 if external != nil {
                     ForEach(filteredExternal) { comic in
                         PanelPunkDiscoveryPoster(comic: comic, width: posterWidth)
@@ -1605,8 +1611,9 @@ struct PanelPunkCollectionTitles: View {
                         }
                     }.buttonStyle(.plain).modifier(PanelPunkComicMenu(manga: title))
                 }
-            }.padding(16)
-            if let resultsFooter { resultsFooter.padding(.horizontal) }
+                }.padding(16)
+                if let resultsFooter { resultsFooter.padding(.horizontal) }
+            }
         }.frame(maxWidth: .infinity).background { PanelPunkCatalogDots() }
     }
     var body: some View {
@@ -1966,7 +1973,7 @@ private struct PanelPunkSpotlight: View {
         return CGSize(width: height * 0.8, height: height)
     }
     private func spotlightDescription(_ manga: Manga) -> String {
-        let summary = Notation.plainText(PanelPunkArtwork.summary(manga) ?? manga.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = Notation.synopsisText(PanelPunkArtwork.summary(manga) ?? manga.summary ?? "")
         let normalized = summary.lowercased().replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         let junk = ["na", "n/a", "none", "null", "unknown", "-", "no description", "no synopsis"]
         let cleanSummary = summary.components(separatedBy: .newlines).filter { line in
@@ -2112,13 +2119,14 @@ private struct PanelPunkHomePoster: View {
     let manga: Manga
     let unread: Int
     let width: CGFloat
+    var singleLineTitle = false
     var hide: (() -> Void)? = nil
 
     var body: some View {
         NavigationLink { MangaDetailView(manga: manga) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 PanelPunkPoster(manga: manga, unread: unread, width: width)
-                PanelPunkPosterCaption(title: manga.title)
+                PanelPunkPosterCaption(title: manga.title, singleLine: singleLineTitle)
             }.frame(width: width, alignment: .leading)
         }.buttonStyle(.plain).modifier(PanelPunkComicMenu(manga: manga, hideShelfItem: hide))
     }

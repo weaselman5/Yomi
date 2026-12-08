@@ -26,17 +26,75 @@ nonisolated enum Notation {
     /// Built once: a regex literal inside the function was rebuilt for every chapter row on every render (S144 trace).
     nonisolated(unsafe) private static let bareChapterName = /(?i)(ch(apter)?\.?\s*)?\d+(\.\d+)?/
 
-    /// Source text with the HTML entities some plugins leave in ("&lt;The Regressed…&gt;").
+    /// Decode entities in source text without treating angle-bracketed titles as HTML.
     static func plainText(_ text: String) -> String {
         guard text.contains("&") else { return text }
+        return text.replacing(/&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|[A-Za-z][A-Za-z0-9]+);/) { match in
+            let entity = String(match.1)
+            if entity.hasPrefix("#") {
+                let digits = entity.dropFirst()
+                let hex = digits.first == "x" || digits.first == "X"
+                let number = UInt32(hex ? digits.dropFirst() : digits, radix: hex ? 16 : 10)
+                if let number, number != 0, let scalar = Unicode.Scalar(number) {
+                    return String(scalar)
+                }
+            }
+            return namedEntities[entity] ?? String(match.0)
+        }
+    }
+
+    private static let namedEntities: [String: String] = [
+        "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "amp": "&",
+        "nbsp": " ", "ensp": " ", "emsp": " ", "thinsp": " ",
+        "ndash": "–", "mdash": "—", "hellip": "…", "lsquo": "‘", "rsquo": "’",
+        "ldquo": "“", "rdquo": "”", "sbquo": "‚", "bdquo": "„",
+        "laquo": "«", "raquo": "»", "lsaquo": "‹", "rsaquo": "›",
+        "bull": "•", "middot": "·", "copy": "©", "reg": "®", "trade": "™",
+        "euro": "€", "pound": "£", "cent": "¢", "yen": "¥",
+        "deg": "°", "times": "×", "divide": "÷", "minus": "−",
+        "eacute": "é", "Eacute": "É", "egrave": "è", "Egrave": "È",
+        "ecirc": "ê", "euml": "ë", "aacute": "á", "Aacute": "Á",
+        "agrave": "à", "acirc": "â", "auml": "ä", "Auml": "Ä",
+        "atilde": "ã", "aring": "å", "aelig": "æ", "AElig": "Æ",
+        "ccedil": "ç", "Ccedil": "Ç", "iacute": "í", "igrave": "ì",
+        "icirc": "î", "iuml": "ï", "ntilde": "ñ", "Ntilde": "Ñ",
+        "oacute": "ó", "ograve": "ò", "ocirc": "ô", "ouml": "ö", "Ouml": "Ö",
+        "otilde": "õ", "oslash": "ø", "oelig": "œ", "OElig": "Œ",
+        "uacute": "ú", "ugrave": "ù", "ucirc": "û", "uuml": "ü", "Uuml": "Ü",
+        "szlig": "ß", "yacute": "ý", "yuml": "ÿ", "iexcl": "¡", "iquest": "¿",
+        "frac12": "½", "frac14": "¼", "frac34": "¾", "shy": "\u{00AD}"
+    ]
+
+    /// Synopsis-only formatting: decode nested entities before removing real markup,
+    /// preserve paragraphs and link labels, and leave non-HTML angle-bracket text alone.
+    static func synopsisText(_ text: String) -> String {
         var out = text
-        for (entity, char) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"),
-                               ("&apos;", "'"), ("&nbsp;", " "), ("&amp;", "&")] {
-            out = out.replacingOccurrences(of: entity, with: char)
+        for _ in 0..<4 {
+            let decoded = plainText(out)
+            if decoded == out { break }
+            out = decoded
         }
-        return out.replacing(/&#(\d+);/) { match in
-            UInt32(match.1).flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? String(match.0)
+        out = out.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+        // Remove non-content elements before stripping the remaining formatting.
+        out = out.replacingOccurrences(of: #"(?is)<!--.*?-->|<(script|style|head)\b[^>]*>.*?</\1\s*>"#,
+                                       with: "", options: .regularExpression)
+        let attributes = #"(?=\s|/?>)(?:[^>"']|"[^"]*"|'[^']*')*>"#
+        func replacingTags(_ tags: String, with replacement: String) {
+            out = out.replacingOccurrences(of: "(?i)</?(?:" + tags + ")" + attributes,
+                                           with: replacement, options: .regularExpression)
         }
+        replacingTags("p|div|section|article|blockquote|h[1-6]|ul|ol|dl|pre|hr|table", with: "\n\n")
+        replacingTags("br|tr|dt|dd", with: "\n")
+        out = out.replacingOccurrences(of: "(?i)<li" + attributes, with: "\n• ", options: .regularExpression)
+        out = out.replacingOccurrences(of: "(?i)</li" + attributes, with: "\n", options: .regularExpression)
+        replacingTags("td|th", with: " ")
+        replacingTags("a|abbr|acronym|address|area|aside|audio|b|bdi|bdo|big|button|caption|center|cite|code|col|colgroup|data|del|details|dfn|dialog|em|embed|figcaption|figure|font|footer|form|header|html|body|i|iframe|img|input|ins|kbd|label|legend|link|main|mark|meta|nav|nobr|object|option|picture|q|rp|rt|ruby|s|samp|small|source|span|strike|strong|sub|summary|sup|tbody|tfoot|thead|time|title|tt|u|var|video|wbr", with: "")
+        return out.replacingOccurrences(of: #"[ \t]+\n|\n[ \t]+"#, with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// "Chapter 25: 5th Cycle's Dawn" / "Ch. 25" → "Chapter 25" — short enough to share a line with a

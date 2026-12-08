@@ -74,8 +74,8 @@ struct PanelPunkExternalDetail: View {
             do {
                 if (comic.id.hasPrefix("essential:") || comic.id.hasPrefix("adaptation:") || comic.id.hasPrefix("eisner:")),
                    let match = try await PanelPunkDiscovery.searchSeries(comic.title, year: comic.year) {
-                    enriched = match
-                    enriched = try await PanelPunkDiscovery.detail(match)
+                    enriched = match.fillingMissing(from: comic)
+                    enriched = try await PanelPunkDiscovery.detail(match).fillingMissing(from: comic)
                 } else {
                     enriched = try await PanelPunkDiscovery.detail(comic)
                 }
@@ -120,8 +120,8 @@ struct PanelPunkExternalDetail: View {
             Text(displayed.displayTitle).font(.title.bold())
             if let date = displayed.date {
                 Label(date, systemImage: "calendar").font(.subheadline)
-            } else if let year = displayed.year {
-                Text(String(year)).font(.subheadline)
+            } else if let year = displayed.publicationLabel {
+                Text(year).font(.subheadline)
             }
             if let publisher = displayed.publisher { Text(publisher).font(.headline) }
             if let count = displayed.issueCount { Text("\(count) issues").font(.subheadline) }
@@ -150,18 +150,38 @@ private extension Array where Element == String {
 
 private struct PanelPunkReadingSources: View {
     let comic: PanelPunkExternalComic
+    @State private var enriched: PanelPunkExternalComic?
     @State private var matches: [Manga] = []
+    @State private var cachedIssueCounts: [String: Int] = [:]
+    @State private var metadataError: String?
     @State private var loading = true
     @State private var error: String?
     @State private var attempt = 0
     @Environment(\.yomiCanvas) private var canvas
 
+    private var displayed: PanelPunkExternalComic { enriched ?? comic }
+    private var fallbackSource: Manga? { comic.sources.first ?? matches.first }
+    private var sourceCredits: String? {
+        guard let source = fallbackSource else { return nil }
+        let credits = PanelPunkMetron.heroCredits(source)
+        return credits.isEmpty ? nil : credits
+    }
+    private var synopsis: String? { displayed.summary ?? fallbackSource?.summary }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
                 header
+                if let synopsis, !Notation.synopsisText(synopsis).isEmpty {
+                    PanelPunkCaptionHeader(title: "Synopsis", icon: "text.bubble")
+                    PanelPunkSynopsis(synopsis)
+                }
+                if let metadataError {
+                    Text(metadataError).font(.caption).foregroundStyle(.secondary)
+                }
+                PanelPunkCaptionHeader(title: "Available Reading Sources", icon: "books.vertical")
                 if !matches.isEmpty {
-                    PanelPunkCaptionHeader(title: "Matching Sources", icon: "books.vertical")
+                    Text("\(matches.count) matching results").font(.caption).foregroundStyle(.secondary)
                     ForEach(matches) { manga in sourceRow(manga) }
                 }
                 if loading {
@@ -180,12 +200,39 @@ private struct PanelPunkReadingSources: View {
                 }
             }
             .padding(YomiTokens.Layout.screenMargin)
-            .frame(maxWidth: 700)
+            .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .background(canvas.bg.ignoresSafeArea())
-        .navigationTitle("Reading Sources")
+        .navigationTitle("Choose a Source")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: comic.id) {
+            do {
+                let candidate: PanelPunkExternalComic
+                if comic.id.hasPrefix("cv:") || comic.id.hasPrefix("metron:") {
+                    candidate = comic
+                } else if let match = try await PanelPunkDiscovery.searchSeries(comic.searchTitle, year: comic.year) {
+                    candidate = match.fillingMissing(from: comic)
+                } else {
+                    return
+                }
+                let detail = try await PanelPunkDiscovery.detail(candidate, includeSeriesCredits: true)
+                if !Task.isCancelled { enriched = detail.fillingMissing(from: comic) }
+            } catch {
+                if !Task.isCancelled {
+                    metadataError = "Additional metadata unavailable: " + error.localizedDescription
+                }
+            }
+        }
+        .task(id: matches.map(\.id)) {
+            let ids = matches.map(\.id)
+            guard !ids.isEmpty else { return }
+            let counts = await Task.detached {
+                let groups = (try? ChapterQueries.fetchAllGrouped(mangaIds: ids)) ?? [:]
+                return groups.mapValues { chapters in chapters.count }
+            }.value
+            if !Task.isCancelled { cachedIssueCounts = counts }
+        }
         .task(id: attempt) {
             loading = true
             defer { if !Task.isCancelled { loading = false } }
@@ -202,34 +249,87 @@ private struct PanelPunkReadingSources: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
-            CoverImage(url: comic.cover)
-                .frame(width: 56, height: 84).clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-            VStack(alignment: .leading, spacing: 5) {
-                Text(comic.displayTitle).font(.headline)
-                if let publisher = comic.publisher { Text(publisher).font(.subheadline).foregroundStyle(.secondary) }
-                if let date = comic.date { Text(date).font(.caption).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 14) {
+            Label("CHOOSE A SOURCE", systemImage: "books.vertical")
+                .font(.system(size: 13, weight: .black).italic()).tracking(1)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Color.red, in: Capsule())
+            HStack(alignment: .bottom, spacing: 16) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(displayed.displayTitle)
+                        .font(.system(size: 29, weight: .black))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let publication = displayed.publicationLabel ?? fallbackSource.flatMap({ PanelPunkMetron.publicationYear($0) }) {
+                        Text(publication).font(.subheadline.bold())
+                    }
+                    if let date = displayed.date { Label(date, systemImage: "calendar").font(.caption) }
+                    if let publisher = displayed.publisher ?? fallbackSource.flatMap({ PanelPunkMetron.publishers($0).first }) {
+                        Text(publisher).font(.subheadline.weight(.semibold))
+                    }
+                    if let count = displayed.issueCount { Text("\(count) issues").font(.caption) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                CoverImage(url: displayed.cover ?? fallbackSource?.coverURL)
+                    .frame(width: 88, height: 132).clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .shadow(color: .black.opacity(0.6), radius: 10, y: 4)
             }
-            Spacer(minLength: 0)
+            if !displayed.credits.isEmpty {
+                if let scope = displayed.creditScope { Text(scope).font(.caption.bold()).foregroundStyle(.white.opacity(0.75)) }
+                Text(displayed.credits.joined(separator: " · ")).font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let sourceCredits {
+                Text(sourceCredits).font(.footnote).fixedSize(horizontal: false, vertical: true)
+            }
+            let genres = displayed.genres.isEmpty ? (fallbackSource.map { PanelPunkMetron.genres($0) } ?? []) : displayed.genres
+            if !genres.isEmpty {
+                Text(genres.joined(separator: " · ")).font(.caption).foregroundStyle(.white.opacity(0.85))
+            }
         }
-        .padding(12)
-        .background(canvas.surface1, in: RoundedRectangle(cornerRadius: 12))
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(.white)
+        .background {
+            GeometryReader { geo in
+                ZStack(alignment: .trailing) {
+                    Color.black
+                    if let artwork = displayed.cover ?? fallbackSource?.coverURL {
+                        CoverImage(url: artwork)
+                            .frame(width: geo.size.width * 0.66, height: geo.size.height)
+                            .clipped().opacity(0.82)
+                    }
+                    LinearGradient(colors: [.black, .black.opacity(0.75), .black.opacity(0.20)],
+                                   startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [.clear, .black.opacity(0.70)], startPoint: .top, endPoint: .bottom)
+                }.clipped()
+            }.allowsHitTesting(false)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
     private func sourceRow(_ manga: Manga) -> some View {
         NavigationLink { MangaDetailView(manga: manga) } label: {
             HStack(spacing: 12) {
-                CoverImage(url: manga.coverURL).frame(width: 44, height: 66).clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(SourceStatus.sourceName(manga.sourceId)).font(.headline)
+                CoverImage(url: manga.coverURL ?? displayed.cover).frame(width: 54, height: 81).clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(SourceStatus.sourceName(manga.sourceId)).font(.headline).foregroundStyle(.primary)
                     Text(manga.title).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    HStack(spacing: 8) {
+                        if let year = PanelPunkMetron.publicationYear(manga) {
+                            Text(year)
+                        }
+                        if let count = cachedIssueCounts[manga.id], count > 0 {
+                            Text("\(count) cached issues")
+                        }
+                    }.font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").foregroundStyle(.red)
             }
             .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(canvas.surface1, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -280,6 +380,7 @@ struct PanelPunkDiscoveryPoster: View {
 struct PanelPunkPosterCaption: View {
     let title: String
     var metadata: String? = nil
+    var singleLine = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -287,7 +388,7 @@ struct PanelPunkPosterCaption: View {
                 Text(title).fontWeight(.medium).lineLimit(1, reservesSpace: true)
                 Text(metadata).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
             } else {
-                Text(title).fontWeight(.medium).lineLimit(2, reservesSpace: true)
+                Text(title).fontWeight(.medium).lineLimit(singleLine ? 1 : 2, reservesSpace: true)
             }
         }.font(.caption)
     }
@@ -463,18 +564,40 @@ struct PanelPunkDirectoryView: View {
     @State private var page = 1
     @State private var hasMore = false
     @State private var attempt = 0
+    @Environment(\.yomiCanvas) private var canvas
 
     var body: some View {
-        PanelPunkEntityComics(directory: directory, entity: entity, extraFilters: AnyView(directoryFilters))
-            .id(entity?.id)
-            .onChange(of: query) { _, _ in page = 1 }
-            .task(id: Request(query: query, page: page, attempt: attempt)) { await loadEntities() }
+        Group {
+            if let entity {
+                PanelPunkEntityComics(directory: directory, entity: entity,
+                                      extraFilters: AnyView(directoryFilters),
+                                      onBrowseNames: { self.entity = nil })
+                    .id(entity.id)
+            } else {
+                PanelPunkCollectionTitles(name: directory.rawValue, titles: [], external: [],
+                                          extraFilters: AnyView(directoryFilters),
+                                          directoryResults: AnyView(directoryGrid))
+            }
+        }
+        .onChange(of: query) { _, _ in
+            entity = nil
+            page = 1
+            entities = []
+            hasMore = false
+            error = nil
+            loading = true
+        }
+        .task(id: Request(query: query, page: page, attempt: attempt)) { await loadEntities() }
     }
 
     private var directoryFilters: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Search " + directory.rawValue.lowercased(), text: $query)
                 .textFieldStyle(.roundedBorder)
+            if entity != nil {
+                Button("Browse all names", systemImage: "square.grid.2x2") { entity = nil }
+                    .buttonStyle(.bordered).tint(.red)
+            }
             if !entities.isEmpty {
                 Picker(directory.rawValue, selection: Binding<Int?>(get: { entity?.id }, set: { id in
                     entity = entities.first { $0.id == id }
@@ -496,6 +619,54 @@ struct PanelPunkDirectoryView: View {
         }
     }
 
+    private var directoryGrid: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PanelPunkCaptionHeader(title: directory.rawValue, icon: directory.icon, fontSize: 22)
+            Text("\(entities.count) names · Choose one to explore comics")
+                .font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 105, maximum: 170), spacing: 12)], spacing: 14) {
+                ForEach(entities) { entry in
+                    Button { entity = entry } label: {
+                        directoryCard(entry)
+                    }.buttonStyle(.plain)
+                }
+            }
+            if loading {
+                ProgressView("Loading names…").frame(maxWidth: .infinity).padding()
+            } else {
+                if entities.isEmpty {
+                    ContentUnavailableView("No names found", systemImage: directory.icon,
+                                           description: Text(error ?? "Try another search or check your metadata settings."))
+                } else if let error {
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
+                if error != nil { Button("Retry") { attempt += 1 }.buttonStyle(.bordered).tint(.red) }
+                if hasMore { Button("More names") { page += 1 }.buttonStyle(.borderedProminent).tint(.red) }
+            }
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func directoryCard(_ entry: PanelPunkDiscovery.Entity) -> some View {
+        let cached = UserDefaults.standard.string(forKey: directory.entityCoverCacheKey(entry.id))
+        let artwork = (entry.image ?? cached).flatMap(URL.init(string:))
+        return VStack(alignment: .leading, spacing: 6) {
+            RoundedRectangle(cornerRadius: 9)
+                .fill(canvas.surface1)
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if let artwork {
+                        CoverImage(url: artwork).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                    } else {
+                        Image(systemName: directory.icon).font(.system(size: 36, weight: .semibold))
+                            .foregroundStyle(.red)
+                    }
+                }.clipShape(RoundedRectangle(cornerRadius: 9))
+            Text(entry.name).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                .lineLimit(2, reservesSpace: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }.contentShape(Rectangle())
+    }
+
     private func loadEntities() async {
         let currentPage = page
         let term = query
@@ -507,7 +678,7 @@ struct PanelPunkDirectoryView: View {
             let results = if showsFeaturedArcs {
                 try await PanelPunkDiscovery.featuredArcs(fresh: attempt > 0)
             } else {
-                try await PanelPunkDiscovery.entities(directory, search: term, page: currentPage)
+                try await PanelPunkDiscovery.entities(directory, search: term, page: currentPage, fresh: attempt > 0)
             }
             try Task.checkCancellation()
             if currentPage == 1 { entities = [] }
@@ -528,6 +699,8 @@ struct PanelPunkEntityComics: View {
     let directory: PanelPunkDiscovery.Directory
     let entity: PanelPunkDiscovery.Entity?
     var extraFilters: AnyView? = nil
+    var onBrowseNames: (() -> Void)? = nil
+    @State private var enrichedEntity: PanelPunkDiscovery.Entity?
     @State private var comics: [PanelPunkExternalComic] = []
     @State private var page = 1
     @State private var loading = true
@@ -540,12 +713,22 @@ struct PanelPunkEntityComics: View {
             name: entity?.name ?? directory.rawValue, titles: [], external: comics,
             extraFilters: extraFilters, resultsHeader: AnyView(resultsHeader), resultsFooter: AnyView(resultsFooter)
         )
-        .task(id: "\(page):\(attempt)") {
+        .task(id: entity?.id) {
             guard let entity else { return }
+            if let detail = try? await PanelPunkDiscovery.entityDetail(directory, entity: entity),
+               !Task.isCancelled {
+                enrichedEntity = detail
+                if let image = detail.image {
+                    UserDefaults.standard.set(image, forKey: directory.entityCoverCacheKey(entity.id))
+                }
+            }
+        }
+        .task(id: "\(page):\(attempt)") {
+            guard let entity else { loading = false; return }
             loading = true
             defer { if !Task.isCancelled { loading = false } }
             do {
-                let results = try await PanelPunkDiscovery.bibliography(directory, entity: entity, page: page)
+                let results = try await PanelPunkDiscovery.bibliography(directory, entity: entity, page: page, fresh: attempt > 0)
                 try Task.checkCancellation()
                 let merged = PanelPunkDiscovery.unique(comics + results)
                 hasMore = merged.count > comics.count
@@ -564,6 +747,10 @@ struct PanelPunkEntityComics: View {
                 try Task.checkCancellation()
                 let covers = comics.compactMap(\.cover).prefix(3).map(\.absoluteString)
                 if !covers.isEmpty { UserDefaults.standard.set(covers, forKey: directory.coverCacheKey) }
+                if let cover = covers.first,
+                   UserDefaults.standard.string(forKey: directory.entityCoverCacheKey(entity.id)) == nil {
+                    UserDefaults.standard.set(cover, forKey: directory.entityCoverCacheKey(entity.id))
+                }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
@@ -571,7 +758,17 @@ struct PanelPunkEntityComics: View {
     }
 
     @ViewBuilder private var resultsHeader: some View {
-        if let desc = entity?.desc { PanelPunkSynopsis(desc).padding(.vertical) }
+        if let onBrowseNames {
+            Button("Browse all names", systemImage: "square.grid.2x2", action: onBrowseNames)
+                .buttonStyle(.bordered).tint(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let image = (enrichedEntity?.image ?? entity?.image).flatMap(URL.init(string:)) {
+            CoverImage(url: image).frame(width: 92, height: 138).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let desc = enrichedEntity?.desc ?? entity?.desc { PanelPunkSynopsis(desc).padding(.vertical) }
         if directory == .arcs, !comics.isEmpty {
             Text("Related series").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
             let series = PanelPunkDiscovery.unique(comics.compactMap { issue -> PanelPunkExternalComic? in
@@ -588,7 +785,7 @@ struct PanelPunkEntityComics: View {
 
     @ViewBuilder private var resultsFooter: some View {
         if entity == nil {
-            Text("Choose a name in Filters to see comics.").font(.footnote).foregroundStyle(.secondary)
+            Text("Choose a name to see comics.").font(.footnote).foregroundStyle(.secondary)
         } else if loading {
             ProgressView().padding()
         } else {
