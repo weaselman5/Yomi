@@ -17,6 +17,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var credits: [String] = []
     var issueCount: Int? = nil
     var sources: [Manga] = []
+    var screenAdaptations: [PanelPunkScreenAdaptation]? = nil
 
     var searchTitle: String { seriesTitle ?? title }
     var displayTitle: String {
@@ -26,6 +27,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var provider: String {
         if id.hasPrefix("cv:") { return "Comic Vine" }
         if id.hasPrefix("metron:") { return "Metron" }
+        if id.hasPrefix("adaptation:wikidata:") { return "Wikidata" }
         return sources.isEmpty ? "Curated selection" : "Reading sources"
     }
 }

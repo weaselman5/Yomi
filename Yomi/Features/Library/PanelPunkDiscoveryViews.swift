@@ -17,6 +17,16 @@ struct PanelPunkExternalDetail: View {
                 if let year = displayed.year { Text(String(year)).font(.headline) }
                 if let date = displayed.date { Text(date).font(.subheadline) }
                 if let publisher = displayed.publisher { Text(publisher).font(.headline) }
+                if let adaptations = comic.screenAdaptations, !adaptations.isEmpty {
+                    PanelPunkCaptionHeader(title: "Screen Adaptations", icon: "film")
+                    ForEach(adaptations, id: \.self) { adaptation in
+                        if let source = adaptation.sourceURL {
+                            Link(adaptation.caption, destination: source)
+                        } else {
+                            Text(adaptation.caption)
+                        }
+                    }
+                }
                 if let count = displayed.issueCount { Text("\(count) issues").font(.subheadline) }
                 if !displayed.credits.isEmpty { Text(displayed.credits.joined(separator: " · ")).font(.subheadline) }
                 if !displayed.genres.isEmpty { Text(displayed.genres.joined(separator: " · ")).font(.footnote) }
@@ -49,7 +59,7 @@ struct PanelPunkExternalDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: comic.id) {
             do {
-                if comic.id.hasPrefix("essential:"),
+                if (comic.id.hasPrefix("essential:") || comic.id.hasPrefix("adaptation:")),
                    let match = try await PanelPunkDiscovery.searchSeries(comic.title, year: comic.year) {
                     enriched = match
                     enriched = try await PanelPunkDiscovery.detail(match)
@@ -134,7 +144,9 @@ struct PanelPunkDiscoveryPoster: View {
                         }
                 }
                 Text(comic.displayTitle).font(.caption.weight(.medium)).lineLimit(2)
-                if let date = comic.date {
+                if let adaptation = comic.screenAdaptations?.first {
+                    Text(adaptation.caption).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                } else if let date = comic.date {
                     Text(date).font(.caption2).foregroundStyle(.secondary)
                 } else if let year = comic.year {
                     Text(String(year)).font(.caption2).foregroundStyle(.secondary)
