@@ -14,6 +14,13 @@ struct PanelPunkScreenAdaptation: Codable, Hashable, Sendable {
     let kind: Kind
     let year: Int
     var sourceURL: URL? = nil
+    var tmdbID: Int? = nil
+
+    var streamPunkURL: URL? {
+        guard let tmdbID, tmdbID > 0 else { return nil }
+        let mediaType = kind == .movie ? "movie" : "tv"
+        return URL(string: "streampunk://detail/\(mediaType)/\(tmdbID)")
+    }
 
     var caption: String { "\(title) · \(kind.rawValue) \(year)" }
 }
@@ -29,6 +36,7 @@ struct PanelPunkScreenAdaptation: Codable, Hashable, Sendable {
         let screenTitle: Value
         let kind: Value
         let year: Value
+        let tmdb: Value?
     }
 
     private struct Response: Decodable {
@@ -41,18 +49,18 @@ struct PanelPunkScreenAdaptation: Codable, Hashable, Sendable {
             comic.cover.map { (comic.title, $0) }
         })
         return [
-            seed("The Sandman", 1989, "The Sandman", .tv, 2022),
-            seed("Invincible", 2003, "Invincible", .tv, 2021, cover: "id/844977"),
-            seed("Scott Pilgrim", 2004, "Scott Pilgrim vs. the World", .movie, 2010, cover: "isbn/9781932664089"),
-            seed("Watchmen", 1986, "Watchmen", .movie, 2009),
-            seed("The Walking Dead", 2003, "The Walking Dead", .tv, 2010, cover: "isbn/9781582406725"),
-            seed("Persepolis", 2000, "Persepolis", .movie, 2007),
-            seed("The Eternaut", 1957, "The Eternaut", .tv, 2025),
-            seed("Locke & Key", 2008, "Locke & Key", .tv, 2020, cover: "isbn/9781600102370"),
-            seed("Road to Perdition", 1998, "Road to Perdition", .movie, 2002, cover: "id/2787567"),
-            seed("American Born Chinese", 2006, "American Born Chinese", .tv, 2023, cover: "isbn/9781596431522"),
-            seed("A History of Violence", 1997, "A History of Violence", .movie, 2005, cover: "id/798183"),
-            seed("The Umbrella Academy", 2007, "The Umbrella Academy", .tv, 2019, cover: "isbn/9781593079789")
+            seed("The Sandman", 1989, "The Sandman", .tv, 2022, tmdbID: 90802),
+            seed("Invincible", 2003, "Invincible", .tv, 2021, tmdbID: 95557, cover: "id/844977"),
+            seed("Scott Pilgrim", 2004, "Scott Pilgrim vs. the World", .movie, 2010, tmdbID: 22538, cover: "isbn/9781932664089"),
+            seed("Watchmen", 1986, "Watchmen", .movie, 2009, tmdbID: 13183),
+            seed("The Walking Dead", 2003, "The Walking Dead", .tv, 2010, tmdbID: 1402, cover: "isbn/9781582406725"),
+            seed("Persepolis", 2000, "Persepolis", .movie, 2007, tmdbID: 2011),
+            seed("The Eternaut", 1957, "The Eternaut", .tv, 2025, tmdbID: 226362),
+            seed("Locke & Key", 2008, "Locke & Key", .tv, 2020, tmdbID: 86423, cover: "isbn/9781600102370"),
+            seed("Road to Perdition", 1998, "Road to Perdition", .movie, 2002, tmdbID: 4147, cover: "id/2787567"),
+            seed("American Born Chinese", 2006, "American Born Chinese", .tv, 2023, tmdbID: 135615, cover: "isbn/9781596431522"),
+            seed("A History of Violence", 1997, "A History of Violence", .movie, 2005, tmdbID: 59, cover: "id/798183"),
+            seed("The Umbrella Academy", 2007, "The Umbrella Academy", .tv, 2019, tmdbID: 75006, cover: "isbn/9781593079789")
         ].map { entry in
             var comic = entry
             comic.cover = covers[entry.title] ?? entry.cover
@@ -61,14 +69,14 @@ struct PanelPunkScreenAdaptation: Codable, Hashable, Sendable {
     }
 
     private static func seed(_ comic: String, _ year: Int, _ title: String,
-                             _ kind: PanelPunkScreenAdaptation.Kind, _ release: Int, cover: String? = nil) -> PanelPunkExternalComic {
+                             _ kind: PanelPunkScreenAdaptation.Kind, _ release: Int, tmdbID: Int, cover: String? = nil) -> PanelPunkExternalComic {
         PanelPunkExternalComic(id: "adaptation:curated:\(comic)", title: comic, year: year,
                               cover: cover.flatMap { URL(string: "https://covers.openlibrary.org/b/\($0)-M.jpg?default=false") },
-                              screenAdaptations: [.init(title: title, kind: kind, year: release)])
+                              screenAdaptations: [.init(title: title, kind: kind, year: release, tmdbID: tmdbID)])
     }
 
     static func fetch() async throws -> [PanelPunkExternalComic] {
-        try await PanelPunkDiscovery.cached("wikidata:screen-adaptations:v1", fresh: false) {
+        try await PanelPunkDiscovery.cached("wikidata:screen-adaptations:v2", fresh: false) {
             var url = URLComponents(string: "https://query.wikidata.org/sparql")!
             url.queryItems = [.init(name: "query", value: query)]
             guard let endpoint = url.url else { throw URLError(.badURL) }
@@ -93,9 +101,13 @@ struct PanelPunkScreenAdaptation: Codable, Hashable, Sendable {
                   screenID.range(of: #"^Q[1-9][0-9]*$"#, options: .regularExpression) != nil,
                   !row.comicTitle.value.isEmpty, !row.screenTitle.value.isEmpty else { continue }
             let key = "\(comicID):\(screenID)"
-            if let firstYear = pairings[key]?.screenAdaptations?.first?.year, firstYear <= year { continue }
-            let adaptation = PanelPunkScreenAdaptation(title: row.screenTitle.value, kind: kind, year: year,
-                                                       sourceURL: URL(string: "https://www.wikidata.org/wiki/\(screenID)"))
+            let previous = pairings[key]?.screenAdaptations?.first
+            let rawID = row.tmdb.flatMap { Int($0.value) }
+            let tmdbID = rawID.flatMap { $0 > 0 ? $0 : nil } ?? previous?.tmdbID
+            let adaptation = PanelPunkScreenAdaptation(title: row.screenTitle.value, kind: kind,
+                                                       year: min(year, previous?.year ?? year),
+                                                       sourceURL: URL(string: "https://www.wikidata.org/wiki/\(screenID)"),
+                                                       tmdbID: tmdbID)
             pairings[key] = PanelPunkExternalComic(id: "adaptation:wikidata:\(comicID)", title: row.comicTitle.value,
                                          screenAdaptations: [adaptation])
         }
@@ -121,9 +133,13 @@ struct PanelPunkScreenAdaptation: Codable, Hashable, Sendable {
             guard let adaptation = comic.screenAdaptations?.first else { continue }
             let key = pairingKey(comic.title, adaptation)
             if let index = pairingIndexes[key] {
-                if let matching = entries[index].screenAdaptations?.firstIndex(where: { pairingKey(entries[index].title, $0) == key }),
-                   entries[index].screenAdaptations?[matching].sourceURL == nil {
-                    entries[index].screenAdaptations?[matching].sourceURL = adaptation.sourceURL
+                if let matching = entries[index].screenAdaptations?.firstIndex(where: { pairingKey(entries[index].title, $0) == key }) {
+                    if entries[index].screenAdaptations?[matching].sourceURL == nil {
+                        entries[index].screenAdaptations?[matching].sourceURL = adaptation.sourceURL
+                    }
+                    if entries[index].screenAdaptations?[matching].tmdbID == nil {
+                        entries[index].screenAdaptations?[matching].tmdbID = adaptation.tmdbID
+                    }
                 }
             } else if let index = itemIndexes[comic.id] {
                 entries[index].screenAdaptations?.append(adaptation)
@@ -143,12 +159,13 @@ struct PanelPunkScreenAdaptation: Codable, Hashable, Sendable {
     }
 
     private static let query = """
-    SELECT ?comic ?comicTitle ?screen ?screenTitle ?kind ?year WHERE {
+    SELECT ?comic ?comicTitle ?screen ?screenTitle ?kind ?year ?tmdb WHERE {
       VALUES ?comicType { wd:Q14406742 wd:Q725377 wd:Q1760610 wd:Q2831984 }
-      VALUES (?screenType ?kind) { (wd:Q11424 "Movie") (wd:Q5398426 "TV") }
+      VALUES (?screenType ?kind ?tmdbProperty) { (wd:Q11424 "Movie" wdt:P4947) (wd:Q5398426 "TV" wdt:P4983) }
       ?screen wdt:P144 ?comic; wdt:P31 ?screenType; wdt:P577 ?released;
               rdfs:label ?screenTitle.
       ?comic wdt:P31 ?comicType; rdfs:label ?comicTitle.
+      OPTIONAL { ?screen ?tmdbProperty ?tmdb }
       FILTER(?released <= NOW())
       BIND(YEAR(?released) AS ?year)
       FILTER(LANG(?screenTitle) = "en" && LANG(?comicTitle) = "en")

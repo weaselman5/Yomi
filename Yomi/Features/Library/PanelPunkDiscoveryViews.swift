@@ -4,6 +4,8 @@ struct PanelPunkExternalDetail: View {
     let comic: PanelPunkExternalComic
     @State private var enriched: PanelPunkExternalComic?
     @State private var metadataError: String?
+    @State private var streamPunkUnavailable = false
+    @Environment(\.openURL) private var openURL
 
     private var displayed: PanelPunkExternalComic { enriched ?? comic }
 
@@ -20,10 +22,28 @@ struct PanelPunkExternalDetail: View {
                 if let adaptations = comic.screenAdaptations, !adaptations.isEmpty {
                     PanelPunkCaptionHeader(title: "Screen Adaptations", icon: "film")
                     ForEach(adaptations, id: \.self) { adaptation in
-                        if let source = adaptation.sourceURL {
-                            Link(adaptation.caption, destination: source)
-                        } else {
-                            Text(adaptation.caption)
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let source = adaptation.sourceURL {
+                                Link(adaptation.caption, destination: source)
+                            } else {
+                                Text(adaptation.caption)
+                            }
+                            if let url = adaptation.streamPunkURL {
+                                Button {
+                                    openURL(url) { accepted in
+                                        if !accepted { streamPunkUnavailable = true }
+                                    }
+                                } label: {
+                                    Label {
+                                        Text("Open in StreamPunk")
+                                    } icon: {
+                                        Image("StreamPunkLogo").resizable().scaledToFit()
+                                            .frame(width: 22, height: 22)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .accessibilityHidden(true)
+                                    }
+                                }.buttonStyle(.bordered)
+                            }
                         }
                     }
                 }
@@ -67,6 +87,11 @@ struct PanelPunkExternalDetail: View {
         }
         .navigationTitle(displayed.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .alert("StreamPunk could not open", isPresented: $streamPunkUnavailable) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Install a StreamPunk build that supports opening movie and TV detail links.")
+        }
         .task(id: comic.id) {
             do {
                 if (comic.id.hasPrefix("essential:") || comic.id.hasPrefix("adaptation:") || comic.id.hasPrefix("eisner:")),
