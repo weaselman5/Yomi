@@ -1,5 +1,12 @@
 import SwiftUI
 
+enum PanelPunkDetailRow: String, CaseIterable {
+    case synopsis = "Synopsis"
+    case notes = "Notes"
+    case issues = "Issues"
+    case related = "You May Also Like"
+}
+
 enum PanelPunkHomeSection: String, CaseIterable, Identifiable {
     case rows = "Home Rows"
     case discover = "Discover Cards"
@@ -7,13 +14,14 @@ enum PanelPunkHomeSection: String, CaseIterable, Identifiable {
     case detail = "Comic Details"
 
     var id: String { rawValue }
+    var title: String { self == .detail ? "Detail Rows" : rawValue }
 
     var defaults: [String] {
         switch self {
         case .rows: ["Resume", "Recently Added", "Daily Picks", "My Library", "Discover", "Watchlist", "New Releases", "Popular", "Essentials", "Story Arcs", "Creator Spotlight"]
         case .discover: ["Sources", "Decades", "Collections", "Publishers", "Writers", "Artists", "Genres", "Characters", "Teams", "Locations", "Imprints", "Essentials", "Story Arcs", "From Page to Screen", "Eisner Awards"]
         case .library: ["All Comics", "Reading", "Completed", "History", "New Issues", "Punk Roulette", "My Favorites"]
-        case .detail: ["You May Also Like"]
+        case .detail: PanelPunkDetailRow.allCases.map(\.rawValue)
         }
     }
 
@@ -57,6 +65,13 @@ struct PanelPunkHomeLayout: RawRepresentable {
         get {
             var seen = Set<String>()
             let stored = (sections[section.rawValue] ?? []).filter { section.defaults.contains($0.id) && seen.insert($0.id).inserted }
+            // The previous editor only persisted the recommendation row. Place that saved
+            // preference in its default position without treating it as a reorder.
+            if section == .detail, stored.count == 1, stored.first?.id == PanelPunkDetailRow.related.rawValue {
+                return section.defaults.map { id in
+                    stored.first { $0.id == id } ?? PanelPunkLayoutItem(id: id)
+                }
+            }
             return stored + section.defaults.filter { !seen.contains($0) }.map { PanelPunkLayoutItem(id: $0) }
         }
         set { sections[section.rawValue] = newValue }
@@ -86,13 +101,15 @@ struct PanelPunkLayoutEditor: View {
                 ForEach(layout[section]) { item in
                     VStack(alignment: .leading) {
                         Toggle(item.id, isOn: binding(item, \.visible, default: true))
-                        Picker("Size", selection: sizeBinding(item)) {
-                            Text("Compact").tag(0)
-                            Text("Standard").tag(1)
-                            Text("Large").tag(2)
-                            if layout.size(item, in: section) == 3 { Text("Extra Large").tag(3) }
+                        if section != .detail || item.id == PanelPunkDetailRow.related.rawValue {
+                            Picker("Size", selection: sizeBinding(item)) {
+                                Text("Compact").tag(0)
+                                Text("Standard").tag(1)
+                                Text("Large").tag(2)
+                                if layout.size(item, in: section) == 3 { Text("Extra Large").tag(3) }
+                            }
+                            .pickerStyle(.menu)
                         }
-                        .pickerStyle(.menu)
                     }
                 }
                 .onMove { source, target in
@@ -103,8 +120,8 @@ struct PanelPunkLayoutEditor: View {
             }
             Button("Restore Defaults") { layout.restore(section) }
         }
-        .navigationTitle(section.rawValue)
-        .toolbar { if section != .detail { EditButton() } }
+        .navigationTitle(section.title)
+        .toolbar { EditButton() }
     }
 
     private func binding<T>(_ item: PanelPunkLayoutItem, _ key: WritableKeyPath<PanelPunkLayoutItem, T>, default fallback: T) -> Binding<T> {

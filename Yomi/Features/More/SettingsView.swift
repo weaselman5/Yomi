@@ -1067,7 +1067,7 @@ struct PanelPunkHomeSettings: View {
     var body: some View {
         Form {
             ForEach(PanelPunkHomeSection.allCases) { section in
-                NavigationLink(section.rawValue) { PanelPunkLayoutEditor(section: section) }
+                NavigationLink(section.title) { PanelPunkLayoutEditor(section: section) }
             }
             picker("Publisher logos", $publisherLogo)
             picker("Hero height", $hero)

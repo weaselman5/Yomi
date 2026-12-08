@@ -288,25 +288,29 @@ struct MangaDetailView: View {
     @State private var loadingRecommendations = true
     @State private var recommendationAttempt = 0
 
+    private var visibleDetailRows: [PanelPunkLayoutItem] {
+        homeLayout[.detail].filter(\.visible)
+    }
+
+    private var showsRecommendations: Bool {
+        visibleDetailRows.contains { $0.id == PanelPunkDetailRow.related.rawValue }
+    }
+
     private var recommendationKey: String {
-        guard homeLayout[.detail].first?.visible == true else { return "" }
+        guard showsRecommendations else { return "" }
         return [manga.id, manga.author ?? "", manga.artist ?? "", String(recommendationAttempt)].joined(separator: "|")
     }
 
     var body: some View {
         List {
             headerSection
-            synopsisSection
-            notesSection
             sourceMissingSection
-            chaptersSection
-            if let shelf = homeLayout[.detail].first, shelf.visible {
-                PanelPunkRelatedShelf(comics: recommendations, size: homeLayout.size(shelf, in: .detail),
-                                      loading: loadingRecommendations, retry: { recommendationAttempt += 1 })
+            ForEach(visibleDetailRows) { item in
+                detailRow(item)
             }
         }
         .task(id: recommendationKey) {
-            guard homeLayout[.detail].first?.visible == true else { return }
+            guard showsRecommendations else { return }
             loadingRecommendations = true
             defer { if !Task.isCancelled { loadingRecommendations = false } }
             if let related = try? await PanelPunkDiscovery.recommended(manga, fresh: recommendationAttempt > 0, update: { results in
@@ -691,6 +695,18 @@ struct MangaDetailView: View {
     }
 
     // MARK: - Sections
+
+    @ViewBuilder private func detailRow(_ item: PanelPunkLayoutItem) -> some View {
+        switch PanelPunkDetailRow(rawValue: item.id) {
+        case .synopsis: synopsisSection
+        case .notes: notesSection
+        case .issues: chaptersSection
+        case .related:
+            PanelPunkRelatedShelf(comics: recommendations, size: homeLayout.size(item, in: .detail),
+                                  loading: loadingRecommendations, retry: { recommendationAttempt += 1 })
+        case nil: EmptyView()
+        }
+    }
 
     @AppStorage("ppDetailCoverSize") private var detailCoverSize = 1
     @Environment(\.horizontalSizeClass) private var detailSizeClass
