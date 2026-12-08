@@ -157,6 +157,9 @@ private struct PanelPunkReadingSources: View {
     let comic: PanelPunkExternalComic
     @AppStorage("ppSourceLayout") private var sourceLayout = PanelPunkIssueLayout.grid.rawValue
     @State private var matches: [Manga] = []
+    @State private var challenges: [PanelPunkDiscovery.ReadingVerification] = []
+    @State private var verificationSheet: PanelPunkDiscovery.ReadingVerification?
+    @State private var retrySourceID: String?
     @State private var cachedIssueCounts: [String: Int] = [:]
     @State private var loading = true
     @State private var error: String?
@@ -185,19 +188,20 @@ private struct PanelPunkReadingSources: View {
                             .accessibilityAddTraits(layout == option ? .isSelected : [])
                     }
                 }
+                verificationControls
                 sourceResults
                 if loading {
                     ProgressView(matches.isEmpty ? "Searching enabled sources…" : "Searching remaining sources…").font(.subheadline)
                 } else {
                     if matches.isEmpty {
                         ContentUnavailableView("No matching sources", systemImage: "books.vertical",
-                                               description: Text(error ?? "No enabled source returned a matching title."))
+                                               description: Text(challenges.isEmpty ? (error ?? "No enabled source returned a matching title.") : "Complete the source verification above, then retry."))
                     }
                     HStack {
                         NavigationLink { GlobalSearchView(initialQuery: comic.searchTitle) } label: {
                             Label("Search by Title", systemImage: "magnifyingglass")
                         }
-                        Button("Retry", systemImage: "arrow.clockwise") { attempt += 1 }
+                        Button("Retry", systemImage: "arrow.clockwise") { retrySourceID = nil; attempt += 1 }
                     }.buttonStyle(.bordered)
                 }
         }
@@ -212,17 +216,73 @@ private struct PanelPunkReadingSources: View {
             }.value
             if !Task.isCancelled { cachedIssueCounts = counts }
         }
+        .sheet(item: $verificationSheet) { source in
+            CFBypassView(initialURL: source.url, isWebsite: true) {
+                // If the first search is still running, restart all sources so
+                // those not reached yet aren't silently skipped.
+                retrySourceID = loading ? nil : source.id
+                attempt += 1
+            }
+        }
         .task(id: attempt) {
+            let target = retrySourceID
+            let retained = target == nil ? [] : matches.filter { $0.sourceId != target }
             loading = true
             defer { if !Task.isCancelled { loading = false } }
             error = nil
+            if let target { challenges.removeAll { $0.id == target } }
+            else { challenges = [] }
+            func merge(_ results: [Manga]) -> [Manga] {
+                var seen = Set<String>()
+                let merged = (results + retained).filter { seen.insert($0.id).inserted }
+                // Only a targeted retry can reorder the retained results. Preserve
+                // Batcave's priority regardless of which source was verified.
+                return merged.filter { isBatcave($0.sourceId) } + merged.filter { !isBatcave($0.sourceId) }
+            }
             do {
-                let found = try await PanelPunkDiscovery.sourceMatches(comic) { results in
-                    if !Task.isCancelled { matches = results }
+                let found = try await PanelPunkDiscovery.sourceMatches(comic, onlySourceID: target, verification: { challenge in
+                    guard !Task.isCancelled else { return }
+                    challenges.removeAll { $0.id == challenge.id }
+                    challenges.append(challenge)
+                }) { results in
+                    if !Task.isCancelled { matches = merge(results) }
                 }
-                if !Task.isCancelled { matches = found }
+                if !Task.isCancelled { matches = merge(found) }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func isBatcave(_ id: String) -> Bool {
+        (SourceStatus.sourceName(id) + " " + id).lowercased()
+            .filter { $0.isLetter || $0.isNumber }.contains("batcave")
+    }
+
+    private var verificationControls: some View {
+        let manual = PanelPunkDiscovery.batcaveVerificationOptions().filter { source in
+            !challenges.contains { $0.id == source.id } && !matches.contains { $0.sourceId == source.id }
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(challenges) { source in
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(source.name + " requires verification", systemImage: "shield.lefthalf.filled")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Open the source website, complete its verification yourself, then tap Done to retry here.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Verify " + source.name, systemImage: "globe") { verificationSheet = source }
+                        .buttonStyle(.borderedProminent).tint(.red)
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(canvas.surface1, in: RoundedRectangle(cornerRadius: 10))
+            }
+            if !loading {
+                ForEach(manual) { source in
+                    Button("Verify " + source.name, systemImage: "shield") { verificationSheet = source }
+                        .buttonStyle(.bordered).tint(.red)
+                    Text("If Batcave did not return a result, complete any website verification and retry without leaving this comic.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -892,7 +952,7 @@ struct PanelPunkDirectoryTile: View {
                     }
             } else { PanelPunkDirectoryView(directory: directory) }
         } label: {
-            HStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
                 ZStack {
                     if covers.isEmpty { Image(systemName: icon).font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
                     ForEach(Array(covers.enumerated()), id: \.offset) { entry in
@@ -904,7 +964,6 @@ struct PanelPunkDirectoryTile: View {
                     }
                 }.frame(width: PanelPunkShelfSize.width(size, base: 68))
                 PanelPunkHubTitle(name: directory.rawValue)
-                Spacer(minLength: 0)
             }
             .padding(12)
             .frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))

@@ -1211,6 +1211,8 @@ struct PanelPunkOutlineNumber: View {
     static var nextIssueArtworkPage: [String: Int] = [:]
     static var nextCVArtworkOffset: [String: Int] = [:]
     private static var requestedIssueNumbers: [String: Set<String>] = [:]
+    private static var artworkJobs: [String: Task<Void, Never>] = [:]
+    private static var artworkWaiters: [String: Int] = [:]
     static var covers: [String: [String: String]] = {
         (try? JSONDecoder().decode([String: [String: String]].self, from: Data(contentsOf: file))) ?? [:]
     }()
@@ -1283,7 +1285,8 @@ struct PanelPunkOutlineNumber: View {
         if let task = imageTasks[value] { return await task.value }
         guard let url = URL(string: value), url.scheme == "https" else { return nil }
         let task = Task<UIImage?, Never> {
-            guard let (data, response) = try? await URLSession.shared.data(from: url),
+            let request = URLRequest(url: url, timeoutInterval: 15)
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
                   let http = response as? HTTPURLResponse, http.statusCode == 200,
                   let image = UIImage(data: data) else { return nil }
             let destination = imageFile(value)
@@ -1307,18 +1310,43 @@ struct PanelPunkOutlineNumber: View {
         let key = PanelPunkMetron.key(manga)
         let issue = String(Double(n))
         if let url = covers[key]?[issue] { return url }
+        guard !Task.isCancelled, !PanelPunkMetron.token().isEmpty || !apiKey().isEmpty else { return nil }
+        if artworkJobs[key] == nil, (attempted[key] ?? .distantPast) >= Date() { return nil }
         requestedIssueNumbers[key, default: []].insert(issue)
-        while busy {
-            if let url = covers[key]?[issue] { return url }
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return nil }
-        }
-        if let url = covers[key]?[issue] { return url }
-        guard !Task.isCancelled, (attempted[key] ?? .distantPast) < Date(), !PanelPunkMetron.token().isEmpty || !apiKey().isEmpty else { return nil }
-        busy = true
+        artworkWaiters[key, default: 0] += 1
         defer {
-            busy = false
-            requestedIssueNumbers.removeValue(forKey: key)
+            let remaining = max(0, artworkWaiters[key, default: 1] - 1)
+            if remaining == 0 {
+                artworkWaiters.removeValue(forKey: key)
+                artworkJobs[key]?.cancel()
+            } else {
+                artworkWaiters[key] = remaining
+            }
         }
+        if artworkJobs[key] == nil {
+            artworkJobs[key] = Task {
+                defer {
+                    artworkJobs.removeValue(forKey: key)
+                    requestedIssueNumbers.removeValue(forKey: key)
+                }
+                // Keep the global metadata budget, but every visible card,
+                // including the first caller, can consume each published page.
+                while busy {
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                }
+                guard !Task.isCancelled else { return }
+                await loadIssueArtwork(manga, key: key, issue: issue)
+            }
+        }
+        while artworkJobs[key] != nil {
+            if let url = covers[key]?[issue] { return url }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+        }
+        return covers[key]?[issue]
+    }
+    private static func loadIssueArtwork(_ manga: Manga, key: String, issue: String) async {
+        busy = true
+        defer { busy = false }
         attempted[key] = Date(timeIntervalSinceNow: 900)
         var found = covers[key] ?? [:]
         func publish() {
@@ -1385,7 +1413,6 @@ struct PanelPunkOutlineNumber: View {
         }
         publish()
         if Task.isCancelled { attempted.removeValue(forKey: key) }
-        return found[issue]
     }
 }
 

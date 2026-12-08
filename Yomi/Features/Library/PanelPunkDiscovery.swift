@@ -792,8 +792,33 @@ extension PanelPunkDiscovery {
         return label.lowercased().filter { $0.isLetter || $0.isNumber }.contains("batcave")
     }
 
-    static func sourceMatches(_ comic: PanelPunkExternalComic, update: ([Manga]) -> Void = { _ in }) async throws -> [Manga] {
-        let enabled = await enabledSources()
+    struct ReadingVerification: Identifiable {
+        let id: String
+        let name: String
+        let url: String
+    }
+
+    // The manual source website stays in the existing browser sheet. Do not attempt
+    // to solve challenges automatically or change the source's session policy.
+    static func batcaveVerificationOptions() -> [ReadingVerification] {
+        let off = Set(AppSettings.shared.turnedOffSourceIds)
+        let safe = SafeMode.filter
+        guard KeiyoushiJVMHost.isAvailable else { return [] }
+        return KeiyoushiRepository.shared.installedSources.compactMap { installed in
+            let source = installed.source
+            let id = KeiyoushiMapping.sourcePrefix + source.id
+            guard !off.contains(id), !safe.hidesSource(id), preferredReadingSource(id),
+                  let url = URL(string: source.homeURL),
+                  let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  url.host != nil else { return nil }
+            return ReadingVerification(id: id, name: source.name, url: source.homeURL)
+        }
+    }
+
+    static func sourceMatches(_ comic: PanelPunkExternalComic, onlySourceID: String? = nil,
+                              verification: (ReadingVerification) -> Void = { _ in },
+                              update: ([Manga]) -> Void = { _ in }) async throws -> [Manga] {
+        let enabled = await enabledSources().filter { onlySourceID == nil || $0.id == onlySourceID }
         let sources = enabled.filter { preferredReadingSource($0.id) } + enabled.filter { !preferredReadingSource($0.id) }
         try Task.checkCancellation()
         guard !sources.isEmpty else { throw Failure.noSources }
@@ -826,6 +851,14 @@ extension PanelPunkDiscovery {
                     if !compatible.isEmpty { break }
                 } catch {
                     try Task.checkCancellation()
+                    let message = error.localizedDescription
+                    if case .keiyoushi = source.backend, message.hasPrefix("CLOUDFLARE:") {
+                        let address = String(message.dropFirst("CLOUDFLARE:".count))
+                        if let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+                           ["http", "https"].contains(scheme), url.host != nil {
+                            verification(ReadingVerification(id: source.id, name: SourceStatus.sourceName(source.id), url: address))
+                        }
+                    }
                     lastError = error
                     break
                 }

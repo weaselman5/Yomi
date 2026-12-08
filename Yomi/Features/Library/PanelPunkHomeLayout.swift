@@ -133,6 +133,7 @@ struct PanelPunkHomeLayout: RawRepresentable {
 struct PanelPunkLayoutEditor: View {
     let section: PanelPunkHomeSection
     @AppStorage(PanelPunkHomeLayout.key) private var layout = PanelPunkHomeLayout()
+    @AppStorage("ppResumeStyle") private var resumeStyle = "Storyboard"
 
     var body: some View {
         List {
@@ -140,6 +141,14 @@ struct PanelPunkLayoutEditor: View {
                 ForEach(layout[section]) { item in
                     VStack(alignment: .leading) {
                         Toggle(item.id, isOn: binding(item, \.visible, default: true))
+                        if section == .rows && item.id == "Resume" {
+                            Picker("Resume Style", selection: $resumeStyle) {
+                                Text("Storyboard").tag("Storyboard")
+                                Text("Circles").tag("Circles")
+                            }.pickerStyle(.menu)
+                            Text("Choose the original comic storyboard or a compact row of circular reading previews.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if section != .detail || item.id == PanelPunkDetailRow.related.rawValue {
                             Picker("Size", selection: sizeBinding(item)) {
                                 Text("Compact").tag(0)
@@ -157,7 +166,10 @@ struct PanelPunkLayoutEditor: View {
                     layout[section] = items
                 }
             }
-            Button("Restore Defaults") { layout.restore(section) }
+            Button("Restore Defaults") {
+                layout.restore(section)
+                if section == .rows { resumeStyle = "Storyboard" }
+            }
         }
         .navigationTitle(section.title)
         .toolbar { EditButton() }

@@ -2282,7 +2282,7 @@ private struct PanelPunkHomeHubs: View {
             }.buttonStyle(.plain)
         case "Punk Roulette":
             NavigationLink { PanelPunkRoulette(titles: titles) } label: {
-                HStack(spacing: 8) {
+                HStack(alignment: .center, spacing: 12) {
                     Image("OnboardingIcon").resizable().scaledToFit().frame(width: 42, height: 48)
                     Text("?").font(.system(size: 32, weight: .black)).foregroundStyle(Color(red: 1, green: 0.92, blue: 0.76))
                     PanelPunkHubTitle(name: name)
@@ -2370,7 +2370,7 @@ private struct PanelPunkHomeHubs: View {
 
     private func tile(_ name: String, size: Int, color: Color, items: [Manga], icon: String = "books.vertical", covers: [URL] = []) -> some View {
         let artwork = covers.isEmpty ? items.map { PanelPunkArtwork.seriesCover($0) ?? $0.coverURL } : covers.map(Optional.some)
-        return HStack(spacing: 8) {
+        return HStack(alignment: .center, spacing: 12) {
             ZStack {
                 if artwork.isEmpty { Image(systemName: icon).font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
                 if name == PanelPunkCollectionsView.Kind.publisher.rawValue {
@@ -2392,8 +2392,8 @@ private struct PanelPunkHomeHubs: View {
                 }
                 }
             }.frame(width: PanelPunkShelfSize.width(size, base: 68))
+                .padding(.trailing, name == PanelPunkCollectionsView.Kind.publisher.rawValue ? 4 : 0)
             PanelPunkHubTitle(name: name)
-            Spacer(minLength: 0)
         }.padding(12).frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))
             .foregroundStyle(.white)
             .background(LinearGradient(colors: [color, color.opacity(0.85), color.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
@@ -2636,7 +2636,8 @@ struct PanelPunkHubTitle: View {
     let name: String
     var body: some View {
         Text(name).font(.system(size: 13, weight: .bold)).lineLimit(2, reservesSpace: true)
-            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .accessibilityLabel(name)
     }
 }

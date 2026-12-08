@@ -77,6 +77,7 @@ struct ContinueReadingRow: View {
     @Environment(\.yomiCanvas) private var canvas
 
     @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
+    @AppStorage("ppResumeStyle") private var resumeStyle = "Storyboard"
     private var resumeSize: Int {
         homeLayout.size(homeLayout[.rows].first { $0.id == "Resume" } ?? PanelPunkLayoutItem(id: "Resume"), in: .rows)
     }
@@ -91,7 +92,19 @@ struct ContinueReadingRow: View {
         VStack(alignment: .leading, spacing: 0) {
             if !visibleItems.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    if branded {
+                    if branded && resumeStyle == "Circles" {
+                        PanelPunkShelf {
+                            PanelPunkVerticalShelfLabel(title: "Resume", icon: "book",
+                                height: PanelPunkShelfSize.width(resumeSize, base: 130) + 58, branded: true)
+                        } content: {
+                            LazyHStack(alignment: .top, spacing: 15) {
+                                ForEach(visibleItems) { item in
+                                    resumeCell(item)
+                                        .environment(\.panelPunkCircularResume, true)
+                                }
+                            }
+                        }
+                    } else if branded {
                         PanelPunkShelf {
                             PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: storyboardRailHeight, branded: true)
                         } content: {
@@ -273,6 +286,14 @@ enum ResumeReading {
 private struct PanelPunkResumeBrandedKey: EnvironmentKey { static let defaultValue = false }
 private extension EnvironmentValues { var panelPunkResumeBranded: Bool { get { self[PanelPunkResumeBrandedKey.self] } set { self[PanelPunkResumeBrandedKey.self] = newValue } } }
 
+private struct PanelPunkCircularResumeKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues {
+    var panelPunkCircularResume: Bool {
+        get { self[PanelPunkCircularResumeKey.self] }
+        set { self[PanelPunkCircularResumeKey.self] = newValue }
+    }
+}
+
 private struct PanelPunkStoryboardRoleKey: EnvironmentKey { static let defaultValue = 0 }
 private extension EnvironmentValues {
     var panelPunkStoryboardRole: Int {
@@ -298,6 +319,7 @@ private struct ContinueShelfLabel: View {
         homeLayout.size(homeLayout[.rows].first { $0.id == "Resume" } ?? PanelPunkLayoutItem(id: "Resume"), in: .rows)
     }
     @Environment(\.panelPunkStoryboardRole) private var storyboardRole
+    @Environment(\.panelPunkCircularResume) private var circular
     private var baseWidth: CGFloat { PanelPunkShelfSize.width(resumeSize, base: 235) }
     private var width: CGFloat { storyboardRole == 1 ? baseWidth * 0.82 : storyboardRole == 2 ? baseWidth * 0.88 : baseWidth }
     private var smallHeight: CGFloat { baseWidth * 0.40 }
@@ -313,6 +335,60 @@ private struct ContinueShelfLabel: View {
     }
 
     var body: some View {
+        if circular {
+            circleLabel
+        } else {
+            storyboardLabel
+        }
+    }
+
+    private var circleLabel: some View {
+        let diameter = PanelPunkShelfSize.width(resumeSize, base: 130)
+        let cream = Color(red: 0.98, green: 0.95, blue: 0.86)
+        let issue = chapterName.map { name -> String in
+            let stripped = name.replacingOccurrences(of: title, with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return Notation.shortChapter(stripped.isEmpty ? name : stripped)
+        }
+        let detail = [issue, pageNumber.map { "Page \($0)" }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(spacing: 6) {
+            ZStack {
+                Circle().fill(.black.opacity(0.25))
+                Group {
+                    if let preview {
+                        Image(uiImage: preview).resizable().scaledToFill()
+                    } else if let customCoverPath, let uiImage = UIImage(contentsOfFile: customCoverPath) {
+                        Image(uiImage: uiImage).resizable().scaledToFill()
+                    } else {
+                        CoverImage(url: coverURL)
+                    }
+                }
+                .frame(width: diameter, height: diameter)
+                .clipShape(Circle())
+                Circle().strokeBorder(cream.opacity(0.9), lineWidth: 3)
+                Circle().trim(from: 0, to: min(max(progress, 0), 1))
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(2)
+                if isLoading {
+                    ProgressView().padding(12).background(.ultraThinMaterial, in: Circle())
+                } else {
+                    Image(systemName: "play.fill").font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white).frame(width: 40, height: 40)
+                        .background(.black.opacity(0.6), in: Circle())
+                }
+            }
+            .frame(width: diameter, height: diameter)
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                .lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
+            Text(detail.isEmpty ? "Resume reading" : detail)
+                .font(.caption2).foregroundStyle(cream.opacity(0.9)).lineLimit(1)
+        }
+        .frame(width: diameter + 8, alignment: .center)
+        .contentShape(Rectangle())
+    }
+
+    private var storyboardLabel: some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 if let preview {
