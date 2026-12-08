@@ -426,27 +426,31 @@ struct PanelPunkEntityComics: View {
 struct PanelPunkRelatedShelf: View {
     let comics: [PanelPunkExternalComic]
     let size: Int
+    let loading: Bool
+    let retry: () -> Void
     private var width: CGFloat { PanelPunkShelfSize.width(size, base: 120) }
 
     var body: some View {
-        Group {
-            if !comics.isEmpty {
-                Section {
-                    VStack(alignment: .leading, spacing: 12) {
-                        PanelPunkCaptionHeader(title: "You May Also Like", icon: "sparkles")
-                        ScrollView(.horizontal) {
-                            LazyHStack(alignment: .top, spacing: 12) {
-                                ForEach(comics) { comic in PanelPunkDiscoveryPoster(comic: comic, width: width) }
-                            }
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                PanelPunkCaptionHeader(title: "You May Also Like", icon: "sparkles")
+                if !comics.isEmpty {
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(comics) { comic in PanelPunkDiscoveryPoster(comic: comic, width: width) }
                         }
-                        .scrollIndicators(.hidden)
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                    .scrollIndicators(.hidden)
+                } else if loading {
+                    ProgressView("Finding related titles…").font(.footnote)
+                } else {
+                    Text("No related titles found yet.").font(.footnote).foregroundStyle(.secondary)
+                    Button("Retry", action: retry).buttonStyle(.borderless)
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
-
     }
 }
 

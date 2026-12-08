@@ -285,6 +285,13 @@ struct MangaDetailView: View {
     @State private var showPanelPunkLinks = false
     @State private var confirmLibraryRemoval = false
     @State private var recommendations: [PanelPunkExternalComic] = []
+    @State private var loadingRecommendations = true
+    @State private var recommendationAttempt = 0
+
+    private var recommendationKey: String {
+        guard homeLayout[.detail].first?.visible == true else { return "" }
+        return [manga.id, manga.author ?? "", manga.artist ?? "", String(recommendationAttempt)].joined(separator: "|")
+    }
 
     var body: some View {
         List {
@@ -292,14 +299,19 @@ struct MangaDetailView: View {
             synopsisSection
             notesSection
             sourceMissingSection
-            chaptersSection
             if let shelf = homeLayout[.detail].first, shelf.visible {
-                PanelPunkRelatedShelf(comics: recommendations, size: homeLayout.size(shelf, in: .detail))
+                PanelPunkRelatedShelf(comics: recommendations, size: homeLayout.size(shelf, in: .detail),
+                                      loading: loadingRecommendations, retry: { recommendationAttempt += 1 })
             }
+            chaptersSection
         }
-        .task(id: homeLayout[.detail].first?.visible == true ? manga.id : "") {
+        .task(id: recommendationKey) {
             guard homeLayout[.detail].first?.visible == true else { return }
-            if let related = try? await PanelPunkDiscovery.recommended(manga), !Task.isCancelled {
+            loadingRecommendations = true
+            defer { if !Task.isCancelled { loadingRecommendations = false } }
+            if let related = try? await PanelPunkDiscovery.recommended(manga, fresh: recommendationAttempt > 0, update: { results in
+                if !Task.isCancelled { recommendations = results }
+            }), !Task.isCancelled {
                 recommendations = related
             }
         }

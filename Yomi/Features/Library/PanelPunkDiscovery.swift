@@ -398,9 +398,13 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         }
         if parts[0] == "metron" {
             let series: Series = try await metron("series/\(id)")
-            let issues: Page<Issue>? = try? await metron("issue", [.init(name: "series_id", value: String(id))])
             var result = series.comic
-            result.cover = issues?.results.first?.comic.cover
+            if let cover = comic.cover {
+                result.cover = cover
+            } else {
+                let issues: Page<Issue>? = try? await metron("issue", [.init(name: "series_id", value: String(id))])
+                result.cover = issues?.results.lazy.compactMap { $0.comic.cover }.first
+            }
             return result
         }
         return comic
@@ -563,19 +567,44 @@ extension PanelPunkDiscovery {
         return matches
     }
 
-    private static let essentialTitles: [(String, Int, String)] = [
-        ("Watchmen", 1986, "DC Comics"), ("Maus", 1986, "Pantheon"),
-        ("The Sandman", 1989, "DC Comics"), ("Akira", 1982, "Kodansha"),
-        ("Understanding Comics", 1993, "Tundra"), ("Bone", 1991, "Cartoon Books"),
-        ("Hellboy: Seed of Destruction", 1994, "Dark Horse Comics"),
-        ("Marvels", 1994, "Marvel"), ("Persepolis", 2000, "L’Association"),
-        ("Love and Rockets", 1982, "Fantagraphics"), ("Saga", 2012, "Image Comics"),
-        ("March", 2013, "Top Shelf Productions"), ("Monstress", 2015, "Image Comics"),
-        ("A Contract with God", 1978, "Baronet"), ("The Eternaut", 1957, "Editorial Frontera")
+    // Cover references point to matching editions in Open Library's Covers API.
+    private static let essentialTitles: [(title: String, year: Int, publisher: String, cover: String)] = [
+        ("Watchmen", 1986, "DC Comics", "isbn/9781401245252"),
+        ("Maus", 1986, "Pantheon", "isbn/9780679748403"),
+        ("The Sandman", 1989, "DC Comics", "isbn/9781401284770"),
+        ("Akira", 1982, "Kodansha", "isbn/9781935429005"),
+        ("Understanding Comics", 1993, "Tundra", "isbn/9780060976255"),
+        ("Bone", 1991, "Cartoon Books", "isbn/9780439706407"),
+        ("Hellboy: Seed of Destruction", 1994, "Dark Horse Comics", "id/5273865"),
+        ("Marvels", 1994, "Marvel", "id/950586"),
+        ("Persepolis", 2000, "L’Association", "isbn/9780375714573"),
+        ("Love and Rockets", 1982, "Fantagraphics", "id/12778881"),
+        ("Saga", 2012, "Image Comics", "isbn/9781607066019"),
+        ("March", 2013, "Top Shelf Productions", "isbn/9781603093002"),
+        ("Monstress", 2015, "Image Comics", "isbn/9781632157096"),
+        ("A Contract with God", 1978, "Baronet", "isbn/9780393328042"),
+        ("The Eternaut", 1957, "Editorial Frontera", "id/11348505")
     ]
 
-    static let essentials = essentialTitles.map { title, year, publisher in
-        PanelPunkExternalComic(id: "essential:\(year):\(title)", title: title, year: year, publisher: publisher)
+    static let essentials = essentialTitles.map { entry in
+        PanelPunkExternalComic(id: "essential:\(entry.year):\(entry.title)", title: entry.title, year: entry.year,
+                               cover: URL(string: "https://covers.openlibrary.org/b/\(entry.cover)-M.jpg?default=false"),
+                               publisher: entry.publisher)
+    }
+
+    static func coveredSeries(_ issues: [Issue]) -> [PanelPunkExternalComic] {
+        unique(issues.compactMap { issue in
+            guard let cover = issue.comic.cover else { return nil }
+            return PanelPunkExternalComic(id: "metron:series:\(issue.series.id)", title: issue.series.name,
+                                          year: issue.series.year_began, cover: cover)
+        })
+    }
+
+    private static func creatorComics(_ creator: Entity, page: Int = 1, fresh: Bool = false) async throws -> Page<Issue> {
+        try await metron("issue", [
+            .init(name: "creator_id", value: String(creator.id)),
+            .init(name: "page", value: String(page))
+        ], fresh: fresh)
     }
 
     static func searchSeries(_ title: String, year: Int? = nil, fresh: Bool = false) async throws -> PanelPunkExternalComic? {
@@ -607,9 +636,27 @@ extension PanelPunkDiscovery {
         return scoped[index]
     }
 
-    static func recommended(_ manga: Manga, fresh: Bool = false) async throws -> [PanelPunkExternalComic] {
+    static func recommended(_ manga: Manga, fresh: Bool = false,
+                            update: ([PanelPunkExternalComic]) -> Void = { _ in }) async throws -> [PanelPunkExternalComic] {
         let title = ComicMigrationMatch(manga.title)
         let year = title.year.flatMap(Int.init) ?? PanelPunkMetron.cache[PanelPunkMetron.key(manga)]?.series?.year_began
+        let local = localRecommendations(manga)
+        update(relatedResults(local, excluding: manga))
+        var creatorMatches: [PanelPunkExternalComic] = []
+        if !PanelPunkMetron.token().isEmpty {
+            let names = PanelPunkCollectionsView.names(manga.author) + PanelPunkCollectionsView.names(manga.artist)
+            if let name = names.first {
+                let people = try? await entities(.creators, search: name, fresh: fresh)
+                if let creator = people?.first(where: {
+                    $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+                }), let issues = try? await creatorComics(creator, fresh: fresh) {
+                    creatorMatches = coveredSeries(issues.results)
+                    try Task.checkCancellation()
+                    update(relatedResults(creatorMatches + local, excluding: manga))
+                }
+            }
+        }
+        try Task.checkCancellation()
         let current: PanelPunkExternalComic?
         let key = PanelPunkMetron.key(manga)
         if !fresh, let match = PanelPunkMetron.cache[key]?.series {
@@ -638,7 +685,8 @@ extension PanelPunkDiscovery {
                     if let person = issue.credits?.first(where: { credit in
                         credit.role.contains { ["writer", "artist", "penciller", "penciler"].contains($0.name.lowercased()) }
                     }) {
-                        candidates += try await bibliography(.creators, entity: person.creator, fresh: fresh)
+                        let issues = try await creatorComics(person.creator, fresh: fresh)
+                        candidates += coveredSeries(issues.results)
                     }
                 }
             } else if let current, let id = current.id.split(separator: ":").last {
@@ -669,7 +717,7 @@ extension PanelPunkDiscovery {
                                                       cover: issue.image?.medium_url.flatMap(URL.init(string:)))
                     }
                 }
-            } else if fresh {
+            } else if fresh && creatorMatches.isEmpty {
                 throw Failure.missingRelationship
             }
 
@@ -678,25 +726,35 @@ extension PanelPunkDiscovery {
             if fresh { throw error }
         }
 
+        return relatedResults(candidates + creatorMatches + local, excluding: manga, providerID: current?.id)
+    }
+
+    private static func localRecommendations(_ manga: Manga) -> [PanelPunkExternalComic] {
         let genres = Set(PanelPunkMetron.genres(manga))
         let publishers = Set(PanelPunkMetron.publishers(manga))
-        let creators = Set([manga.author, manga.artist].compactMap { $0?.lowercased() })
+        let creators = Set((PanelPunkCollectionsView.names(manga.author) + PanelPunkCollectionsView.names(manga.artist)).map { $0.lowercased() })
         let library = (try? MangaQueries.fetchLibrary()) ?? []
         let ranked = library.compactMap { item -> (Int, PanelPunkExternalComic)? in
             let commonGenres = genres.intersection(PanelPunkMetron.genres(item))
             let commonPublishers = publishers.intersection(PanelPunkMetron.publishers(item))
-            let commonCreators = creators.intersection([item.author, item.artist].compactMap { $0?.lowercased() })
+            let names = PanelPunkCollectionsView.names(item.author) + PanelPunkCollectionsView.names(item.artist)
+            let commonCreators = creators.intersection(names.map { $0.lowercased() })
             guard !commonCreators.isEmpty || !commonGenres.isEmpty else { return nil }
             let rank = 10 * commonCreators.count + 2 * commonGenres.count + commonPublishers.count
             return (rank, PanelPunkExternalComic(id: "library:\(item.id)", title: item.title,
                 year: ComicMigrationMatch(item.title).year.flatMap(Int.init),
                 cover: PanelPunkArtwork.seriesCover(item) ?? item.coverURL, summary: item.summary, sources: [item]))
         }.sorted { $0.0 > $1.0 }
-        candidates += ranked.map(\.1)
+        return ranked.map(\.1)
+    }
+
+    private static func relatedResults(_ candidates: [PanelPunkExternalComic], excluding manga: Manga,
+                                       providerID: String? = nil) -> [PanelPunkExternalComic] {
+        let title = ComicMigrationMatch(manga.title)
         var seen = Set<String>()
         return Array(candidates.filter { candidate in
             let match = ComicMigrationMatch(candidate.title)
-            guard !title.hasCompatibleTitle(in: [candidate.title]), current?.id != candidate.id else { return false }
+            guard !title.hasCompatibleTitle(in: [candidate.title]), providerID != candidate.id else { return false }
             return seen.insert(PanelPunkMetron.normalized(match.title)).inserted
         }.prefix(16))
     }
@@ -719,8 +777,14 @@ extension PanelPunkDiscovery {
             throw Failure.missingRelationship
         }
         update(person, role, [])
-        let comics = try await bibliography(.creators, entity: person, fresh: fresh)
-        update(person, role, comics)
+        var comics: [PanelPunkExternalComic] = []
+        for page in 1...2 {
+            let issues = try await creatorComics(person, page: page, fresh: fresh)
+            comics = unique(comics + coveredSeries(issues.results))
+            try Task.checkCancellation()
+            update(person, role, comics)
+            if comics.count >= 16 || issues.next == nil { break }
+        }
         let biography: Entity = (try? await metron("creator/\(person.id)", fresh: fresh)) ?? person
         return (biography, role, comics)
     }
