@@ -82,6 +82,7 @@ struct SettingsView: View {
                     Text("More").tag(AppRouter.tabMore)
                 }
                 NavigationLink("Customize Home") { PanelPunkHomeSettings() }
+                NavigationLink("Remove Duplicates") { PanelPunkDuplicateCleanupView() }
                 Toggle("Punk Roulette sound", isOn: $rouletteSound)
                 NavigationLink("Customize tabs") { CustomizeTabsView() }
             } header: { CalmSectionHeader("Library") }
@@ -819,14 +820,10 @@ private struct ExcludedCategoriesView: View {
         request.timeoutInterval = maximumWait ?? 35
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        PanelPunkMetronQueue.shared.observeLimits(http)
         if http.statusCode == 429 {
-            PanelPunkMetronQueue.shared.cooldown(http.value(forHTTPHeaderField: "Retry-After"))
-            throw NSError(domain: "Metron", code: 429)
-        }
-        for prefix in ["Burst", "Sustained"] {
-            if http.value(forHTTPHeaderField: "X-RateLimit-\(prefix)-Remaining") == "0" {
-                PanelPunkMetronQueue.shared.cooldown(http.value(forHTTPHeaderField: "Retry-After"))
-            }
+            throw NSError(domain: "Metron", code: 429,
+                          userInfo: [NSLocalizedDescriptionKey: "Metron rate limit reached. Cached results remain available."])
         }
         guard http.statusCode == 200 else {
             throw NSError(domain: "Metron", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: http.statusCode == 429 ? "Rate limit reached. Resume later; saved matches are retained." : "Metron HTTP \(http.statusCode)"])
@@ -882,6 +879,26 @@ private struct ExcludedCategoriesView: View {
         let delay = header.flatMap { Double($0) } ?? header.flatMap { formatter.date(from: $0)?.timeIntervalSinceNow } ?? 65
         nextRequest = max(nextRequest, Date(timeIntervalSinceNow: max(65, delay + 2)))
     }
+    /// Provider reset headers are absolute Unix timestamps.
+    func observeLimits(_ response: HTTPURLResponse) {
+        var reset: Date?
+        var exhausted = false
+        for scope in ["Burst", "Sustained"] {
+            let remaining = response.value(forHTTPHeaderField: "X-RateLimit-\(scope)-Remaining").flatMap(Int.init)
+            if let remaining, remaining <= 0 {
+                exhausted = true
+                if let timestamp = response.value(forHTTPHeaderField: "X-RateLimit-\(scope)-Reset").flatMap(Double.init),
+                   timestamp.isFinite, timestamp > 0 {
+                    reset = max(reset ?? .distantPast, Date(timeIntervalSince1970: timestamp + 2))
+                }
+            }
+        }
+        if let reset { nextRequest = max(nextRequest, reset) }
+        if response.statusCode == 429 || (exhausted && reset == nil) {
+            cooldown(response.value(forHTTPHeaderField: "Retry-After"))
+        }
+    }
+
     func waitForRequest(maximumWait: TimeInterval? = nil) async throws {
         let deadline = maximumWait.map { Date(timeIntervalSinceNow: $0) }
         while nextRequest > Date() {
@@ -895,7 +912,7 @@ private struct ExcludedCategoriesView: View {
         }
         try Task.checkCancellation()
         secondsRemaining = 0
-        nextRequest = Date(timeIntervalSinceNow: 4)
+        nextRequest = Date(timeIntervalSinceNow: 6)
     }
     func recount() {
         let keys = Set(( (try? MangaQueries.fetchLibrary()) ?? []).map { PanelPunkMetron.key($0) })
@@ -1192,7 +1209,9 @@ struct PanelPunkOutlineNumber: View {
         get { UserDefaults.standard.object(forKey: "PanelPunk.ComicVine.NextRequest") as? Date ?? .distantPast }
         set { UserDefaults.standard.set(newValue, forKey: "PanelPunk.ComicVine.NextRequest") }
     }
-    static var attempted = Set<String>()
+    static var attempted: [String: Date] = [:]
+    static var nextIssueArtworkPage: [String: Int] = [:]
+    static var nextCVArtworkOffset: [String: Int] = [:]
     static var covers: [String: [String: String]] = {
         (try? JSONDecoder().decode([String: [String: String]].self, from: Data(contentsOf: file))) ?? [:]
     }()
@@ -1291,10 +1310,10 @@ struct PanelPunkOutlineNumber: View {
         if let url = covers[key]?[issue] { return url }
         while busy { do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil } }
         if let url = covers[key]?[issue] { return url }
-        guard !Task.isCancelled, !attempted.contains(key), !PanelPunkMetron.token().isEmpty || !apiKey().isEmpty else { return nil }
+        guard !Task.isCancelled, (attempted[key] ?? .distantPast) < Date(), !PanelPunkMetron.token().isEmpty || !apiKey().isEmpty else { return nil }
         busy = true
         defer { busy = false }
-        attempted.insert(key)
+        attempted[key] = Date(timeIntervalSinceNow: 900)
         var found = covers[key] ?? [:]
         do {
             let token = PanelPunkMetron.token()
@@ -1303,10 +1322,13 @@ struct PanelPunkOutlineNumber: View {
                 if let stored = PanelPunkMetron.cache[key] { series = stored.series }
                 else { series = try await PanelPunkMetron.match(manga, token: token) }
                 if let series {
-                    var pageNumber = 1
-                    while pageNumber <= 10 {
-                        let page: IssuePage = try await PanelPunkMetron.get("issue/", query: [.init(name: "series_id", value: String(series.id)), .init(name: "page", value: String(pageNumber))], token: token)
+                    var pageNumber = nextIssueArtworkPage[key, default: 1]
+                    let endPage = pageNumber + 2
+                    while pageNumber > 0 && pageNumber < endPage {
+                        try Task.checkCancellation()
+                        let page: IssuePage = try await PanelPunkMetron.get("issue/", query: [.init(name: "series_id", value: String(series.id)), .init(name: "page", value: String(pageNumber))], token: token, maximumWait: 10)
                         for item in page.results { if let image = item.image, image.hasPrefix("https://") { found[number(item.number)] = image } }
+                        nextIssueArtworkPage[key] = page.next == nil ? 0 : pageNumber + 1
                         if page.next == nil { break }
                         pageNumber += 1
                     }
@@ -1319,10 +1341,12 @@ struct PanelPunkOutlineNumber: View {
                 let volumes: [CVVolume] = try await cv("volumes/", [.init(name: "filter", value: "name:" + title), .init(name: "field_list", value: "id,name,start_year")])
                 let matches = volumes.filter { PanelPunkMetron.normalized($0.name) == PanelPunkMetron.normalized(title) && (PanelPunkMetron.year(manga.title) == nil || $0.start_year == PanelPunkMetron.year(manga.title).map { String($0) }) }
                 if matches.count == 1, let volume = matches.first {
-                    for offset in stride(from: 0, to: 1000, by: 100) {
-                        let items: [CVIssue] = try await cv("issues/", [.init(name: "filter", value: "volume:" + String(volume.id)), .init(name: "field_list", value: "issue_number,image"), .init(name: "limit", value: "100"), .init(name: "offset", value: String(offset))])
+                    let offset = nextCVArtworkOffset[key, default: 0]
+                    if offset >= 0 {
+                        try Task.checkCancellation()
+                        let items: [CVIssue] = try await cv("issues/", [.init(name: "filter", value: "volume:" + String(volume.id)), .init(name: "field_list", value: "issue_number,image"), .init(name: "limit", value: "100"), .init(name: "offset", value: String(offset))], maximumWait: 10)
                         for item in items { if let image = item.image?.medium_url, image.hasPrefix("https://"), found[number(item.issue_number)] == nil { found[number(item.issue_number)] = image } }
-                        if items.count < 100 { break }
+                        nextCVArtworkOffset[key] = items.count < 100 ? -1 : offset + 100
                     }
                 }
             } catch { }
@@ -1330,7 +1354,7 @@ struct PanelPunkOutlineNumber: View {
         covers[key] = found
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(covers).write(to: file, options: .atomic)
-        if Task.isCancelled { attempted.remove(key) }
+        if Task.isCancelled { attempted.removeValue(forKey: key) }
         return found[issue]
     }
 }
@@ -1567,5 +1591,181 @@ struct PanelPunkLogoSettings: View {
                 ForEach(returnedFiles, id: \.self) { file in Text(file).font(.caption).textSelection(.enabled) }
             }
         }.navigationTitle("Logo Comics")
+    }
+}
+
+
+// MARK: - Local duplicate library cleanup
+
+private struct PanelPunkDuplicateGroup: Identifiable {
+    let id: String
+    let title: String
+    let year: String?
+    let comics: [Manga]
+}
+
+private struct PanelPunkDuplicateCleanupView: View {
+    @State private var groups: [PanelPunkDuplicateGroup] = []
+    @State private var preferredSource = ""
+    @State private var selected = Set<String>()
+    @State private var loading = true
+    @State private var applying = false
+    @State private var confirm = false
+    @State private var message: String?
+
+    private var sources: [String] {
+        Array(Set(groups.flatMap { $0.comics.map(\.sourceId) })).sorted {
+            SourceStatus.sourceName($0).localizedStandardCompare(SourceStatus.sourceName($1)) == .orderedAscending
+        }
+    }
+
+    // Never select a group without exactly one copy on the preferred source.
+    private var eligible: [PanelPunkDuplicateGroup] {
+        guard !preferredSource.isEmpty else { return [] }
+        return groups.filter { group in
+            group.comics.filter { $0.sourceId == preferredSource }.count == 1
+        }
+    }
+
+    private var plan: [PanelPunkDuplicateGroup] { eligible.filter { selected.contains($0.id) } }
+    private var removalCount: Int { plan.reduce(0) { $0 + $1.comics.count - 1 } }
+
+    var body: some View {
+        List {
+            Section {
+                Text("Scan your saved library for copies of the same series from different sources. Choose which source to keep. No metadata or source requests are made.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if loading { ProgressView("Scanning library…") }
+                else {
+                    Text("\(groups.count) possible duplicate groups")
+                        .font(.headline)
+                    Picker("Keep source", selection: $preferredSource) {
+                        Text("Choose a source").tag("")
+                        ForEach(sources, id: \.self) { id in
+                            Text(SourceStatus.sourceName(id)).tag(id)
+                        }
+                    }
+                    Button("Rescan library") { Task { await scan() } }
+                }
+            }
+            if !preferredSource.isEmpty && !loading {
+                Section {
+                    Text("\(eligible.count) groups can keep this source. Groups without exactly one matching copy are left alone.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Select all matching groups") { selected = Set(eligible.map(\.id)) }
+                    Button("Deselect all") { selected = [] }
+                }
+                ForEach(eligible) { group in
+                    Section {
+                        Toggle(isOn: Binding(get: { selected.contains(group.id) }, set: { value in
+                            if value { selected.insert(group.id) } else { selected.remove(group.id) }
+                        })) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(group.title).font(.headline)
+                                Text(group.year ?? "Year unavailable — review editions")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.tint(.red)
+                        ForEach(group.comics) { comic in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(comic.title).font(.subheadline)
+                                    Text(SourceStatus.sourceName(comic.sourceId)).font(.caption).foregroundStyle(.secondary)
+                                    if comic.lastReadAt != nil {
+                                        Text("Reading history saved").font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if comic.sourceId == preferredSource {
+                                    Label("Keep", systemImage: "checkmark.circle").foregroundStyle(.green).font(.caption)
+                                } else if selected.contains(group.id) {
+                                    Label("Remove", systemImage: "minus.circle").foregroundStyle(.red).font(.caption)
+                                }
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button("Remove \(removalCount) duplicates", role: .destructive) { confirm = true }
+                        .disabled(removalCount == 0 || applying)
+                    if applying { ProgressView() }
+                } footer: {
+                    Text("Only library membership changes. Progress, notes and downloads remain on their original copies; they are not merged into the kept source. You can add a removed copy again later.")
+                }
+            }
+            if !loading, groups.isEmpty {
+                ContentUnavailableView("No duplicates found", systemImage: "checkmark.circle")
+            }
+        }
+        .navigationTitle("Remove Duplicates")
+        .navigationBarTitleDisplayMode(.inline)
+        .disabled(applying)
+        .task { await scan() }
+        .onChange(of: preferredSource) { _, _ in
+            // Unknown publication years need an explicit opt-in.
+            selected = Set(eligible.filter { $0.year != nil }.map(\.id))
+        }
+        .confirmationDialog("Remove \(removalCount) library copies?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Remove duplicates", role: .destructive) { Task { await apply() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Keep \(SourceStatus.sourceName(preferredSource)) and remove only the selected other copies. Reading data is retained.")
+        }
+        .alert("Duplicate cleanup", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("OK", role: .cancel) { message = nil }
+        } message: { Text(message ?? "") }
+    }
+
+    private func scan() async {
+        loading = true
+        defer { loading = false }
+        let safe = SafeMode.filter
+        do {
+            let titles = try await Task.detached(priority: .userInitiated) {
+                try MangaQueries.fetchLibrary().filter(safe.allows)
+            }.value
+            try Task.checkCancellation()
+            // Compare complete normalized titles, not substrings. Separate editions by
+            // explicit publication year; do not guess a missing year from another copy.
+            let grouped = Dictionary(grouping: titles) { manga -> String in
+                let match = ComicMigrationMatch(manga.title)
+                let base = match.title.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+                    .replacingOccurrences(of: "&", with: " and ")
+                    .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
+                    .map(String.init).joined()
+                return base + "|" + (match.year ?? "?")
+            }
+            groups = grouped.compactMap { key, comics in
+                guard let first = comics.first, !key.hasPrefix("|"),
+                      Set(comics.map(\.sourceId)).count > 1 else { return nil }
+                let match = ComicMigrationMatch(first.title)
+                return PanelPunkDuplicateGroup(id: key, title: match.title, year: match.year,
+                                               comics: comics.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
+            }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            if !sources.contains(preferredSource) { preferredSource = "" }
+            selected = Set(eligible.filter { $0.year != nil }.map(\.id))
+        } catch {
+            if !Task.isCancelled { message = error.localizedDescription }
+        }
+    }
+
+    private func apply() async {
+        let keepSource = preferredSource
+        let pairs: [(keep: String, remove: [String])] = plan.compactMap { group in
+            guard let keep = group.comics.first(where: { $0.sourceId == keepSource }) else { return nil }
+            return (keep.id, group.comics.filter { $0.id != keep.id }.map(\.id))
+        }
+        applying = true
+        defer { applying = false }
+        do {
+            let count = try await Task.detached(priority: .userInitiated) {
+                try MangaQueries.removeDuplicateCopies(pairs)
+            }.value
+            NotificationCenter.default.post(name: .panelPunkLibraryChanged, object: nil)
+            await scan()
+            message = "Removed \(count) duplicate library copies. Reading history and downloads were retained."
+        } catch {
+            message = error.localizedDescription
+        }
     }
 }

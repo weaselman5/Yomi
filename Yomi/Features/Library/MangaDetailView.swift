@@ -43,7 +43,7 @@ struct MangaDetailView: View {
     private var issueLayout = PanelPunkIssueLayoutPreference()
     @State private var issueRange: Int? = nil
     @State private var displayedChapterCount: Int = 50
-    @State private var chaptersDescending: Bool = true
+    @State private var chaptersDescending: Bool = false
     @State private var chapterFilter: ChapterFilter = .all
     @State private var chapterSortOption: ChapterSortOption = .chapterNumber
 
@@ -124,7 +124,7 @@ struct MangaDetailView: View {
     init(manga: Manga, readOnArrival: Bool = false) {
         self.readOnArrival = readOnArrival
         _manga = State(initialValue: manga)
-        let prefs = ChapterListPrefs.load(titleId: manga.id, defaultDescending: true)
+        let prefs = ChapterListPrefs.load(titleId: manga.id, defaultDescending: false)
         _chaptersDescending = State(initialValue: prefs.descending)
         _chapterFilter = State(initialValue: ChapterFilter(rawValue: prefs.filter) ?? .all)
         _chapterSortOption = State(initialValue: ChapterSortOption(rawValue: prefs.sort) ?? .chapterNumber)
@@ -230,9 +230,21 @@ struct MangaDetailView: View {
         let sorted: [Chapter]
         switch chapterSortOption {
         case .chapterNumber:
-            sorted = chaptersDescending ? Array(readingChapters.reversed()) : readingChapters
+            sorted = readingChapters.enumerated().sorted { lhs, rhs in
+                let a = lhs.element.chapterNumber.flatMap { $0.isFinite ? $0 : nil }
+                let b = rhs.element.chapterNumber.flatMap { $0.isFinite ? $0 : nil }
+                if let a, let b, a != b { return chaptersDescending ? a > b : a < b }
+                if (a == nil) != (b == nil) { return a != nil }
+                let order = lhs.element.name.localizedStandardCompare(rhs.element.name)
+                if order != .orderedSame { return chaptersDescending ? order == .orderedDescending : order == .orderedAscending }
+                return lhs.offset < rhs.offset
+            }.map(\.element)
         case .name:
-            sorted = readingChapters.sorted { chaptersDescending ? $0.name > $1.name : $0.name < $1.name }
+            sorted = readingChapters.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                if order == .orderedSame { return $0.id < $1.id }
+                return chaptersDescending ? order == .orderedDescending : order == .orderedAscending
+            }
         }
         var result: [Chapter]
         switch chapterFilter {
@@ -307,16 +319,6 @@ struct MangaDetailView: View {
             sourceMissingSection
             ForEach(visibleDetailRows) { item in
                 detailRow(item)
-            }
-        }
-        .task(id: recommendationKey) {
-            guard showsRecommendations else { return }
-            loadingRecommendations = true
-            defer { if !Task.isCancelled { loadingRecommendations = false } }
-            if let related = try? await PanelPunkDiscovery.recommended(manga, fresh: recommendationAttempt > 0, update: { results in
-                if !Task.isCancelled { recommendations = results }
-            }), !Task.isCancelled {
-                recommendations = related
             }
         }
         .listStyle(.plain)
@@ -704,6 +706,16 @@ struct MangaDetailView: View {
         case .related:
             PanelPunkRelatedShelf(comics: recommendations, size: homeLayout.size(item, in: .detail),
                                   loading: loadingRecommendations, retry: { recommendationAttempt += 1 })
+            .task(id: recommendationKey) {
+                guard showsRecommendations else { return }
+                loadingRecommendations = true
+                defer { if !Task.isCancelled { loadingRecommendations = false } }
+                if let related = try? await PanelPunkDiscovery.recommended(manga, fresh: recommendationAttempt > 0, update: { results in
+                    if !Task.isCancelled { recommendations = results }
+                }), !Task.isCancelled {
+                    recommendations = related
+                }
+            }
         case nil: EmptyView()
         }
     }
@@ -717,41 +729,25 @@ struct MangaDetailView: View {
 
     @ViewBuilder private var headerSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .bottom, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(PanelPunkMetron.displayTitle(manga))
-                            .font(.system(size: 34, weight: .black, design: .default))
-                            .foregroundStyle(.white)
-                            .fixedSize(horizontal: false, vertical: true)
-                        let metadata = PanelPunkMetron.heroMetadata(manga)
-                        if !metadata.isEmpty {
-                            Text(metadata).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
-                        }
-                        let credits = PanelPunkMetron.heroCredits(manga)
-                        if !credits.isEmpty {
-                            Text(credits).font(.footnote).foregroundStyle(.white.opacity(0.85))
-                        }
-                        Label(SourceStatus.sourceName(manga.sourceId), systemImage: "books.vertical")
-                            .font(.footnote).foregroundStyle(.white.opacity(0.85))
-                        if !metaLine.isEmpty {
-                            Text(metaLine).font(.footnote).foregroundStyle(.white.opacity(0.85))
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    Group {
-                        if let customPath = manga.resolvedCustomCoverPath,
-                           let uiImage = UIImage(contentsOfFile: customPath) {
-                            Image(uiImage: uiImage).resizable().aspectRatio(2 / 3, contentMode: .fill)
-                        } else {
-                            CoverImage(url: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
-                        }
-                    }.frame(width: coverWidth, height: coverWidth * 1.5)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .shadow(color: .black.opacity(0.45), radius: 16, y: 8)
-                }.padding(.top, 116)
+            PanelPunkDetailHero(title: PanelPunkMetron.displayTitle(manga),
+                                preferred: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL,
+                                fallback: manga.coverURL, customPath: manga.resolvedCustomCoverPath,
+                                coverWidth: coverWidth) {
+                let metadata = PanelPunkMetron.heroMetadata(manga)
+                if !metadata.isEmpty {
+                    Text(metadata).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+                }
+                let credits = PanelPunkMetron.heroCredits(manga)
+                if !credits.isEmpty {
+                    Text(credits).font(.footnote).foregroundStyle(.white.opacity(0.85))
+                }
+                Label(SourceStatus.sourceName(manga.sourceId), systemImage: "books.vertical")
+                    .font(.footnote).foregroundStyle(.white.opacity(0.85))
+                if !metaLine.isEmpty {
+                    Text(metaLine).font(.footnote).foregroundStyle(.white.opacity(0.85))
+                }
+            } actions: {
                 HStack(spacing: 12) {
-                    // Saved chapters are shown while a refresh runs (isLoadingChapters stays true), so gate on
-                    // having chapters, not on the refresh finishing.
                     Button {
                         if let ch = resumeChapter {
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -764,27 +760,9 @@ struct MangaDetailView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(chapters.isEmpty || !canOpenReader)
-
-                    // Local files are already on the phone (S148).
                     if !manga.isLocal { downloadMenu }
                     PanelPunkFavoriteButton(manga: manga)
                 }
-                .padding(.top, 20)
-            }
-            .padding(.horizontal, YomiTokens.Layout.screenMargin)
-            .frame(maxWidth: .infinity)
-            .padding(.bottom, 24)
-            .background(alignment: .top) {
-                GeometryReader { geo in
-                    ZStack {
-                        Color.black
-                        KFImage(manga.coverURL).resizable().scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped().opacity(0.85)
-                        LinearGradient(colors: [.black.opacity(0.8), .black.opacity(0.15)], startPoint: .leading, endPoint: .trailing)
-                        LinearGradient(colors: [.clear, .black.opacity(0.48)], startPoint: .top, endPoint: .bottom)
-                    }.clipped()
-                }.allowsHitTesting(false)
             }
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
@@ -832,7 +810,7 @@ struct MangaDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let rawSummary = PanelPunkArtwork.summary(manga) ?? manga.summary, !rawSummary.isEmpty {
                     PanelPunkCaptionHeader(title: "Synopsis", icon: "text.bubble")
-                    PanelPunkSynopsis(rawSummary)
+                    PanelPunkSynopsis(rawSummary, previewLines: 6)
                 }
                 if !manga.genres.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -1061,8 +1039,7 @@ struct MangaDetailView: View {
 
     private func issueCarousel(_ items: [Chapter]) -> some View {
         let count = (items.count + 24) / 25
-        let resumeIndex = items.firstIndex(where: { $0.id == resumeChapter?.id }) ?? 0
-        let selected = min(max(0, issueRange ?? (resumeIndex / 25)), count - 1)
+        let selected = min(max(0, issueRange ?? 0), count - 1)
         let subset = Array(items.dropFirst(selected * 25).prefix(25))
         return VStack(alignment: .leading, spacing: 12) {
             if count > 1 {
@@ -1096,11 +1073,8 @@ struct MangaDetailView: View {
                             }.padding(.vertical, 4)
                         }
                         .scrollIndicators(.visible)
-                        .onAppear {
-                            if issueRange == nil, let resume = resumeChapter?.id,
-                               subset.contains(where: { $0.id == resume }) {
-                                reader.scrollTo(resume, anchor: .leading)
-                            }
+                        .onChange(of: chaptersDescending) { _, _ in
+                            if let first = subset.first { reader.scrollTo(first.id, anchor: .leading) }
                         }
                     }
                 } else {
@@ -1249,6 +1223,19 @@ struct MangaDetailView: View {
             Spacer()
             if !chapters.isEmpty && !isSelectingChapters {
                 issueLayoutMenu
+                Button {
+                    chaptersDescending.toggle()
+                    issueRange = nil
+                } label: {
+                    Image(systemName: chaptersDescending ? "arrow.down" : "arrow.up")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 36, minHeight: 36)
+                        .foregroundStyle(.white)
+                        .background(Color.red, in: Capsule())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Issue order")
+                .accessibilityValue(chaptersDescending ? "Newest first" : "Oldest first")
             }
             if !chapters.isEmpty {
                 Menu {
@@ -2555,7 +2542,14 @@ private struct PanelPunkIssueCover: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .accessibilityHidden(true)
         .task(id: key + String(bridge != nil)) {
-            if let url = PanelPunkArtwork.cachedURL(manga, chapter), let image = PanelPunkArtwork.cachedImage(url) { metadataImage = image; return }
+            if let url = PanelPunkArtwork.cachedURL(manga, chapter) {
+                if let image = PanelPunkArtwork.cachedImage(url) { metadataImage = image; return }
+                if let image = await PanelPunkArtwork.image(url), !Task.isCancelled {
+                    metadataImage = image
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
             let result = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
             guard !Task.isCancelled else { return }
             page = result

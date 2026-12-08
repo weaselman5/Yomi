@@ -37,6 +37,28 @@ private enum ContinueItem: Identifiable {
     }
 }
 
+/// Shared Reading/Resume visibility. The timestamp is part of the token so reading
+/// the comic again restores it automatically without changing stored progress.
+enum PanelPunkReadingShelf {
+    static let key = "panelPunkHiddenResume"
+    nonisolated static func token(id: String, date: Date?) -> String {
+        Data(id.utf8).base64EncodedString() + ":" + String(date?.timeIntervalSince1970 ?? 0)
+    }
+    nonisolated static func isHidden(_ manga: Manga, in hidden: String) -> Bool {
+        hidden.split(separator: ",").contains(Substring(token(id: "manga-" + manga.id, date: manga.lastReadAt)))
+    }
+    static func hide(_ manga: Manga) {
+        let saved = (try? MangaQueries.fetchOne(id: manga.id)) ?? manga
+        var values = Set((UserDefaults.standard.string(forKey: key) ?? "").split(separator: ",").map(String.init))
+        values.insert(token(id: "manga-" + saved.id, date: saved.lastReadAt))
+        UserDefaults.standard.set(values.sorted().joined(separator: ","), forKey: key)
+    }
+    nonisolated static func recentComics(safe: SafeFilter) -> [Manga] {
+        let limit = safe.isOn ? 200 : 20
+        return Array(((try? MangaQueries.fetchRecentlyRead(limit: limit)) ?? []).filter(safe.allows).prefix(20))
+    }
+}
+
 // MARK: - ContinueReadingRow
 
 struct ContinueReadingRow: View {
@@ -47,7 +69,7 @@ struct ContinueReadingRow: View {
     @State private var items: [ContinueItem] = []
     @AppStorage("panelPunkHiddenResume") private var hiddenResume = ""
     private func token(_ item: ContinueItem) -> String {
-        Data(item.id.utf8).base64EncodedString() + ":" + String(item.lastReadAt?.timeIntervalSince1970 ?? 0)
+        PanelPunkReadingShelf.token(id: item.id, date: item.lastReadAt)
     }
     private var visibleItems: [ContinueItem] {
         items.filter { !hiddenResume.split(separator: ",").contains(Substring(token($0))) }
@@ -125,7 +147,7 @@ struct ContinueReadingRow: View {
         switch item {
         case .manga(let manga):
             ContinueReadingCell(manga: manga)
-                .modifier(PanelPunkComicMenu(manga: manga, hideShelfItem: { hiddenResume += "," + token(item) }))
+                .modifier(PanelPunkComicMenu(manga: manga, hideShelfItem: { PanelPunkReadingShelf.hide(manga) }, hideShelfLabel: "Remove from Reading"))
         case .novel(let novel):
             ContinueReadingNovelCell(novel: novel)
                 .contextMenu {
@@ -147,7 +169,7 @@ struct ContinueReadingRow: View {
         let wantsManga = showsManga, wantsNovels = showsNovels
         async let mangaFetch = Task.detached(priority: .userInitiated) {
             guard wantsManga else { return [Manga]() }
-            return Array(((try? MangaQueries.fetchRecentlyRead(limit: limit)) ?? []).filter(safe.allows).prefix(perType))
+            return PanelPunkReadingShelf.recentComics(safe: safe)
         }.value
         async let novelFetch = Task.detached(priority: .userInitiated) {
             guard wantsNovels else { return [Novel]() }

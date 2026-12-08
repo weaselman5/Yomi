@@ -1330,6 +1330,7 @@ private struct PanelPunkFavoritesPage: View {
 }
 
 struct PanelPunkCollectionTitles: View {
+    @AppStorage("panelPunkHiddenResume") private var hiddenReading = ""
     @Environment(\.colorScheme) private var scheme
     private var dark: Bool { scheme == .dark }
     private var controlBackground: Color { dark ? Color(red: 0.16, green: 0.15, blue: 0.17) : Color(red: 0.96, green: 0.95, blue: 0.95) }
@@ -1355,7 +1356,7 @@ struct PanelPunkCollectionTitles: View {
         self.resultsHeader = resultsHeader
         self.resultsFooter = resultsFooter
         self.directoryResults = directoryResults
-        _sort = State(initialValue: external == nil ? "A–Z" : "As listed")
+        _sort = State(initialValue: external == nil ? (name == "Reading" ? "Last read" : "A–Z") : "As listed")
     }
 
     @State private var updatedCollections: [String: Set<String>]?
@@ -1422,6 +1423,7 @@ struct PanelPunkCollectionTitles: View {
     }
     private var filtered: [Manga] {
         let items = titles.filter { manga in
+            if name == "Reading" && PanelPunkReadingShelf.isHidden(manga, in: hiddenReading) { return false }
             if collection != "All" && !(activeCollections[collection]?.contains(manga.id) ?? false) { return false }
             if reading == "Unread" && (manga.lastReadAt != nil || manga.readingStatus == .completed || manga.readingStatus == .reading) { return false }
             if reading == "Reading" && manga.readingStatus != .reading && (manga.lastReadAt == nil || manga.readingStatus == .completed) { return false }
@@ -1533,7 +1535,7 @@ struct PanelPunkCollectionTitles: View {
                 if ["Publishers", "Decades", "My Favorites", "All Comics", "Reading", "Completed"].contains(name) {
                     menu("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
                 }
-                Button("Reset filters") { sort = external == nil ? "A–Z" : "As listed"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All"; collection = "All"; collectionType = "All Collections"; filterSearch = "" }.foregroundStyle(filterText)
+                Button("Reset filters") { sort = external == nil ? (name == "Reading" ? "Last read" : "A–Z") : "As listed"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All"; collection = "All"; collectionType = "All Collections"; filterSearch = "" }.foregroundStyle(filterText)
 
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1609,7 +1611,9 @@ struct PanelPunkCollectionTitles: View {
                             CoverImage(url: PanelPunkArtwork.seriesCover(title) ?? title.coverURL).clipShape(RoundedRectangle(cornerRadius: 8))
                             Text(PanelPunkMetron.displayTitle(title)).font(.caption).lineLimit(2)
                         }
-                    }.buttonStyle(.plain).modifier(PanelPunkComicMenu(manga: title))
+                    }.buttonStyle(.plain).modifier(PanelPunkComicMenu(manga: title,
+                        hideShelfItem: name == "Reading" ? { PanelPunkReadingShelf.hide(title) } : nil,
+                        hideShelfLabel: "Remove from Reading"))
                 }
                 }.padding(16)
                 if let resultsFooter { resultsFooter.padding(.horizontal) }
@@ -2133,6 +2137,8 @@ private struct PanelPunkHomePoster: View {
 }
 
 private struct PanelPunkHomeHubs: View {
+    @AppStorage("panelPunkHiddenResume") private var hiddenReading = ""
+    @State private var recentReading: [Manga] = []
     let row: String
     let size: Int
     let titles: [Manga]
@@ -2181,9 +2187,19 @@ private struct PanelPunkHomeHubs: View {
             }
         case "My Library":
             cardShelf(.library, icon: "books.vertical")
+                .task(id: titles.map { $0.id + String($0.lastReadAt?.timeIntervalSince1970 ?? 0) }) { await refreshReading() }
+                .onReceive(NotificationCenter.default.publisher(for: .panelPunkReadingSaved)) { _ in Task { await refreshReading() } }
         default:
             cardShelf(.discover, icon: "safari")
         }
+    }
+
+    private func refreshReading() async {
+        let safe = SafeMode.filter
+        let result = await Task.detached(priority: .userInitiated) {
+            PanelPunkReadingShelf.recentComics(safe: safe)
+        }.value
+        if !Task.isCancelled { recentReading = result }
     }
 
     private func posters(_ comics: [Manga]) -> some View {
@@ -2213,7 +2229,15 @@ private struct PanelPunkHomeHubs: View {
         case "All Comics":
             hub(name, size: size, color: .red, items: titles)
         case "Reading":
-            hub(name, size: size, color: .blue, items: titles.filter { $0.readingStatus == .reading || $0.lastReadAt != nil })
+            let resume = recentReading.filter { !PanelPunkReadingShelf.isHidden($0, in: hiddenReading) }
+            let extra = titles.filter {
+                ($0.readingStatus == .reading || $0.lastReadAt != nil) && $0.readingStatus != .completed
+                    && !PanelPunkReadingShelf.isHidden($0, in: hiddenReading)
+            }
+            let items = resume + extra.filter { title in !resume.contains(where: { $0.id == title.id }) }
+            NavigationLink { PanelPunkCollectionTitles(name: name, titles: items) } label: {
+                tile(name, size: size, color: .blue, items: Array(resume.prefix(3)))
+            }.buttonStyle(.plain)
         case "Completed":
             hub(name, size: size, color: .orange, items: titles.filter { $0.readingStatus == .completed })
         case "History":

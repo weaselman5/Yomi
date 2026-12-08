@@ -675,6 +675,7 @@ struct SourceIconBadge: View {
             .overlay {
                 if let iconURL {
                     KFImage(iconURL)
+                        .diskCacheExpiration(.days(120))
                         .placeholder { fallback }
                         .fade(duration: 0.2)
                         .resizable()

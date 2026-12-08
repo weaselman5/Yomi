@@ -143,6 +143,27 @@ enum MangaQueries {
         markCloudDirty(.manga, key: id)
     }
 
+    /// Atomic, local-only library cleanup. Recheck the kept copy in the transaction
+    /// so a stale preview cannot remove every copy of a title.
+    nonisolated static func removeDuplicateCopies(_ groups: [(keep: String, remove: [String])]) throws -> Int {
+        let changed = try appDatabase.write { db -> [String] in
+            var removed = Set<String>()
+            let kept = Set(groups.map(\.keep))
+            for group in groups {
+                guard let keeper = try Manga.fetchOne(db, key: group.keep), keeper.inLibrary else { continue }
+                for id in group.remove where !kept.contains(id) && !removed.contains(id) {
+                    guard let duplicate = try Manga.fetchOne(db, key: id), duplicate.inLibrary,
+                          duplicate.sourceId != keeper.sourceId else { continue }
+                    try db.execute(sql: "UPDATE manga SET inLibrary = 0 WHERE id = ?", arguments: [id])
+                    removed.insert(id)
+                }
+            }
+            return Array(removed)
+        }
+        for id in changed { markCloudDirty(.manga, key: id) }
+        return changed.count
+    }
+
     /// Updates all fields of an existing manga by id
     nonisolated static func update(_ manga: Manga) throws {
         _ = try appDatabase.write { db in

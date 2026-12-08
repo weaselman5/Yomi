@@ -328,30 +328,57 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     }
 
     private static var failedRequests: [String: (until: Date, failure: Error)] = [:]
+    private static var inFlightRequests = Set<String>()
 
-    static func cached<Value: Codable>(_ key: String, fresh: Bool, load: () async throws -> Value) async throws -> Value {
+    /// Keep directory and stable detail data much longer than live release feeds.
+    /// Cache keys are unchanged so existing installations reuse their saved responses.
+    private static func cacheLifetime(_ key: String) -> TimeInterval {
+        if key.hasPrefix("popular:") || key.contains("store_date_range") { return 21_600 }
+        let directoryPaths = ["character", "team", "imprint", "creator"]
+        if directoryPaths.contains(where: { key.hasPrefix("metron:\($0):") || key.hasPrefix("metron:\($0)/") })
+            || key.hasPrefix("cv:list:locations:") || key.hasPrefix("cv:list:story_arcs:")
+            || key.hasPrefix("cv:detail:location/") || key.hasPrefix("cv:detail:story_arc/") {
+            return 30 * 86_400
+        }
+        return 7 * 86_400
+    }
+
+    private static func cachedValue<Value: Codable>(_ key: String, as type: Value.Type) -> CacheEntry<Value>? {
         let filename = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
         let url = cacheDirectory.appendingPathComponent(filename)
-        let saved = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(CacheEntry<Value>.self, from: $0) }
-        if !fresh, let saved, Date().timeIntervalSince(saved.saved) < 21_600 { return saved.value }
+        return (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(CacheEntry<Value>.self, from: $0) }
+    }
+
+    static func cached<Value: Codable>(_ key: String, fresh: Bool, cacheOnly: Bool = false,
+                                       load: () async throws -> Value) async throws -> Value {
+        let filename = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        let url = cacheDirectory.appendingPathComponent(filename)
+        let saved = cachedValue(key, as: Value.self)
+        if cacheOnly {
+            guard let saved else { throw Failure.missingRelationship }
+            return saved.value
+        }
+        if !fresh, let saved, Date().timeIntervalSince(saved.saved) < cacheLifetime(key) { return saved.value }
         try Task.checkCancellation()
-        if !fresh, let prior = failedRequests[key], prior.until > Date() {
+        if let prior = failedRequests[key], prior.until > Date() {
             if let saved { return saved.value }
             throw prior.failure
         }
-        do {
-            let value: Value
-            do {
-                value = try await load()
-            } catch {
-                let failure = error as NSError
-                let retryable = (failure.domain == NSURLErrorDomain &&
-                    [NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost].contains(failure.code))
-                    || (["Metron", "Comic Vine HTTP"].contains(failure.domain) && (500...599).contains(failure.code))
-                guard retryable, fresh else { throw error }
-                try await Task.sleep(for: .seconds(2))
-                value = try await load()
+
+        // Coalesce callers while preserving cancellation of the request owner.
+        if inFlightRequests.contains(key) {
+            if let saved { return saved.value }
+            while inFlightRequests.contains(key) {
+                try await Task.sleep(for: .milliseconds(150))
             }
+            try Task.checkCancellation()
+            if let completed = cachedValue(key, as: Value.self) { return completed.value }
+            if let prior = failedRequests[key], prior.until > Date() { throw prior.failure }
+        }
+        inFlightRequests.insert(key)
+        defer { inFlightRequests.remove(key) }
+        do {
+            let value = try await load()
             try Task.checkCancellation()
             failedRequests[key] = nil
             try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
@@ -362,30 +389,35 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
             let now = Date()
             failedRequests = failedRequests.filter { $0.value.until > now }
             if !(error is Failure) {
-                failedRequests[key] = (now.addingTimeInterval(120), error)
+                let failure = error as NSError
+                // A local queue wait is not a provider throttle: let a retry run shortly.
+                let delay: TimeInterval = failure.code == 429 ? 12 : 60
+                failedRequests[key] = (now.addingTimeInterval(delay), error)
             }
-            if !fresh, let saved { return saved.value }
+            // Preserve useful stale results during provider errors, including manual retries.
+            if let saved { return saved.value }
             throw error
         }
     }
 
-    static func metron<T: Codable>(_ path: String, _ query: [URLQueryItem] = [], fresh: Bool = false) async throws -> T {
-        try await cached("metron:\(path):\(query)", fresh: fresh) {
+    static func metron<T: Codable>(_ path: String, _ query: [URLQueryItem] = [],
+                                  fresh: Bool = false, cacheOnly: Bool = false) async throws -> T {
+        try await cached("metron:\(path):\(query)", fresh: fresh, cacheOnly: cacheOnly) {
             let token = PanelPunkMetron.token()
             guard !token.isEmpty else { throw Failure.metronCredentials }
             return try await PanelPunkMetron.get(path + "/", query: query, token: token, maximumWait: 15)
         }
     }
 
-    static func cvList(_ path: String, _ query: [URLQueryItem], fresh: Bool = false) async throws -> [CVRecord] {
-        try await cached("cv:list:\(path):\(query)", fresh: fresh) {
+    static func cvList(_ path: String, _ query: [URLQueryItem], fresh: Bool = false, cacheOnly: Bool = false) async throws -> [CVRecord] {
+        try await cached("cv:list:\(path):\(query)", fresh: fresh, cacheOnly: cacheOnly) {
             guard !PanelPunkArtwork.apiKey().isEmpty else { throw Failure.comicVineCredentials }
             return try await PanelPunkArtwork.cv(path + "/", query, maximumWait: 22)
         }
     }
 
-    static func cvDetail(_ path: String, fields: String, fresh: Bool = false) async throws -> CVRecord {
-        try await cached("cv:detail:\(path):\(fields)", fresh: fresh) {
+    static func cvDetail(_ path: String, fields: String, fresh: Bool = false, cacheOnly: Bool = false) async throws -> CVRecord {
+        try await cached("cv:detail:\(path):\(fields)", fresh: fresh, cacheOnly: cacheOnly) {
             guard !PanelPunkArtwork.apiKey().isEmpty else { throw Failure.comicVineCredentials }
             struct Envelope: Decodable { let results: CVRecord; let status_code: Int }
             let data = try await PanelPunkArtwork.cvData(path + "/", [.init(name: "field_list", value: fields)], maximumWait: 22)
@@ -494,9 +526,9 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
 
     /// Directory list endpoints omit Metron artwork/descriptions. Fetch only the selected
     /// entity's detail, not a request per visible grid cell; use the existing provider cache.
-    static func entityDetail(_ directory: Directory, entity: Entity) async throws -> Entity {
+    static func entityDetail(_ directory: Directory, entity: Entity, cacheOnly: Bool = false) async throws -> Entity {
         if let path = directory.metronPath {
-            let detail: Entity = try await metron("\(path)/\(entity.id)")
+            let detail: Entity = try await metron("\(path)/\(entity.id)", cacheOnly: cacheOnly)
             return Entity(id: entity.id, name: detail.name, image: detail.image ?? entity.image,
                           desc: detail.desc ?? entity.desc)
         }
@@ -504,7 +536,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         let type = isArc ? "4045" : "4020"
         let path = isArc ? "story_arc" : "location"
         let field = isArc ? "issues" : "issue_credits"
-        let detail = try await cvDetail("\(path)/\(type)-\(entity.id)", fields: "id,name,description,deck,image,\(field)")
+        let detail = try await cvDetail("\(path)/\(type)-\(entity.id)", fields: "id,name,description,deck,image,\(field)", cacheOnly: cacheOnly)
         return Entity(id: entity.id, name: detail.name ?? entity.name,
                       image: detail.image?.medium_url ?? entity.image, desc: detail.description ?? detail.deck ?? entity.desc)
     }
@@ -536,12 +568,12 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         }
     }
 
-    static func bibliographyCovers(_ directory: Directory, entity: Entity, page: Int) async throws -> [String: URL] {
+    static func bibliographyCovers(_ directory: Directory, entity: Entity, page: Int, cacheOnly: Bool = false) async throws -> [String: URL] {
         guard let path = directory.metronPath else { return [:] }
         let issues: Page<Issue> = try await metron("issue", [
             .init(name: "\(path)_id", value: String(entity.id)),
             .init(name: "page", value: String(page))
-        ])
+        ], cacheOnly: cacheOnly)
         return Dictionary(uniqueKeysWithValues: coveredSeries(issues.results).compactMap { comic in
             comic.cover.map { (comic.id, $0) }
         })
@@ -601,6 +633,12 @@ extension PanelPunkDiscovery {
 
     static func suwayomiSourceName(_ sourceId: String) -> String? {
         suwayomiSources?.sources.first { "suwayomi_" + $0.id == sourceId }?.name
+    }
+
+    static func suwayomiSourceIcon(_ sourceId: String) -> URL? {
+        guard let snapshot = suwayomiSources, snapshot.server == SuwayomiService.shared.baseURL,
+              let source = snapshot.sources.first(where: { "suwayomi_" + $0.id == sourceId }) else { return nil }
+        return URL(string: snapshot.server + source.iconUrl)
     }
 
     private static func enabledSources() async -> [ReadingSource] {

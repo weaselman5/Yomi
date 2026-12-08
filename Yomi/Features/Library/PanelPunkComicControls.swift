@@ -1,24 +1,27 @@
 import SwiftUI
 import GRDB
+import Kingfisher
 
 struct PanelPunkSynopsis: View {
     private let text: String
+    private let previewLines: Int
     @State private var expanded = false
     @State private var limitedHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
 
-    init(_ summary: String) {
+    init(_ summary: String, previewLines: Int = 4) {
         text = Notation.synopsisText(summary)
+        self.previewLines = max(4, previewLines)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            synopsis.lineLimit(expanded ? nil : 4)
+            synopsis.lineLimit(expanded ? nil : previewLines)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .background {
                     ZStack(alignment: .topLeading) {
-                        synopsis.lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                        synopsis.lineLimit(previewLines).fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { limitedHeight = $0 }
                         synopsis.fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
@@ -37,6 +40,86 @@ struct PanelPunkSynopsis: View {
     private var synopsis: some View {
         Text(text).font(.subheadline).lineSpacing(4)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Shared cache-sized art for the detail foreground and hero background. Keep the
+/// library/source cover visible while the preferred metadata image loads.
+struct PanelPunkDetailCover: View {
+    let preferred: URL?
+    var fallback: URL? = nil
+    var customPath: String? = nil
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let customPath, let image = UIImage(contentsOfFile: customPath) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if let preferred, !failed {
+                ZStack {
+                    if let fallback, fallback != preferred {
+                        KFImage(fallback).coverSized().onlyFromCache().resizable().scaledToFill()
+                    }
+                    KFImage(preferred)
+                        .coverSized()
+                        .placeholder { Color.clear }
+                        .onFailure { _ in failed = true }
+                        .resizable().scaledToFill()
+                }
+            } else {
+                KFImage(fallback).coverSized().resizable().scaledToFill()
+            }
+        }
+        .onChange(of: preferred) { _, _ in failed = false }
+        .clipped()
+    }
+}
+
+/// The same header geometry, type and artwork treatment for library details,
+/// discovery details and the source picker. Actions remain owned by each screen.
+struct PanelPunkDetailHero<Metadata: View, Actions: View>: View {
+    let title: String
+    let preferred: URL?
+    var fallback: URL? = nil
+    var customPath: String? = nil
+    let coverWidth: CGFloat
+    var topPadding: CGFloat = 116
+    @ViewBuilder var metadata: Metadata
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .bottom, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(title)
+                        .font(.system(size: 34, weight: .black, design: .default))
+                        .fixedSize(horizontal: false, vertical: true)
+                    metadata
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                PanelPunkDetailCover(preferred: preferred, fallback: fallback, customPath: customPath)
+                    .frame(width: coverWidth, height: coverWidth * 1.5)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .shadow(color: .black.opacity(0.45), radius: 16, y: 8)
+            }
+            .padding(.top, topPadding)
+            actions
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, YomiTokens.Layout.screenMargin)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 24)
+        .background(alignment: .top) {
+            GeometryReader { geo in
+                ZStack {
+                    Color.black
+                    PanelPunkDetailCover(preferred: preferred, fallback: fallback, customPath: customPath)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped().opacity(0.85)
+                    LinearGradient(colors: [.black.opacity(0.8), .black.opacity(0.15)], startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [.clear, .black.opacity(0.48)], startPoint: .top, endPoint: .bottom)
+                }.clipped()
+            }.allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
 
@@ -103,6 +186,7 @@ struct PanelPunkComicMenu: ViewModifier {
     var categoryID: String? = nil
     var afterChange: () -> Void = {}
     var hideShelfItem: (() -> Void)? = nil
+    var hideShelfLabel = "Remove from Shelf"
     var select: (() -> Void)? = nil
     var changeReadingStatus: ((ReadingStatus) -> Void)? = nil
     @State private var destination: Destination?
@@ -201,7 +285,7 @@ struct PanelPunkComicMenu: ViewModifier {
                 showingArtwork = true
             }
         }.disabled(searchingArtwork)
-        if let hideShelfItem { Button("Remove from Shelf", systemImage: "eye.slash", action: hideShelfItem) }
+        if let hideShelfItem { Button(hideShelfLabel, systemImage: "eye.slash", action: hideShelfItem) }
         if saved.inLibrary {
             Button("Remove from Library", systemImage: "trash", role: .destructive) { confirmRemove = true }
         }
