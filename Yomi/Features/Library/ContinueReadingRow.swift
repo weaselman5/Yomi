@@ -120,6 +120,7 @@ struct ContinueReadingRow: View {
         .onChange(of: showsNovels) { Task { await loadItems() } }
     }
 
+    @ViewBuilder
     private func resumeCell(_ item: ContinueItem) -> some View {
         switch item {
         case .manga(let manga):
