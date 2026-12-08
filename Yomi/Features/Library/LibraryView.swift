@@ -113,7 +113,7 @@ struct LibraryView: View {
         let size = homeLayout.size(item, in: .rows)
         switch item.id {
         case "Resume":
-            ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels, branded: true).padding(.bottom, 12)
+            ContinueReadingRow(showsManga: showsManga, showsNovels: showsNovels, branded: true)
         case "Recently Added":
             let dates = viewModel.libraryAddedDates
             let hidden = Set(hiddenRecent.split(separator: ",").map(String.init))
@@ -125,7 +125,7 @@ struct LibraryView: View {
             if !recent.isEmpty {
                 let width = PanelPunkShelfSize.width(size, base: 135)
                 PanelPunkShelf {
-                    PanelPunkVerticalShelfLabel(title: item.id, icon: "clock", height: width * 1.5 + 36)
+                    PanelPunkVerticalShelfLabel(title: item.id, icon: "clock", height: width * 1.5)
                 } content: {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(recent) { manga in
@@ -134,7 +134,7 @@ struct LibraryView: View {
                             }
                         }
                     }
-                }.padding(.vertical, 10)
+                }
             }
         case "Daily Picks", "Watchlist", "My Library", "Discover":
             PanelPunkHomeHubs(row: item.id, size: size, titles: shownManga,
@@ -2116,9 +2116,9 @@ private struct PanelPunkHomePoster: View {
 
     var body: some View {
         NavigationLink { MangaDetailView(manga: manga) } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 PanelPunkPoster(manga: manga, unread: unread, width: width)
-                Text(manga.title).font(.caption.weight(.medium)).lineLimit(2)
+                PanelPunkPosterCaption(title: manga.title)
             }.frame(width: width, alignment: .leading)
         }.buttonStyle(.plain).modifier(PanelPunkComicMenu(manga: manga, hideShelfItem: hide))
     }
@@ -2157,7 +2157,7 @@ private struct PanelPunkHomeHubs: View {
         case "Daily Picks":
             PanelPunkShelf {
                 Button { shufflePicks(force: true) } label: {
-                    PanelPunkVerticalShelfLabel(title: row, icon: "shuffle", height: posterWidth * 1.5 + 36)
+                    PanelPunkVerticalShelfLabel(title: row, icon: "shuffle", height: posterWidth * 1.5)
                 }.buttonStyle(.plain).accessibilityLabel("Shuffle Daily Picks")
             } content: {
                 posters(shuffled)
@@ -2168,7 +2168,7 @@ private struct PanelPunkHomeHubs: View {
         case "Watchlist":
             if !watchlist.isEmpty {
                 PanelPunkShelf {
-                    PanelPunkVerticalShelfLabel(title: row, icon: "bookmark", height: posterWidth * 1.5 + 36)
+                    PanelPunkVerticalShelfLabel(title: row, icon: "bookmark", height: posterWidth * 1.5)
                 } content: { posters(watchlist) }
             }
         case "My Library":
@@ -2252,7 +2252,7 @@ private struct PanelPunkHomeHubs: View {
         } else if name == "Essentials" {
             let curated = PanelPunkDiscovery.essentials
             NavigationLink {
-                PanelPunkCollectionTitles(name: name, titles: [], external: curated)
+                PanelPunkEssentialsView()
             } label: {
                 tile(name, size: size, color: .orange, items: [], icon: "star",
                      covers: Array(curated.compactMap(\.cover).prefix(3)))

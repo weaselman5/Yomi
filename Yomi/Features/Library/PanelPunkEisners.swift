@@ -102,26 +102,31 @@ struct PanelPunkEisnersView: View {
     }
 
     var body: some View {
-        PanelPunkCollectionTitles(name: PanelPunkEisners.title, titles: [], external: results,
-                                  extraFilters: AnyView(filters), resultsFooter: AnyView(emptyState))
+        PanelPunkEditorialCatalog(title: PanelPunkEisners.title, icon: "trophy", comics: results) {
+            filters
+        } footer: {
+            emptyState
+        }
     }
 
     private var filters: some View {
         let years = Set(comics.flatMap { ($0.eisnerAwards ?? []).map(\.year) }).sorted(by: >)
         return VStack(alignment: .leading, spacing: 8) {
             TextField("Search award-winning comics", text: $query).textFieldStyle(.roundedBorder)
-            Picker("Award category", selection: $category) {
-                Text("All categories").tag(nil as PanelPunkEisnerAward.Category?)
-                ForEach(PanelPunkEisnerAward.Category.allCases) { choice in
-                    Text(choice.rawValue).tag(Optional(choice))
-                }
-            }.pickerStyle(.menu)
-            Picker("Award year", selection: $year) {
-                Text("All years").tag(nil as Int?)
-                ForEach(years, id: \.self) { choice in
-                    Text(String(choice)).tag(Optional(choice))
-                }
-            }.pickerStyle(.menu)
+            HStack {
+                Picker("Award category", selection: $category) {
+                    Text("All categories").tag(nil as PanelPunkEisnerAward.Category?)
+                    ForEach(PanelPunkEisnerAward.Category.allCases) { choice in
+                        Text(choice.rawValue).tag(Optional(choice))
+                    }
+                }.pickerStyle(.menu)
+                Picker("Award year", selection: $year) {
+                    Text("All years").tag(nil as Int?)
+                    ForEach(years, id: \.self) { choice in
+                        Text(String(choice)).tag(Optional(choice))
+                    }
+                }.pickerStyle(.menu)
+            }.tint(.primary)
         }
     }
 

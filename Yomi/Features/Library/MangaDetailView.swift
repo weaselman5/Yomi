@@ -299,11 +299,11 @@ struct MangaDetailView: View {
             synopsisSection
             notesSection
             sourceMissingSection
+            chaptersSection
             if let shelf = homeLayout[.detail].first, shelf.visible {
                 PanelPunkRelatedShelf(comics: recommendations, size: homeLayout.size(shelf, in: .detail),
                                       loading: loadingRecommendations, retry: { recommendationAttempt += 1 })
             }
-            chaptersSection
         }
         .task(id: recommendationKey) {
             guard homeLayout[.detail].first?.visible == true else { return }
@@ -692,6 +692,13 @@ struct MangaDetailView: View {
 
     // MARK: - Sections
 
+    @AppStorage("ppDetailCoverSize") private var detailCoverSize = 1
+    @Environment(\.horizontalSizeClass) private var detailSizeClass
+
+    private var coverWidth: CGFloat {
+        PanelPunkShelfSize.width(detailCoverSize, base: detailSizeClass == .compact ? 100 : 120)
+    }
+
     @ViewBuilder private var headerSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 0) {
@@ -722,7 +729,7 @@ struct MangaDetailView: View {
                         } else {
                             CoverImage(url: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
                         }
-                    }.frame(width: 120, height: 180)
+                    }.frame(width: coverWidth, height: coverWidth * 1.5)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .shadow(color: .black.opacity(0.45), radius: 16, y: 8)
                 }.padding(.top, 116)

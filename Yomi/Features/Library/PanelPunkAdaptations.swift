@@ -194,8 +194,11 @@ struct PanelPunkAdaptationsView: View {
     }
 
     var body: some View {
-        PanelPunkCollectionTitles(name: PanelPunkAdaptations.title, titles: [], external: results,
-                                  extraFilters: AnyView(filters), resultsFooter: AnyView(emptyState))
+        PanelPunkEditorialCatalog(title: PanelPunkAdaptations.title, icon: "film", comics: results) {
+            filters
+        } footer: {
+            emptyState
+        }
             .task {
                 if let more = try? await PanelPunkAdaptations.fetch(), !Task.isCancelled {
                     choices = PanelPunkAdaptations.merged(more)
@@ -211,7 +214,7 @@ struct PanelPunkAdaptationsView: View {
                 ForEach(PanelPunkScreenAdaptation.Kind.allCases) { type in
                     Text(type.filterTitle).tag(Optional(type))
                 }
-            }.pickerStyle(.menu)
+            }.pickerStyle(.segmented)
         }
     }
 

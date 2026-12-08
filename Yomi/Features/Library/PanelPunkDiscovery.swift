@@ -381,6 +381,17 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         }
     }
 
+    static func bibliographyCovers(_ directory: Directory, entity: Entity, page: Int) async throws -> [String: URL] {
+        guard let path = directory.metronPath else { return [:] }
+        let issues: Page<Issue> = try await metron("issue", [
+            .init(name: "\(path)_id", value: String(entity.id)),
+            .init(name: "page", value: String(page))
+        ])
+        return Dictionary(uniqueKeysWithValues: coveredSeries(issues.results).compactMap { comic in
+            comic.cover.map { (comic.id, $0) }
+        })
+    }
+
     static func detail(_ comic: PanelPunkExternalComic) async throws -> PanelPunkExternalComic {
         let parts = comic.id.split(separator: ":")
         guard parts.count == 3, let id = Int(parts[2]) else { return comic }
@@ -536,7 +547,7 @@ extension PanelPunkDiscovery {
         }
     }
 
-    static func sourceMatches(_ comic: PanelPunkExternalComic) async throws -> [Manga] {
+    static func sourceMatches(_ comic: PanelPunkExternalComic, update: ([Manga]) -> Void = { _ in }) async throws -> [Manga] {
         let sources = await enabledSources()
         try Task.checkCancellation()
         guard !sources.isEmpty else { throw Failure.noSources }
@@ -544,6 +555,7 @@ extension PanelPunkDiscovery {
         let match = ComicMigrationMatch(comic.year.map { "\(name) (\($0))" } ?? name)
         let queries = match.queries + [match.fallbackQuery].compactMap { $0 }
         var matches = comic.sources.filter { manga in sources.contains { $0.id == manga.sourceId } }
+        if !matches.isEmpty { update(matches) }
         var seen = Set(matches.map(\.id))
         var lastError: Error?
         var searched = false
@@ -557,7 +569,11 @@ extension PanelPunkDiscovery {
                         return match.hasCompatibleTitle(in: [candidate.title])
                             && (match.year == nil || candidateYear == nil || match.year == candidateYear)
                     }
-                    matches += compatible.filter { seen.insert($0.id).inserted }
+                    let appended = compatible.filter { seen.insert($0.id).inserted }
+                    if !appended.isEmpty {
+                        matches += appended
+                        update(matches)
+                    }
                     if !compatible.isEmpty { break }
                 } catch {
                     try Task.checkCancellation()
