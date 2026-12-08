@@ -1513,7 +1513,7 @@ nonisolated enum PanelPunkGCD {
     }
     static func install() async throws {
         let (manifestData, manifestResponse) = try await URLSession.shared.data(from: manifestURL)
-        guard let response = manifestResponse as? HTTPURLResponse, response.statusCode == 200 else { throw URLError(.badServerResponse) }
+        guard let manifestHTTP = manifestResponse as? HTTPURLResponse, manifestHTTP.statusCode == 200 else { throw URLError(.badServerResponse) }
         let manifest = try JSONDecoder().decode(Manifest.self, from: manifestData)
         guard manifest.schemaVersion == 1, manifest.sizeBytes > 0, manifest.sizeBytes < 100_000_000,
               manifest.dumpDate.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil,
@@ -1522,8 +1522,8 @@ nonisolated enum PanelPunkGCD {
               manifest.url.path == "/heisehis/paperbunkr-gcd-data/releases/download/gcd-\(manifest.dumpDate)/gcd-\(manifest.dumpDate).zip" else {
             throw error("Unsupported or invalid GCD data manifest.")
         }
-        let (temporary, response) = try await URLSession.shared.download(from: manifest.url)
-        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let (temporary, downloadResponse) = try await URLSession.shared.download(from: manifest.url)
+        guard let downloadHTTP = downloadResponse as? HTTPURLResponse, downloadHTTP.statusCode == 200 else { throw URLError(.badServerResponse) }
         defer { try? FileManager.default.removeItem(at: temporary) }
         try Task.checkCancellation()
         let data = try Data(contentsOf: temporary, options: .alwaysMapped)
@@ -1544,7 +1544,7 @@ nonisolated enum PanelPunkGCD {
         configuration.readonly = true
         do {
             let db = try DatabaseQueue(path: staging.path, configuration: configuration)
-            let valid = try db.read { database in
+            let valid = try await db.read { database in
                 let version = try String.fetchOne(database, sql: "SELECT value FROM meta WHERE key = 'schema_version'")
                 let date = try String.fetchOne(database, sql: "SELECT value FROM meta WHERE key = 'dump_date'")
                 return version == "1" && date == manifest.dumpDate
