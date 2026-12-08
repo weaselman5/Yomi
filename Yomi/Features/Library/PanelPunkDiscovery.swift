@@ -21,6 +21,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var sources: [Manga] = []
     var screenAdaptations: [PanelPunkScreenAdaptation]? = nil
     var eisnerAwards: [PanelPunkEisnerAward]? = nil
+    var pullbox: PanelPunkPullboxInfo? = nil
 
     var publicationLabel: String? {
         guard let year else { return nil }
@@ -29,6 +30,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     }
     var searchTitle: String { seriesTitle ?? title }
     var displayTitle: String {
+        if let pullbox { return pullbox.displayTitle }
         if tradePaperback == true { return "\(title) · TPB" }
         return issue.map { "\(title) #\($0)" } ?? title
     }
@@ -51,9 +53,11 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         if sources.isEmpty { result.sources = fallback.sources }
         result.screenAdaptations = screenAdaptations ?? fallback.screenAdaptations
         result.eisnerAwards = eisnerAwards ?? fallback.eisnerAwards
+        result.pullbox = pullbox ?? fallback.pullbox
         return result
     }
     var provider: String {
+        if pullbox != nil { return "Pullbox / League of Comic Geeks" }
         if id.hasPrefix("cv:") { return "Comic Vine" }
         if id.hasPrefix("metron:") { return "Metron" }
         if id.hasPrefix("adaptation:wikidata:") { return "Wikidata" }
@@ -333,6 +337,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     /// Keep directory and stable detail data much longer than live release feeds.
     /// Cache keys are unchanged so existing installations reuse their saved responses.
     private static func cacheLifetime(_ key: String) -> TimeInterval {
+        if key.hasPrefix("pullbox:") { return 86_400 }
         if key.hasPrefix("popular:") || key.contains("store_date_range") { return 21_600 }
         let directoryPaths = ["character", "team", "imprint", "creator"]
         if directoryPaths.contains(where: { key.hasPrefix("metron:\($0):") || key.hasPrefix("metron:\($0)/") })
@@ -432,6 +437,20 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     private static let releasePublishers = ["Marvel", "DC Comics", "Image Comics", "IDW Publishing", "BOOM! Studios", "Dynamite Entertainment"]
 
     static func releases(fresh: Bool = false, update: ([PanelPunkExternalComic]) -> Void = { _ in }) async throws -> [PanelPunkExternalComic] {
+        if PanelPunkPullbox.enabled {
+            do {
+                let week = try await PanelPunkPullbox.current()
+                let comics = PanelPunkPullbox.comics(week).sorted(by: PanelPunkPullbox.popularityOrder)
+                update(comics)
+                return comics
+            } catch {
+                try Task.checkCancellation()
+            }
+        }
+        return try await metronReleases(fresh: fresh, update: update)
+    }
+
+    private static func metronReleases(fresh: Bool = false, update: ([PanelPunkExternalComic]) -> Void = { _ in }) async throws -> [PanelPunkExternalComic] {
         let calendar = Calendar(identifier: .gregorian)
         let today = Date()
         let start = calendar.date(byAdding: .day, value: -20, to: today) ?? today
@@ -580,6 +599,16 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     }
 
     static func detail(_ comic: PanelPunkExternalComic, includeSeriesCredits: Bool = false) async throws -> PanelPunkExternalComic {
+        if let info = comic.pullbox {
+            var exact: PanelPunkExternalComic?
+            if let id = info.metronIssueID, !PanelPunkMetron.token().isEmpty {
+                exact = PanelPunkExternalComic(id: "metron:issue:\(id)", title: comic.searchTitle)
+            } else if let id = info.comicVineIssueID, !PanelPunkArtwork.apiKey().isEmpty {
+                exact = PanelPunkExternalComic(id: "cv:4000:\(id)", title: comic.searchTitle)
+            }
+            guard let exact else { return comic }
+            return comic.fillingMissing(from: try await self.detail(exact))
+        }
         let parts = comic.id.split(separator: ":")
         guard parts.count == 3, let id = Int(parts[2]) else { return comic }
         if parts[0] == "cv" {
@@ -1004,5 +1033,242 @@ extension PanelPunkDiscovery {
         }
         let biography: Entity = (try? await metron("creator/\(person.id)", fresh: fresh)) ?? person
         return (biography, role, comics)
+    }
+}
+
+
+// MARK: - Pullbox release discovery
+nonisolated struct PanelPunkPullboxInfo: Codable, Sendable {
+    let displayTitle: String
+    let week: String
+    let locgIssueID: Int
+    let locgSeriesID: Int?
+    let locgURL: URL?
+    let metronIssueID: Int?
+    let comicVineIssueID: Int?
+    let gcdIssueID: Int?
+    let metronSeriesID: Int?
+    let comicVineSeriesID: Int?
+    let gcdSeriesID: Int?
+    let price: String?
+    let currency: String?
+    let pulls: Int?
+    let rating: Double?
+    let variantCount: Int?
+    let format: String
+}
+
+@MainActor enum PanelPunkPullbox {
+    static let enabledKey = "ppPullboxReleasesEnabled"
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+
+    nonisolated struct Publisher: Codable, Sendable {
+        let name: String
+        let excluded: Bool?
+    }
+    nonisolated struct Series: Codable, Sendable {
+        let title: String
+        let locg_series_id: Int?
+        let start_year: Int?
+        let metron_series_id: Int?
+        let comicvine_series_id: Int?
+        let gcd_series_id: Int?
+    }
+    nonisolated struct Counts: Codable, Sendable { let pull: Int? }
+    nonisolated struct FlexibleNumber: Codable, Sendable {
+        let text: String
+        init(from decoder: Decoder) throws {
+            let c = try decoder.singleValueContainer()
+            if let value = try? c.decode(String.self) { text = value }
+            else if let value = try? c.decode(Double.self) { text = String(value) }
+            else { throw DecodingError.typeMismatch(String.self, .init(codingPath: decoder.codingPath, debugDescription: "Expected string or number")) }
+        }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.singleValueContainer()
+            try c.encode(text)
+        }
+    }
+    nonisolated struct Release: Codable, Sendable {
+        let locg_issue_id: Int
+        let locg_series_id: Int?
+        let locg_url: URL?
+        let metron_issue_id: Int?
+        let comicvine_issue_id: Int?
+        let gcd_issue_id: Int?
+        let title: String
+        let display_title: String?
+        let issue_number: String?
+        let price: FlexibleNumber?
+        let currency: String?
+        let store_date: String?
+        let release_week_date: String?
+        let cover_url: URL?
+        let variant_count: Int?
+        let community_rating: FlexibleNumber?
+        let community_counts: Counts?
+        let publisher: Publisher
+        let series: Series?
+    }
+    nonisolated struct Entry: Codable, Sendable {
+        let release: Release?
+        init(from decoder: Decoder) throws { release = try? Release(from: decoder) }
+        func encode(to encoder: Encoder) throws {
+            if let release { try release.encode(to: encoder) }
+            else { var c = encoder.singleValueContainer(); try c.encodeNil() }
+        }
+    }
+    nonisolated struct Week: Codable, Sendable {
+        let store_date: String
+        let count: Int
+        let last_updated: String?
+        let issues: [Entry]
+    }
+    nonisolated struct Upcoming: Codable, Sendable {
+        let weeks: [Week]
+        let lookahead_weeks: Int?
+    }
+
+    private static var archiveURL: URL {
+        PanelPunkMetron.cacheURL.deletingLastPathComponent().appendingPathComponent("PanelPunkPullboxWeeks.json")
+    }
+    private static var archive: [String: Week] = {
+        (try? JSONDecoder().decode([String: Week].self, from: Data(contentsOf: archiveURL))) ?? [:]
+    }()
+    static func history() -> [PanelPunkExternalComic] {
+        guard enabled else { return [] }
+        return archive.keys.sorted().flatMap { key in archive[key].map { comics($0) } ?? [] }
+    }
+    private static func save(_ weeks: [Week]) {
+        for week in weeks { archive[week.store_date] = week }
+        for key in Array(archive.keys.sorted().dropLast(52)) { archive.removeValue(forKey: key) }
+        try? FileManager.default.createDirectory(at: archiveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(archive).write(to: archiveURL, options: .atomic)
+    }
+    private static var currentSession: (loaded: Date, week: Week)?
+    private static var upcomingSession: (loaded: Date, weeks: [Week])?
+    static func current() async throws -> Week {
+        guard enabled else { throw URLError(.cancelled) }
+        if let currentSession, Date().timeIntervalSince(currentSession.loaded) < 300 { return currentSession.week }
+        let week: Week = try await PanelPunkDiscovery.cached("pullbox:current:v1", fresh: false) {
+            let value: Week = try await request(upcoming: false)
+            try validate(value)
+            return value
+        }
+        save([week])
+        currentSession = (Date(), week)
+        return week
+    }
+    static func upcoming() async throws -> [Week] {
+        guard enabled else { throw URLError(.cancelled) }
+        if let upcomingSession, Date().timeIntervalSince(upcomingSession.loaded) < 300 { return upcomingSession.weeks }
+        let response: Upcoming = try await PanelPunkDiscovery.cached("pullbox:upcoming:v1", fresh: false) {
+            let value: Upcoming = try await request(upcoming: true)
+            for week in value.weeks { try validate(week) }
+            return value
+        }
+        save(response.weeks)
+        upcomingSession = (Date(), response.weeks)
+        return response.weeks
+    }
+    private static func validate(_ week: Week) throws {
+        guard week.store_date.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil,
+              week.count >= 0, week.count == 0 || week.issues.contains(where: { $0.release != nil }) else {
+            throw NSError(domain: "Pullbox", code: 422, userInfo: [NSLocalizedDescriptionKey: "Pullbox returned an unusable release week."])
+        }
+    }
+    private static func request<T: Decodable>(upcoming: Bool) async throws -> T {
+        guard enabled else { throw NSError(domain: "Pullbox", code: 403, userInfo: [NSLocalizedDescriptionKey: "Enable Pullbox in Settings → Release Discovery."]) }
+        let key = upcoming ? "ppPullboxNextUpcoming" : "ppPullboxNextCurrent"
+        let sharedKey = "ppPullboxCooldown"
+        let defaults = UserDefaults.standard
+        let next = max(defaults.object(forKey: key) as? Date ?? .distantPast,
+                       defaults.object(forKey: sharedKey) as? Date ?? .distantPast)
+        guard next <= Date() else {
+            throw NSError(domain: "Pullbox", code: 429, userInfo: [NSLocalizedDescriptionKey: "Pullbox refresh is deferred until \(next.formatted()). Cached weeks remain available."])
+        }
+        try Task.checkCancellation()
+        defaults.set(Date(timeIntervalSinceNow: 3600), forKey: key)
+        var components = URLComponents(string: "https://api.pullbox.app/api/v1/releases")!
+        if upcoming { components.queryItems = [.init(name: "upcoming", value: "true")] }
+        var req = URLRequest(url: components.url!, timeoutInterval: 15)
+        req.setValue("PanelPunk/1.0 (release discovery)", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 429 || http.statusCode == 503 {
+            let header = http.value(forHTTPHeaderField: "Retry-After")
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
+            let seconds = header.flatMap(Double.init) ?? header.flatMap { formatter.date(from: $0)?.timeIntervalSinceNow } ?? 3600
+            defaults.set(Date(timeIntervalSinceNow: max(3600, seconds.isFinite ? seconds : 3600)), forKey: sharedKey)
+        }
+        guard http.statusCode == 200 else { throw NSError(domain: "Pullbox HTTP", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Pullbox returned HTTP \(http.statusCode)."]) }
+        let decoded = try JSONDecoder().decode(T.self, from: data)
+        defaults.set(max(defaults.object(forKey: key) as? Date ?? .distantPast, Date(timeIntervalSinceNow: 86_400)), forKey: key)
+        return decoded
+    }
+    static func comics(_ week: Week) -> [PanelPunkExternalComic] {
+        PanelPunkDiscovery.unique(week.issues.compactMap { entry -> PanelPunkExternalComic? in
+            guard let issue = entry.release, issue.publisher.excluded != true else { return nil }
+            let title = issue.series?.title ?? issue.title
+            let display = issue.display_title ?? issue.title
+            let format = releaseFormat(display, issue: issue.issue_number)
+            let info = PanelPunkPullboxInfo(displayTitle: display, week: week.store_date,
+                locgIssueID: issue.locg_issue_id, locgSeriesID: issue.locg_series_id ?? issue.series?.locg_series_id,
+                locgURL: issue.locg_url, metronIssueID: issue.metron_issue_id,
+                comicVineIssueID: issue.comicvine_issue_id, gcdIssueID: issue.gcd_issue_id,
+                metronSeriesID: issue.series?.metron_series_id, comicVineSeriesID: issue.series?.comicvine_series_id,
+                gcdSeriesID: issue.series?.gcd_series_id, price: issue.price?.text, currency: issue.currency,
+                pulls: issue.community_counts?.pull, rating: issue.community_rating.flatMap { Double($0.text) },
+                variantCount: issue.variant_count, format: format)
+            return PanelPunkExternalComic(id: "pullbox:issue:\(issue.locg_issue_id)", title: title,
+                seriesTitle: title, seriesID: info.locgSeriesID.map { "pullbox:series:\($0)" },
+                year: issue.series?.start_year, issue: issue.issue_number, tradePaperback: format == "TPBs" ? true : nil,
+                date: issue.store_date ?? week.store_date, cover: issue.cover_url,
+                publisher: issue.publisher.name, pullbox: info)
+        })
+    }
+    nonisolated static func releaseFormat(_ display: String, issue: String?) -> String {
+        let text = display.lowercased()
+        if text.range(of: #"\b(?:tpb|trade paperback)\b"#, options: .regularExpression) != nil { return "TPBs" }
+        if text.range(of: #"\b(?:graphic novel|hardcover|omnibus|hc|gn)\b"#, options: .regularExpression) != nil { return "Collected editions" }
+        if let issue, !issue.isEmpty, text.contains("#") { return "Issues" }
+        return "Unclassified"
+    }
+    static func popularityOrder(_ lhs: PanelPunkExternalComic, _ rhs: PanelPunkExternalComic) -> Bool {
+        let a = lhs.pullbox?.pulls ?? 0, b = rhs.pullbox?.pulls ?? 0
+        if a != b { return a > b }
+        return lhs.displayTitle.localizedStandardCompare(rhs.displayTitle) == .orderedAscending
+    }
+    static func libraryMatches(_ comics: [PanelPunkExternalComic], library: [Manga]) -> Set<String> {
+        func key(_ title: String) -> String {
+            let folded = ComicMigrationMatch(title).title.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            var words = folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            if words.first == "the" { words.removeFirst() }
+            return words.joined()
+        }
+        func publisherKey(_ title: String) -> String {
+            key(title.replacingOccurrences(of: " comics", with: "", options: .caseInsensitive))
+        }
+        let byTitle = Dictionary(grouping: library) { key($0.title) }
+        let metronIDs = Set(library.compactMap { PanelPunkMetron.cache[PanelPunkMetron.key($0)]?.series?.id })
+        let cvIDs = Set(library.compactMap { PanelPunkArtwork.metadata[PanelPunkMetron.key($0)]?.volume?.id })
+        return Set(comics.compactMap { comic -> String? in
+            if let id = comic.pullbox?.metronSeriesID, metronIDs.contains(id) { return comic.id }
+            if let id = comic.pullbox?.comicVineSeriesID, cvIDs.contains(id) { return comic.id }
+            let candidates = byTitle[key(comic.searchTitle)] ?? []
+            let compatible = candidates.filter { manga in
+                let year = ComicMigrationMatch(manga.title).year.flatMap(Int.init)
+                    ?? PanelPunkMetron.publicationYear(manga).flatMap { Int($0.prefix(4)) }
+                if let a = comic.year, let b = year, a != b { return false }
+                let publishers = PanelPunkMetron.publishers(manga)
+                if let publisher = comic.publisher, !publishers.isEmpty,
+                   !publishers.contains(where: { publisherKey($0) == publisherKey(publisher) }) { return false }
+                return true
+            }
+            // Missing years are common. Do not guess when multiple editions are possible.
+            return compatible.count == 1 ? comic.id : nil
+        })
     }
 }

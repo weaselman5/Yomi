@@ -55,6 +55,9 @@ struct PanelPunkExternalDetail: View {
                     PanelPunkCaptionHeader(title: "Synopsis", icon: "text.bubble")
                     PanelPunkSynopsis(summary, previewLines: 6)
                 }
+                if let info = displayed.pullbox, let url = info.locgURL {
+                    Link("View on League of Comic Geeks", destination: url).font(.subheadline)
+                }
                 if let metadataError {
                     Text(metadataError).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -103,6 +106,12 @@ struct PanelPunkExternalDetail: View {
             if !displayed.credits.isEmpty { Text(displayed.credits.joined(separator: " · ")).font(.footnote) }
             if !displayed.genres.isEmpty {
                 Text(displayed.genres.joined(separator: " · ")).font(.caption).foregroundStyle(.white.opacity(0.85))
+            }
+            if let info = displayed.pullbox {
+                if let price = info.price, let amount = Double(price) {
+                    Text(amount.formatted(.currency(code: info.currency ?? "USD"))).font(.footnote)
+                }
+                if let pulls = info.pulls { Label("\(pulls.formatted()) pulls", systemImage: "chart.bar").font(.footnote) }
             }
             Text("Metadata · \(displayed.provider)").font(.caption).foregroundStyle(.white.opacity(0.75))
         } actions: {
@@ -317,6 +326,7 @@ private struct PanelPunkReadingSources: View {
 struct PanelPunkDiscoveryPoster: View {
     let comic: PanelPunkExternalComic
     let width: CGFloat
+    @AppStorage("ppReleaseRatingOverlay") private var showRating = false
 
     private var metadata: String? {
         if let date = comic.date { return date }
@@ -338,6 +348,13 @@ struct PanelPunkDiscoveryPoster: View {
                     CoverImage(url: cover)
                         .frame(width: width, height: width * 1.5).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(alignment: .topTrailing) {
+                            if showRating, let rating = comic.pullbox?.rating, rating.isFinite, rating > 0 {
+                                Text(rating.formatted(.number.precision(.fractionLength(1))))
+                                    .font(.caption2.bold()).padding(5)
+                                    .foregroundStyle(.white).background(.black.opacity(0.85), in: Capsule()).padding(5)
+                            }
+                        }
                 } else {
                     RoundedRectangle(cornerRadius: 8).fill(.quaternary)
                         .frame(width: width, height: width * 1.5)
@@ -393,6 +410,7 @@ private struct ExternalPosterActions: ViewModifier {
 struct PanelPunkExternalShelf: View {
     let title: String
     let size: Int
+    @AppStorage("ppPullboxReleasesEnabled") private var pullboxEnabled = false
     @State private var comics: [PanelPunkExternalComic] = []
     @State private var arcs: [PanelPunkDiscovery.Entity] = []
     @State private var creator: PanelPunkDiscovery.Entity?
@@ -417,7 +435,10 @@ struct PanelPunkExternalShelf: View {
     var body: some View {
         PanelPunkShelf {
             if title == "New Releases", !comics.isEmpty {
-                NavigationLink { PanelPunkReleaseCatalog(comics: comics, needsRefresh: !loaded) } label: {
+                NavigationLink {
+                    if pullboxEnabled { PanelPunkPullboxCalendar(initialMode: "New Releases", seed: comics) }
+                    else { PanelPunkReleaseCatalog(comics: comics, needsRefresh: !loaded) }
+                } label: {
                     PanelPunkVerticalShelfLabel(title: title, icon: icon, height: width * 1.5)
                 }
                 .buttonStyle(.plain)
@@ -433,11 +454,14 @@ struct PanelPunkExternalShelf: View {
                 ForEach(arcs) { entity in
                     entityTile(entity, directory: .arcs, subtitle: "Story arc")
                 }
-                ForEach(comics) { comic in
+                ForEach(title == "New Releases" ? Array(comics.prefix(40)) : comics) { comic in
                     PanelPunkDiscoveryPoster(comic: comic, width: width)
                 }
                 if title == "New Releases", !comics.isEmpty {
-                    NavigationLink { PanelPunkReleaseCatalog(comics: comics, needsRefresh: !loaded) } label: {
+                    NavigationLink {
+                    if pullboxEnabled { PanelPunkPullboxCalendar(initialMode: "New Releases", seed: comics) }
+                    else { PanelPunkReleaseCatalog(comics: comics, needsRefresh: !loaded) }
+                } label: {
                         VStack(spacing: 8) {
                             Image(systemName: "arrow.right.circle").font(.title2)
                             Text("Browse All").font(.caption.bold())
@@ -464,8 +488,8 @@ struct PanelPunkExternalShelf: View {
                 }
             }
         }
-        .task(id: LoadKey(attempt: attempt, day: day)) { await load() }
-        .task(id: LoadKey(attempt: attempt, day: day)) {
+        .task(id: LoadKey(attempt: attempt, day: day, pullboxEnabled: pullboxEnabled)) { await load() }
+        .task(id: LoadKey(attempt: attempt, day: day, pullboxEnabled: pullboxEnabled)) {
             try? await Task.sleep(for: .seconds(8))
             if !Task.isCancelled && !loaded { slow = true }
             try? await Task.sleep(for: .seconds(17))
@@ -476,7 +500,7 @@ struct PanelPunkExternalShelf: View {
         }
     }
 
-    private struct LoadKey: Hashable { let attempt: Int; let day: Date }
+    private struct LoadKey: Hashable { let attempt: Int; let day: Date; let pullboxEnabled: Bool }
 
     private func entityTile(_ entity: PanelPunkDiscovery.Entity, directory: PanelPunkDiscovery.Directory, subtitle: String) -> some View {
         NavigationLink { PanelPunkEntityComics(directory: directory, entity: entity) } label: {

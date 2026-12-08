@@ -139,6 +139,8 @@ struct LibraryView: View {
         case "Daily Picks", "Watchlist", "My Library", "Discover":
             PanelPunkHomeHubs(row: item.id, size: size, titles: shownManga,
                               favorites: favorites, collections: item.id == "Discover" ? collectionMembership : [:])
+        case "Coming Soon", "Most Anticipated", "New Series":
+            PanelPunkPullboxShelf(title: item.id, size: size)
         default:
             PanelPunkExternalShelf(title: item.id, size: size)
         }
@@ -2248,6 +2250,10 @@ private struct PanelPunkHomeHubs: View {
             Button { appRouter.selectedTab = AppRouter.tabUpdates } label: {
                 tile(name, size: size, color: .red, items: [])
             }.buttonStyle(.plain)
+        case "My Upcoming Issues":
+            NavigationLink { PanelPunkPullboxCalendar(initialMode: "My Library") } label: {
+                tile(name, size: size, color: .red, items: [], icon: "calendar.badge.clock")
+            }.buttonStyle(.plain)
         case "Punk Roulette":
             NavigationLink { PanelPunkRoulette(titles: titles) } label: {
                 HStack(spacing: 8) {
@@ -2270,6 +2276,10 @@ private struct PanelPunkHomeHubs: View {
         if name == "Sources" {
             Button { appRouter.selectedTab = AppRouter.tabBrowse } label: {
                 tile(name, size: size, color: .blue, items: [])
+            }.buttonStyle(.plain)
+        } else if name == "Release Calendar" {
+            NavigationLink { PanelPunkPullboxCalendar() } label: {
+                tile(name, size: size, color: .red, items: [], icon: "calendar")
             }.buttonStyle(.plain)
         } else if name == PanelPunkEisners.title {
             NavigationLink { PanelPunkEisnersView() } label: {

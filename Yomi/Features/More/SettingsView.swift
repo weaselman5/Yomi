@@ -54,6 +54,7 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink("Metadata · Metron") { PanelPunkMetronSettings() }
+                NavigationLink("Release Discovery") { PanelPunkPullboxSettings() }
                 NavigationLink("Logo Comics") { PanelPunkLogoSettings() }
                 NavigationLink("API Diagnostics") { PanelPunkDiagnostics() }
             }
