@@ -13,6 +13,63 @@ struct LibraryView: View {
     @State private var favorites: [Manga] = []
     @AppStorage("ppResumeBackground") private var resumeBackground = "Shelf Band"
     @State private var spotlightAmbient: UIImage?
+    @AppStorage("ppHeroSize") private var ambientHeroSize = 1
+    @Environment(\.accessibilityReduceMotion) private var ambientReduceMotion
+    private var ambientHeroHeight: CGFloat { PanelPunkShelfSize.width(ambientHeroSize, base: 390) }
+    private var ambientResumeHeight: CGFloat {
+        let item = homeLayout[.rows].first { $0.id == "Resume" } ?? PanelPunkLayoutItem(id: "Resume")
+        return PanelPunkShelfSize.width(homeLayout.size(item, in: .rows), base: 235) * 0.8 + 90
+    }
+    private var integratedAmbient: some View {
+        let hero = ambientHeroHeight
+        let sharpHeight = hero + ambientResumeHeight
+        let total = sharpHeight + 350
+        return GeometryReader { geo in
+            ZStack(alignment: .topTrailing) {
+                if let image = spotlightAmbient {
+                    ZStack(alignment: .topTrailing) {
+                        Color.black
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: geo.size.width, height: total)
+                            .clipped().blur(radius: 65).saturation(1.6)
+                            .overlay(Color.black.opacity(0.35))
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: geo.size.width * 0.71, height: sharpHeight)
+                            .clipped()
+                            .mask(LinearGradient(stops: [
+                                .init(color: .white, location: 0),
+                                .init(color: .white, location: 0.48),
+                                .init(color: .white.opacity(0.75), location: 0.72),
+                                .init(color: .clear, location: 1)
+                            ], startPoint: .top, endPoint: .bottom))
+                            .mask(LinearGradient(stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .white.opacity(0.5), location: 0.35),
+                                .init(color: .white, location: 0.72)
+                            ], startPoint: .leading, endPoint: .trailing))
+                        LinearGradient(stops: [
+                            .init(color: .black.opacity(0.95), location: 0),
+                            .init(color: .black.opacity(0.7), location: 0.25),
+                            .init(color: .clear, location: 0.72)
+                        ], startPoint: .leading, endPoint: .trailing)
+                    }
+                    .frame(width: geo.size.width, height: total)
+                    .clipped()
+                    .mask(LinearGradient(stops: [
+                        .init(color: .white, location: 0),
+                        .init(color: .white, location: min(0.75, (hero + 90) / total)),
+                        .init(color: .white.opacity(0.55), location: 0.78),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom))
+                    .id(ObjectIdentifier(image))
+                    .transition(.opacity)
+                } else {
+                    Color.black.frame(height: hero)
+                }
+            }
+            .animation(ambientReduceMotion ? nil : .easeInOut(duration: 0.65), value: spotlightAmbient.map { ObjectIdentifier($0) })
+        }.frame(height: total).allowsHitTesting(false).accessibilityHidden(true)
+    }
     @State private var spotlightIndex = 0
     @State private var featured: [Manga] = []
     @State private var spotlightLabels: [String: String] = [:]
@@ -282,17 +339,7 @@ struct LibraryView: View {
                                         homeRow(item)
                                     }
                                 }
-                                .background(alignment: .top) {
-                                    if resumeBackground == "Integrated", let image = spotlightAmbient {
-                                        GeometryReader { geo in
-                                            Image(uiImage: image).resizable().scaledToFill()
-                                                .frame(width: geo.size.width, height: 550)
-                                                .clipped().blur(radius: 70)
-                                                .overlay(Color.black.opacity(0.6))
-                                                .mask(LinearGradient(stops: [.init(color: .white, location: 0), .init(color: .white.opacity(0.7), location: 0.25), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                                        }.frame(height: 550).allowsHitTesting(false)
-                                    }
-                                }
+
                             }
                             if !cinematicHome && !shownManga.isEmpty {
                                 // Show "Manga" header only when novels are also present
@@ -493,7 +540,12 @@ struct LibraryView: View {
                                     }
                                 }
                             }
-                        }.background(canvas.bg)
+                        }.background(alignment: .top) {
+                            if cinematicHome && resumeBackground == "Integrated" {
+                                integratedAmbient
+                            }
+                        }
+                        .background(canvas.bg)
                         .padding(.bottom, 24)
                     }
                     .refreshable { await viewModel.loadLibrary() }
@@ -1964,6 +2016,7 @@ private struct PanelPunkSpotlight: View {
     let labels: [String: String]
     @Binding var index: Int
     @Binding var ambient: UIImage?
+    @AppStorage("ppResumeBackground") private var resumeBackground = "Shelf Band"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drift: [Manga.ID: CGFloat] = [:]
     @State private var interacting = false
@@ -2015,6 +2068,7 @@ private struct PanelPunkSpotlight: View {
         if !titles.isEmpty {
             let manga = titles[index % titles.count]
             ZStack(alignment: .leading) {
+                if resumeBackground != "Integrated" || ambient == nil {
                 Color.black
                 GeometryReader { geo in
                     let artWidth = geo.size.width * 0.63
@@ -2045,6 +2099,7 @@ private struct PanelPunkSpotlight: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.65), value: index)
                 }.clipped()
                 LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .bottom, endPoint: .center)
+                }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 48); Label(labels[manga.id] ?? "DAILY PICK", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }.frame(height: 50, alignment: .leading)
                     PanelPunkLogoTitle(name: PanelPunkMetron.displayTitle(manga)) { Text(PanelPunkMetron.displayTitle(manga)).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6) }.frame(height: 90, alignment: .topLeading)
@@ -2076,7 +2131,11 @@ private struct PanelPunkSpotlight: View {
                     }.font(.title3.weight(.semibold)).foregroundStyle(.white).buttonStyle(.plain).padding(16).background(alignment: .top) { Color.black.opacity(0.2) }
                 }
                 .clipped()
-                .background(Color.black.ignoresSafeArea(edges: .top))
+                .background {
+                    if resumeBackground != "Integrated" || ambient == nil {
+                        Color.black.ignoresSafeArea(edges: .top)
+                    }
+                }
                 .task(id: manga.id) { ambient = artwork[manga.id] }
                 .task(id: "\(index)-\(reduceMotion)-\(interacting)") {
                     var transaction = Transaction(animation: nil)
@@ -2134,6 +2193,7 @@ private struct PanelPunkSpotlight: View {
             titles = []
             ready = []
             artwork = [:]
+            ambient = nil
             completed = []
             probe = 0
         }

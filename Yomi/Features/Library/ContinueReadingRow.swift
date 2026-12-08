@@ -351,7 +351,13 @@ private struct ContinueShelfLabel: View {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return Notation.shortChapter(stripped.isEmpty ? name : stripped)
         }
-        let detail = [issue, pageNumber.map { "Page \($0)" }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let shortIssue = issue.flatMap { value -> String? in
+            let pattern = #"(?i)(?:issue\s*#?\s*|#)\s*(\d+(?:\.\d+)?)"#
+            guard let match = value.range(of: pattern, options: .regularExpression) else { return nil }
+            let number = value[match].filter { $0.isNumber || $0 == "." }
+            return number.isEmpty ? nil : "#" + number
+        }
+        let detail = [shortIssue, pageNumber.map { "Pg \($0)" }].compactMap { $0 }.joined(separator: " · ")
         return VStack(spacing: 6) {
             ZStack {
                 Circle().fill(.black.opacity(0.25))
