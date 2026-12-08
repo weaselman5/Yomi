@@ -2239,6 +2239,14 @@ private struct PanelPunkHomeHubs: View {
             Button { appRouter.selectedTab = AppRouter.tabBrowse } label: {
                 tile(name, size: size, color: .blue, items: [])
             }.buttonStyle(.plain)
+        } else if name == "Essentials" {
+            let curated = PanelPunkDiscovery.essentials
+            NavigationLink {
+                PanelPunkCollectionTitles(name: name, titles: [], external: curated)
+            } label: {
+                tile(name, size: size, color: .orange, items: [], icon: "star",
+                     covers: Array(curated.compactMap(\.cover).prefix(3)))
+            }.buttonStyle(.plain)
         } else if let directory = PanelPunkDiscovery.Directory(rawValue: name) {
             PanelPunkDirectoryTile(directory: directory, size: size)
         } else if name == "Collections" {
@@ -2264,10 +2272,11 @@ private struct PanelPunkHomeHubs: View {
         }.buttonStyle(.plain)
     }
 
-    private func tile(_ name: String, size: Int, color: Color, items: [Manga], icon: String = "books.vertical") -> some View {
-        HStack(spacing: 8) {
+    private func tile(_ name: String, size: Int, color: Color, items: [Manga], icon: String = "books.vertical", covers: [URL] = []) -> some View {
+        let artwork = covers.isEmpty ? items.map { PanelPunkArtwork.seriesCover($0) ?? $0.coverURL } : covers.map(Optional.some)
+        return HStack(spacing: 8) {
             ZStack {
-                if items.isEmpty { Image(systemName: icon).font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
+                if artwork.isEmpty { Image(systemName: icon).font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
                 if name == PanelPunkCollectionsView.Kind.publisher.rawValue {
                     ForEach(Array(["marvel", "dc-comics", "image-comics"].enumerated()), id: \.offset) { entry in
                         ZStack {
@@ -2279,8 +2288,8 @@ private struct PanelPunkHomeHubs: View {
                         .offset(x: CGFloat(entry.offset - 1) * 19)
                     }
                 } else {
-                ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { entry in
-                    CoverImage(url: PanelPunkArtwork.seriesCover(entry.element) ?? entry.element.coverURL).frame(width: PanelPunkShelfSize.width(size, base: 48), height: PanelPunkShelfSize.width(size, base: 72)).clipped()
+                ForEach(Array(artwork.prefix(3).enumerated()), id: \.offset) { entry in
+                    CoverImage(url: entry.element).frame(width: PanelPunkShelfSize.width(size, base: 48), height: PanelPunkShelfSize.width(size, base: 72)).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
                         .offset(x: CGFloat(entry.offset - 1) * 12)

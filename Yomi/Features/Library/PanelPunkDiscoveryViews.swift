@@ -339,13 +339,18 @@ struct PanelPunkDirectoryView: View {
         defer { if !Task.isCancelled { loading = false } }
         do {
             if currentPage == 1 { try await Task.sleep(for: .milliseconds(300)) }
-            let results = try await PanelPunkDiscovery.entities(directory, search: term, page: currentPage)
+            let showsFeaturedArcs = directory == .arcs && term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let results = if showsFeaturedArcs {
+                try await PanelPunkDiscovery.featuredArcs(fresh: attempt > 0)
+            } else {
+                try await PanelPunkDiscovery.entities(directory, search: term, page: currentPage)
+            }
             try Task.checkCancellation()
             if currentPage == 1 { entities = [] }
             var seen = Set(entities.map(\.id))
             let next = results.filter { seen.insert($0.id).inserted }
             entities += next
-            hasMore = !next.isEmpty
+            hasMore = !showsFeaturedArcs && !next.isEmpty
             error = nil
             // Choose an initial group. Subsequent searches let the user choose a different group.
             if entity == nil { entity = next.first }
@@ -464,6 +469,7 @@ struct PanelPunkDirectoryTile: View {
         case .characters: "person.crop.circle"
         case .teams: "person.3"
         case .locations: "map"
+        case .arcs: "point.3.connected.trianglepath.dotted"
         default: "seal"
         }
     }
@@ -473,6 +479,7 @@ struct PanelPunkDirectoryTile: View {
         case .characters: Color(red: 0.37, green: 0.28, blue: 0.58)
         case .teams: Color(red: 0.22, green: 0.43, blue: 0.48)
         case .locations: Color(red: 0.26, green: 0.42, blue: 0.28)
+        case .arcs: Color(red: 0.54, green: 0.22, blue: 0.32)
         default: Color(red: 0.56, green: 0.35, blue: 0.24)
         }
     }
