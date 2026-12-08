@@ -2553,11 +2553,19 @@ private struct PanelPunkIssueCover: View {
             page = result
             // Show already-cached reading artwork while metadata artwork loads.
             // Do not download the same failed URL twice in one card task.
-            let artworkURL: String?
-            if let cachedURL { artworkURL = cachedURL }
-            else { artworkURL = await PanelPunkArtwork.cover(manga, chapter: chapter) }
-            if let artworkURL, let image = await PanelPunkArtwork.image(artworkURL), !Task.isCancelled {
-                metadataImage = image
+            for attempt in 0..<3 {
+                guard !Task.isCancelled else { return }
+                let artworkURL: String?
+                if let cached = PanelPunkArtwork.cachedURL(manga, chapter) { artworkURL = cached }
+                else { artworkURL = await PanelPunkArtwork.cover(manga, chapter: chapter) }
+                if let artworkURL, let image = await PanelPunkArtwork.image(artworkURL), !Task.isCancelled {
+                    metadataImage = image
+                    return
+                }
+                if attempt < 2 {
+                    do { try await Task.sleep(for: .seconds(2 + attempt * 3)) } catch { return }
+                    page = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
+                }
             }
         }
     }

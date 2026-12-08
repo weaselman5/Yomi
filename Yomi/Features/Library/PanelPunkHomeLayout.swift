@@ -134,6 +134,7 @@ struct PanelPunkLayoutEditor: View {
     let section: PanelPunkHomeSection
     @AppStorage(PanelPunkHomeLayout.key) private var layout = PanelPunkHomeLayout()
     @AppStorage("ppResumeStyle") private var resumeStyle = "Storyboard"
+    @AppStorage("ppResumeBackground") private var resumeBackground = "Shelf Band"
 
     var body: some View {
         List {
@@ -145,6 +146,10 @@ struct PanelPunkLayoutEditor: View {
                             Picker("Resume Style", selection: $resumeStyle) {
                                 Text("Storyboard").tag("Storyboard")
                                 Text("Circles").tag("Circles")
+                            }.pickerStyle(.menu)
+                            Picker("Resume Background", selection: $resumeBackground) {
+                                Text("Shelf Band").tag("Shelf Band")
+                                Text("Integrated").tag("Integrated")
                             }.pickerStyle(.menu)
                             Text("Choose the original comic storyboard or a compact row of circular reading previews.")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -168,7 +173,7 @@ struct PanelPunkLayoutEditor: View {
             }
             Button("Restore Defaults") {
                 layout.restore(section)
-                if section == .rows { resumeStyle = "Storyboard" }
+                if section == .rows { resumeStyle = "Storyboard"; resumeBackground = "Shelf Band" }
             }
         }
         .navigationTitle(section.title)

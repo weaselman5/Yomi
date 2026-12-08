@@ -11,11 +11,13 @@ struct LibraryView: View {
     @AppStorage("panelPunkHiddenRecent") private var hiddenRecent = ""
     @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
     @State private var favorites: [Manga] = []
+    @AppStorage("ppResumeBackground") private var resumeBackground = "Shelf Band"
+    @State private var spotlightAmbient: UIImage?
     @State private var spotlightIndex = 0
     @State private var featured: [Manga] = []
     @State private var spotlightLabels: [String: String] = [:]
     private var spotlightHero: some View {
-        PanelPunkSpotlight(candidates: featured, labels: spotlightLabels, index: $spotlightIndex)
+        PanelPunkSpotlight(candidates: featured, labels: spotlightLabels, index: $spotlightIndex, ambient: $spotlightAmbient)
             .task(id: spotlightRefreshKey) { refreshSpotlight() }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name.panelPunkReadingSaved)) { _ in
                 Task { await viewModel.loadLibrary(); refreshSpotlight() }
@@ -278,6 +280,17 @@ struct LibraryView: View {
                                 LazyVStack(spacing: 14) {
                                     ForEach(homeLayout[.rows].filter(\.visible)) { item in
                                         homeRow(item)
+                                    }
+                                }
+                                .background(alignment: .top) {
+                                    if resumeBackground == "Integrated", let image = spotlightAmbient {
+                                        GeometryReader { geo in
+                                            Image(uiImage: image).resizable().scaledToFill()
+                                                .frame(width: geo.size.width, height: 550)
+                                                .clipped().blur(radius: 70)
+                                                .overlay(Color.black.opacity(0.6))
+                                                .mask(LinearGradient(stops: [.init(color: .white, location: 0), .init(color: .white.opacity(0.7), location: 0.25), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                                        }.frame(height: 550).allowsHitTesting(false)
                                     }
                                 }
                             }
@@ -1950,6 +1963,7 @@ private struct PanelPunkSpotlight: View {
     let candidates: [Manga]
     let labels: [String: String]
     @Binding var index: Int
+    @Binding var ambient: UIImage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drift: [Manga.ID: CGFloat] = [:]
     @State private var interacting = false
@@ -2063,6 +2077,7 @@ private struct PanelPunkSpotlight: View {
                 }
                 .clipped()
                 .background(Color.black.ignoresSafeArea(edges: .top))
+                .task(id: manga.id) { ambient = artwork[manga.id] }
                 .task(id: "\(index)-\(reduceMotion)-\(interacting)") {
                     var transaction = Transaction(animation: nil)
                     transaction.disablesAnimations = true
@@ -2391,8 +2406,8 @@ private struct PanelPunkHomeHubs: View {
                         .offset(x: CGFloat(entry.offset - 1) * 12)
                 }
                 }
-            }.frame(width: PanelPunkShelfSize.width(size, base: 68))
-                .padding(.trailing, name == PanelPunkCollectionsView.Kind.publisher.rawValue ? 4 : 0)
+            }.frame(width: PanelPunkShelfSize.width(size, base: 82))
+                .clipped()
             PanelPunkHubTitle(name: name)
         }.padding(12).frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))
             .foregroundStyle(.white)
@@ -2635,9 +2650,9 @@ private struct PanelPunkRoulette: View {
 struct PanelPunkHubTitle: View {
     let name: String
     var body: some View {
-        Text(name).font(.system(size: 13, weight: .bold)).lineLimit(2, reservesSpace: true)
+        Text(name).font(.system(size: 13, weight: .bold)).lineLimit(2)
             .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel(name)
     }
 }

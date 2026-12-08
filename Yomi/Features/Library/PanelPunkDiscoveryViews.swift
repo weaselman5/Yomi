@@ -962,7 +962,8 @@ struct PanelPunkDirectoryTile: View {
                             .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
                             .offset(x: CGFloat(entry.offset - 1) * 12)
                     }
-                }.frame(width: PanelPunkShelfSize.width(size, base: 68))
+                }.frame(width: PanelPunkShelfSize.width(size, base: 82))
+                    .clipped()
                 PanelPunkHubTitle(name: directory.rawValue)
             }
             .padding(12)

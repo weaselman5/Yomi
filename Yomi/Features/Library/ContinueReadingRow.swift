@@ -78,6 +78,7 @@ struct ContinueReadingRow: View {
 
     @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
     @AppStorage("ppResumeStyle") private var resumeStyle = "Storyboard"
+    @AppStorage("ppResumeBackground") private var resumeBackground = "Shelf Band"
     private var resumeSize: Int {
         homeLayout.size(homeLayout[.rows].first { $0.id == "Resume" } ?? PanelPunkLayoutItem(id: "Resume"), in: .rows)
     }
@@ -95,7 +96,7 @@ struct ContinueReadingRow: View {
                     if branded && resumeStyle == "Circles" {
                         PanelPunkShelf {
                             PanelPunkVerticalShelfLabel(title: "Resume", icon: "book",
-                                height: PanelPunkShelfSize.width(resumeSize, base: 130) + 58, branded: true)
+                                height: PanelPunkShelfSize.width(resumeSize, base: 130) + 26, branded: true)
                         } content: {
                             LazyHStack(alignment: .top, spacing: 15) {
                                 ForEach(visibleItems) { item in
@@ -140,12 +141,12 @@ struct ContinueReadingRow: View {
                 .padding(.top, branded ? 15 : 0)
                 .environment(\.panelPunkResumeBranded, branded)
                 .background {
-                    if branded {
+                    if branded && resumeBackground != "Integrated" {
                         Color(red: 0.67, green: 0.055, blue: 0.13)
                     }
                 }
-                .overlay(alignment: .top) { if branded { Color.black.frame(height: 2).allowsHitTesting(false) } }
-                .overlay(alignment: .bottom) { if branded { Color.black.frame(height: 2).allowsHitTesting(false) } }
+                .overlay(alignment: .top) { if branded && resumeBackground != "Integrated" { Color.black.frame(height: 2).allowsHitTesting(false) } }
+                .overlay(alignment: .bottom) { if branded && resumeBackground != "Integrated" { Color.black.frame(height: 2).allowsHitTesting(false) } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -379,10 +380,17 @@ private struct ContinueShelfLabel: View {
                 }
             }
             .frame(width: diameter, height: diameter)
+            .overlay(alignment: .bottom) {
+                if !detail.isEmpty {
+                    Text(detail).font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                        .lineLimit(1).padding(.horizontal, 6).padding(.vertical, 4)
+                        .background(.black.opacity(0.8), in: Capsule())
+                        .frame(maxWidth: diameter * 0.78).padding(.bottom, diameter * 0.13)
+                }
+            }
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(.white)
-                .lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
-            Text(detail.isEmpty ? "Resume reading" : detail)
-                .font(.caption2).foregroundStyle(cream.opacity(0.9)).lineLimit(1)
+                .lineLimit(1).truncationMode(.tail).frame(height: 17)
+                .frame(maxWidth: .infinity).multilineTextAlignment(.center)
         }
         .frame(width: diameter + 8, alignment: .center)
         .contentShape(Rectangle())
