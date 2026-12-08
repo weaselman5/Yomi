@@ -320,6 +320,11 @@ struct MangaDetailView: View {
             ForEach(visibleDetailRows) { item in
                 detailRow(item)
             }
+            if PanelPunkGCD.installed {
+                Section {
+                    PanelPunkGCDLibraryLink(manga: manga)
+                }
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)

@@ -13,6 +13,13 @@ struct PanelPunkExternalDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 detailHeader
+                if comic.id.hasPrefix("verse:") { PanelPunkVerseCredit() }
+                if comic.id.hasPrefix("gcd:"), let id = Int(comic.id.split(separator: ":").last ?? "") {
+                    PanelPunkGCDCredit()
+                    if let url = URL(string: "https://www.comics.org/issue/\(id)/") {
+                        Link("View issue on GCD", destination: url).font(.subheadline)
+                    }
+                }
                 if let adaptations = comic.screenAdaptations, !adaptations.isEmpty {
                     PanelPunkCaptionHeader(title: "Screen Adaptations", icon: "film")
                     ForEach(adaptations, id: \.self) { adaptation in
@@ -54,6 +61,9 @@ struct PanelPunkExternalDetail: View {
                 if let summary = displayed.summary, !summary.isEmpty {
                     PanelPunkCaptionHeader(title: "Synopsis", icon: "text.bubble")
                     PanelPunkSynopsis(summary, previewLines: 6)
+                }
+                if comic.id.hasPrefix("verse:issue:"), let id = Int(comic.id.split(separator: ":").last ?? "") {
+                    PanelPunkVerseIssueExtras(id: id)
                 }
                 if let info = displayed.pullbox, let url = info.locgURL {
                     Link("View on League of Comic Geeks", destination: url).font(.subheadline)
@@ -181,6 +191,8 @@ private struct PanelPunkReadingSources: View {
                     }
                 }
                 sourceResults
+                if comic.id.hasPrefix("verse:") { PanelPunkVerseCredit() }
+                if comic.id.hasPrefix("gcd:") { PanelPunkGCDCredit() }
                 if loading {
                     ProgressView("Searching enabled sources…").font(.subheadline)
                 } else {
@@ -863,6 +875,17 @@ struct PanelPunkDirectoryTile: View {
     let directory: PanelPunkDiscovery.Directory
     let size: Int
     @State private var covers: [URL] = []
+    @AppStorage("ppVersePrimary") private var preferVerse = false
+
+    private var versePath: String? {
+        switch directory {
+        case .characters: "characters"
+        case .teams: "teams"
+        case .arcs: "story-arcs"
+        case .creators: "creators"
+        default: nil
+        }
+    }
 
     private var icon: String {
         switch directory {
@@ -885,7 +908,19 @@ struct PanelPunkDirectoryTile: View {
     }
 
     var body: some View {
-        NavigationLink { PanelPunkDirectoryView(directory: directory) } label: {
+        NavigationLink {
+            if preferVerse, PanelPunkVerse.enabled, let path = versePath {
+                PanelPunkVerseDirectory(title: directory.rawValue, path: path)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            NavigationLink {
+                                PanelPunkDirectoryView(directory: directory)
+                            } label: { Image(systemName: "arrow.triangle.swap") }
+                            .accessibilityLabel("Browse original provider")
+                        }
+                    }
+            } else { PanelPunkDirectoryView(directory: directory) }
+        } label: {
             HStack(spacing: 8) {
                 ZStack {
                     if covers.isEmpty { Image(systemName: icon).font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }

@@ -2277,6 +2277,24 @@ private struct PanelPunkHomeHubs: View {
             Button { appRouter.selectedTab = AppRouter.tabBrowse } label: {
                 tile(name, size: size, color: .blue, items: [])
             }.buttonStyle(.plain)
+        } else if name == "Universes" {
+            NavigationLink { PanelPunkVerseDirectory(title: "Universes", path: "universes") } label: {
+                tile(name, size: size, color: .indigo, items: [], icon: "globe.americas")
+            }.buttonStyle(.plain)
+        } else if name == "Key Issues" {
+            NavigationLink { PanelPunkVerseIssuesView(title: "Key Issues", keyOnly: true) } label: {
+                tile(name, size: size, color: .orange, items: [], icon: "key")
+            }.buttonStyle(.plain)
+        } else if name == "Historical Comics" {
+            NavigationLink { PanelPunkGCDBrowse() } label: {
+                tile(name, size: size, color: .brown, items: [], icon: "books.vertical")
+            }.buttonStyle(.plain)
+        } else if name == "Creators" {
+            NavigationLink {
+                PanelPunkVerseDirectory(title: name, path: "creators")
+            } label: {
+                tile(name, size: size, color: .blue, items: [], icon: "person.crop.rectangle")
+            }.buttonStyle(.plain)
         } else if name == "Release Calendar" {
             NavigationLink { PanelPunkPullboxCalendar() } label: {
                 tile(name, size: size, color: .red, items: [], icon: "calendar")

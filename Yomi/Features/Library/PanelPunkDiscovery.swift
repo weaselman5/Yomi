@@ -1,5 +1,7 @@
 import Foundation
 import CryptoKit
+import Security
+import GRDB
 
 struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     let id: String
@@ -58,6 +60,8 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     }
     var provider: String {
         if pullbox != nil { return "Pullbox / League of Comic Geeks" }
+        if id.hasPrefix("verse:") { return "VerseDB" }
+        if id.hasPrefix("gcd:") { return "Grand Comics Database" }
         if id.hasPrefix("cv:") { return "Comic Vine" }
         if id.hasPrefix("metron:") { return "Metron" }
         if id.hasPrefix("adaptation:wikidata:") { return "Wikidata" }
@@ -338,6 +342,8 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     /// Cache keys are unchanged so existing installations reuse their saved responses.
     private static func cacheLifetime(_ key: String) -> TimeInterval {
         if key.hasPrefix("pullbox:") { return 86_400 }
+        if key.hasPrefix("verse:") { return 7 * 86_400 }
+        if key.hasPrefix("gcd:") { return 3600 } // GCD cover URLs can be signed and expire.
         if key.hasPrefix("popular:") || key.contains("store_date_range") { return 21_600 }
         let directoryPaths = ["character", "team", "imprint", "creator"]
         if directoryPaths.contains(where: { key.hasPrefix("metron:\($0):") || key.hasPrefix("metron:\($0)/") })
@@ -599,6 +605,12 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     }
 
     static func detail(_ comic: PanelPunkExternalComic, includeSeriesCredits: Bool = false) async throws -> PanelPunkExternalComic {
+        if comic.id.hasPrefix("verse:issue:"), let id = Int(comic.id.split(separator: ":").last ?? "") {
+            return try await PanelPunkVerse.issue(id).comic.fillingMissing(from: comic)
+        }
+        if comic.id.hasPrefix("gcd:issue:"), let id = Int(comic.id.split(separator: ":").last ?? "") {
+            return try await PanelPunkGCD.onlineIssue(id, fallback: comic)
+        }
         if let info = comic.pullbox {
             var exact: PanelPunkExternalComic?
             if let id = info.metronIssueID, !PanelPunkMetron.token().isEmpty {
@@ -1270,5 +1282,399 @@ nonisolated struct PanelPunkPullboxInfo: Codable, Sendable {
             // Missing years are common. Do not guess when multiple editions are possible.
             return compatible.count == 1 ? comic.id : nil
         })
+    }
+}
+
+
+// MARK: - Metadata provider credentials and protected requests
+
+@MainActor enum PanelPunkProviderSecrets {
+    static func query(_ provider: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "PanelPunk.Metadata." + provider,
+         kSecAttrAccount as String: "token"]
+    }
+    static func read(_ provider: String) -> String {
+        var q = query(provider)
+        q[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+    static func save(_ provider: String, token: String) -> Bool {
+        let q = query(provider)
+        let data = Data(token.utf8)
+        let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var new = q
+        new[kSecValueData as String] = data
+        new[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(new as CFDictionary, nil) == errSecSuccess
+    }
+    static func remove(_ provider: String) { SecItemDelete(query(provider) as CFDictionary) }
+}
+
+@MainActor enum PanelPunkProviderHTTP {
+    static func get<T: Codable>(_ provider: String, url: URL, token: String, scheme: String,
+                                fresh: Bool = false, interval: TimeInterval = 3) async throws -> T {
+        let fingerprint = SHA256.hash(data: Data(token.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let key = provider + ":" + fingerprint + ":" + url.absoluteString
+        return try await PanelPunkDiscovery.cached(key, fresh: fresh) {
+            let defaults = UserDefaults.standard
+            let cooldownKey = "ppProviderCooldown." + provider
+            let requestsKey = "ppProviderRequests." + provider
+            let now = Date()
+            let cooldown = defaults.object(forKey: cooldownKey) as? Date ?? .distantPast
+            guard cooldown <= now else {
+                throw NSError(domain: provider, code: 429, userInfo: [NSLocalizedDescriptionKey: "Provider cooling down until \(cooldown.formatted())."])
+            }
+            // Conservative shared client limits below the published free allowance.
+            var times = (defaults.array(forKey: requestsKey) as? [Double] ?? []).filter { $0 > now.timeIntervalSince1970 - 86_400 }
+            let perHour = times.filter { $0 > now.timeIntervalSince1970 - 3600 }
+            let perMinute = times.filter { $0 > now.timeIntervalSince1970 - 60 }
+            let hourly = provider == "verse" ? 240 : (token.isEmpty ? 25 : 240)
+            let daily = provider == "verse" ? 3500 : (token.isEmpty ? 500 : 1800)
+            guard times.count < daily, perHour.count < hourly, perMinute.count < 20 else {
+                throw NSError(domain: provider, code: 429, userInfo: [NSLocalizedDescriptionKey: "Local request budget reached. Cached results remain available."])
+            }
+            if let last = times.last, now.timeIntervalSince1970 - last < interval {
+                try await Task.sleep(for: .seconds(interval - (now.timeIntervalSince1970 - last)))
+            }
+            try Task.checkCancellation()
+            // Serialize the final reservation after any suspension.
+            let latest = defaults.array(forKey: requestsKey) as? [Double] ?? []
+            if let last = latest.last, Date().timeIntervalSince1970 - last < interval {
+                throw NSError(domain: provider, code: 429, userInfo: [NSLocalizedDescriptionKey: "Another metadata request is running. Try again shortly."])
+            }
+            let activeCooldown = defaults.object(forKey: cooldownKey) as? Date ?? .distantPast
+            guard activeCooldown <= Date() else { throw NSError(domain: provider, code: 429) }
+            times = latest.filter { $0 > Date().timeIntervalSince1970 - 86_400 }
+            times.append(Date().timeIntervalSince1970)
+            defaults.set(times, forKey: requestsKey)
+            var request = URLRequest(url: url, timeoutInterval: 20)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("PanelPunk/1.0 (personal comic metadata)", forHTTPHeaderField: "User-Agent")
+            if !token.isEmpty { request.setValue(scheme + " " + token, forHTTPHeaderField: "Authorization") }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            if http.statusCode == 429 || http.statusCode == 503 {
+                let value = http.value(forHTTPHeaderField: "Retry-After")
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
+                let wait = value.flatMap(Double.init) ?? value.flatMap { formatter.date(from: $0)?.timeIntervalSinceNow } ?? 60
+                defaults.set(Date(timeIntervalSinceNow: max(60, wait.isFinite ? wait : 60)), forKey: cooldownKey)
+            }
+            guard http.statusCode == 200 else {
+                throw NSError(domain: provider, code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Provider returned HTTP \(http.statusCode)."])
+            }
+            return try JSONDecoder().decode(T.self, from: data)
+        }
+    }
+}
+
+@MainActor enum PanelPunkVerse {
+    static let preference = "ppVersePrimary"
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: preference) && !PanelPunkProviderSecrets.read("verse").isEmpty }
+    nonisolated struct Images: Codable, Sendable {
+        let cover_sm: String?
+        let cover_md: String?
+        let cover_lg: String?
+        let tile_sm: String?
+        let profile_md: String?
+        let full_lg: String?
+        var url: URL? { (cover_md ?? profile_md ?? tile_sm ?? cover_sm ?? full_lg ?? cover_lg).flatMap(URL.init(string:)) }
+    }
+    nonisolated struct Name: Codable, Sendable, Identifiable {
+        let id: Int
+        let name: String?
+        let description: String?
+        let biography: String?
+        let image_url: String?
+        let photo_url: String?
+        let cover_url: String?
+        let images: Images?
+        var label: String { name ?? "Unnamed record" }
+        var cover: URL? { images?.url ?? (image_url ?? photo_url ?? cover_url).flatMap(URL.init(string:)) }
+    }
+    nonisolated struct Series: Codable, Sendable {
+        let id: Int
+        let name: String?
+        let start_year: Int?
+        let end_year: Int?
+        let publisher_name: String?
+        let cached_issues_count: Int?
+    }
+    nonisolated struct Issue: Codable, Sendable, Identifiable {
+        let id: Int
+        let series_id: Int?
+        let name: String?
+        let issue_number: String?
+        let solicitation: String?
+        let release_date: String?
+        let cover_date: String?
+        let cover_url: String?
+        let images: Images?
+        let series: Series?
+        let min_age: Int?
+        let is_nsfw: Bool?
+        var comic: PanelPunkExternalComic {
+            let title = series?.name ?? name ?? "Issue"
+            return PanelPunkExternalComic(id: "verse:issue:\(id)", title: title, seriesTitle: series?.name,
+                seriesID: (series?.id ?? series_id).map { "verse:series:\($0)" },
+                year: series?.start_year, yearEnd: series?.end_year, issue: issue_number,
+                date: release_date ?? cover_date, cover: images?.url ?? cover_url.flatMap(URL.init(string:)),
+                summary: solicitation, publisher: series?.publisher_name, issueCount: series?.cached_issues_count)
+        }
+    }
+    nonisolated struct Variant: Codable, Sendable, Identifiable {
+        let id: Int
+        let variant_name: String?
+        let cover_url: String?
+        let images: Images?
+        var cover: URL? { images?.url ?? cover_url.flatMap(URL.init(string:)) }
+    }
+    nonisolated struct Reason: Codable, Sendable, Identifiable {
+        let id: Int
+        let name: String?
+        let category: String?
+        let description: String?
+        let notes: String?
+    }
+    nonisolated struct Envelope<T: Codable>: Codable { let data: T; let meta: PageMeta? }
+    nonisolated struct PageMeta: Codable { let current_page: Int?; let last_page: Int? }
+    static func request<T: Codable>(_ path: String, query: [URLQueryItem] = [], fresh: Bool = false) async throws -> T {
+        let token = PanelPunkProviderSecrets.read("verse")
+        guard !token.isEmpty else { throw NSError(domain: "VerseDB", code: 401, userInfo: [NSLocalizedDescriptionKey: "Add your VerseDB API token in Metadata Providers."]) }
+        var components = URLComponents(string: "https://versedb.com/api/v1/" + path)!
+        if !query.isEmpty { components.queryItems = query }
+        let envelope: Envelope<T> = try await PanelPunkProviderHTTP.get("verse", url: components.url!, token: token, scheme: "Bearer", fresh: fresh)
+        return envelope.data
+    }
+    static func names(_ path: String, query: String, page: Int) async throws -> [Name] {
+        var params = [URLQueryItem(name: "page", value: String(page)), .init(name: "limit", value: "20")]
+        if !query.isEmpty { params.append(.init(name: "q", value: query)) }
+        return try await request(path, query: params)
+    }
+    static func issues(path: String = "issues", query: String = "", page: Int = 1, keyOnly: Bool = false) async throws -> [PanelPunkExternalComic] {
+        var params = [URLQueryItem(name: "page", value: String(page)), .init(name: "limit", value: "20"), .init(name: "include", value: "series")]
+        if keyOnly { params.append(.init(name: "key_issues_only", value: "true")) }
+        if !query.isEmpty { params.append(.init(name: "q", value: query)) }
+        let records: [Issue] = try await request(path, query: params)
+        let safe = SafeMode.filter
+        return records.filter { !safe.isOn || ($0.is_nsfw == false && ($0.min_age ?? 0) < 18) }.map(\.comic)
+    }
+    static func issue(_ id: Int) async throws -> Issue { try await request("issues/\(id)") }
+}
+
+// MARK: - Grand Comics Database offline index
+nonisolated struct PanelPunkGCDSeries: Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let year: Int?
+    let end: Int?
+    let publisher: String?
+    let count: Int?
+    var comic: PanelPunkExternalComic {
+        PanelPunkExternalComic(id: "gcd:series:\(id)", title: name, seriesTitle: name, year: year,
+                               yearEnd: end, publisher: publisher, issueCount: count)
+    }
+}
+nonisolated struct PanelPunkGCDIssue: Identifiable, Sendable {
+    let id: Int
+    let number: String
+    let date: String?
+}
+nonisolated struct PanelPunkGCDBond: Identifiable, Sendable {
+    let series: PanelPunkGCDSeries
+    let type: String
+    let direction: String
+    var id: String { "\(series.id):\(type):\(direction)" }
+}
+nonisolated enum PanelPunkGCD {
+    static let manifestURL = URL(string: "https://raw.githubusercontent.com/heisehis/paperbunkr-gcd-data/main/gcd-data.json")!
+    nonisolated struct Manifest: Decodable, Sendable {
+        let dumpDate: String
+        let url: URL
+        let sha256: String
+        let sizeBytes: Int
+        let schemaVersion: Int
+    }
+    static var dumpDate: String {
+        (try? database().read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'dump_date'") }) ?? "Unknown"
+    }
+    static var file: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PanelPunkGCD", isDirectory: true).appendingPathComponent("gcd.sqlite")
+    }
+    static var installed: Bool { FileManager.default.fileExists(atPath: file.path) }
+    static func error(_ message: String) -> NSError {
+        NSError(domain: "Grand Comics Database", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+    static func install() async throws {
+        let (manifestData, manifestResponse) = try await URLSession.shared.data(from: manifestURL)
+        guard let response = manifestResponse as? HTTPURLResponse, response.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let manifest = try JSONDecoder().decode(Manifest.self, from: manifestData)
+        guard manifest.schemaVersion == 1, manifest.sizeBytes > 0, manifest.sizeBytes < 100_000_000,
+              manifest.dumpDate.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil,
+              manifest.sha256.range(of: #"^[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil,
+              manifest.url.scheme == "https", manifest.url.host == "github.com",
+              manifest.url.path == "/heisehis/paperbunkr-gcd-data/releases/download/gcd-\(manifest.dumpDate)/gcd-\(manifest.dumpDate).zip" else {
+            throw error("Unsupported or invalid GCD data manifest.")
+        }
+        let (temporary, response) = try await URLSession.shared.download(from: manifest.url)
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else { throw URLError(.badServerResponse) }
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try Task.checkCancellation()
+        let data = try Data(contentsOf: temporary, options: .alwaysMapped)
+        guard data.count == manifest.sizeBytes,
+              SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == manifest.sha256.lowercased() else {
+            throw error("Database download failed checksum verification.")
+        }
+        let zip = try ZipArchive(url: temporary)
+        guard let entry = zip.files.first(where: { $0.path == "gcd.sqlite" }), entry.uncompressedSize < 150_000_000 else {
+            throw error("Unexpected database archive.")
+        }
+        let folder = file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let staging = folder.appendingPathComponent(UUID().uuidString + ".sqlite")
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try zip.contents(of: entry).write(to: staging, options: .atomic)
+        var configuration = Configuration()
+        configuration.readonly = true
+        do {
+            let db = try DatabaseQueue(path: staging.path, configuration: configuration)
+            let valid = try db.read { database in
+                let version = try String.fetchOne(database, sql: "SELECT value FROM meta WHERE key = 'schema_version'")
+                let date = try String.fetchOne(database, sql: "SELECT value FROM meta WHERE key = 'dump_date'")
+                return version == "1" && date == manifest.dumpDate
+            }
+            guard valid else { throw error("Unsupported offline database schema.") }
+        }
+        try Task.checkCancellation()
+        if installed { _ = try FileManager.default.replaceItemAt(file, withItemAt: staging) }
+        else { try FileManager.default.moveItem(at: staging, to: file) }
+        var folderURL = folder
+        var resource = URLResourceValues()
+        resource.isExcludedFromBackup = true
+        try? folderURL.setResourceValues(resource)
+    }
+    static func remove() throws { if installed { try FileManager.default.removeItem(at: file) } }
+    static func database() throws -> DatabaseQueue {
+        guard installed else { throw error("Download the offline comic database in Metadata Providers.") }
+        var config = Configuration()
+        config.readonly = true
+        return try DatabaseQueue(path: file.path, configuration: config)
+    }
+    static func series(_ row: Row) -> PanelPunkGCDSeries {
+        PanelPunkGCDSeries(id: row["id"], name: row["name"], year: row["year_began"],
+                           end: row["year_ended"], publisher: row["publisher"], count: row["issue_count"])
+    }
+    static func search(_ query: String, page: Int = 1) throws -> [PanelPunkGCDSeries] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard term.count >= 2 else { return [] }
+        let literal = term.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
+        return try database().read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM series WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY name, year_began LIMIT 50 OFFSET ?",
+                             arguments: [literal + "%", max(0, page - 1) * 50]).map(series)
+        }
+    }
+    static func issues(_ id: Int) throws -> [PanelPunkGCDIssue] {
+        try database().read { db in
+            try Row.fetchAll(db, sql: "SELECT id, number, key_date, on_sale_date FROM issue WHERE series_id = ? ORDER BY COALESCE(on_sale_date,key_date), id", arguments: [id])
+                .map { row in
+                    let sale: String? = row["on_sale_date"]
+                    let key: String? = row["key_date"]
+                    return PanelPunkGCDIssue(id: row["id"], number: row["number"], date: sale ?? key)
+                }
+        }
+    }
+    static func bonds(_ id: Int) throws -> [PanelPunkGCDBond] {
+        try database().read { db in
+            let sql = """
+                SELECT s.*, b.bond_type, 'Previous' AS direction FROM series_bond b JOIN series s ON s.id=b.origin_id WHERE b.target_id=?
+                UNION ALL
+                SELECT s.*, b.bond_type, 'Next' AS direction FROM series_bond b JOIN series s ON s.id=b.target_id WHERE b.origin_id=?
+                """
+            return try Row.fetchAll(db, sql: sql, arguments: [id, id]).map { row in
+                PanelPunkGCDBond(series: series(row), type: row["bond_type"], direction: row["direction"])
+            }
+        }
+    }
+    // Use the extract's indexed normalization to find all candidates, then
+    // require a complete compatible title and an unambiguous publication.
+    private static func nameKey(_ title: String) -> String {
+        title.replacingOccurrences(of: #"[^a-z0-9]|\bthe\b|\band\b"#, with: "", options: [.regularExpression, .caseInsensitive]).lowercased()
+    }
+    static func match(_ title: String, year: Int?, in db: Database) throws -> PanelPunkGCDSeries? {
+        let matcher = ComicMigrationMatch(title)
+        let key = nameKey(matcher.title)
+        guard !key.isEmpty else { return nil }
+        let candidates = try Row.fetchAll(db, sql: "SELECT * FROM series WHERE name_key = ?", arguments: [key]).map(series)
+        let exact = candidates.filter { candidate in
+            matcher.hasCompatibleTitle(in: [candidate.name]) && (year == nil || candidate.year == year)
+        }
+        return exact.count == 1 ? exact.first : nil
+    }
+    static func match(_ title: String, year: Int?) throws -> PanelPunkGCDSeries? {
+        try database().read { db in try match(title, year: year, in: db) }
+    }
+    static func duplicateKeys(_ titles: [Manga]) throws -> [String: Int] {
+        guard installed else { return [:] }
+        return try database().read { db in
+            var result: [String: Int] = [:]
+            for title in titles {
+                try Task.checkCancellation()
+                let year = ComicMigrationMatch(title.title).year.flatMap(Int.init)
+                if let matched = try match(title.title, year: year, in: db) { result[title.id] = matched.id }
+            }
+            return result
+        }
+    }
+    nonisolated struct Online: Codable, Sendable {
+        let id: Int
+        let number: String?
+        let cover_url: String?
+        let on_sale_date: String?
+        let key_date: String?
+        let stories: [Story]?
+    }
+    nonisolated struct Story: Codable, Sendable {
+        let title: String?
+        let synopsis: String?
+        let script: [String]?
+        let pencils: [String]?
+        let inks: [String]?
+        let colors: [String]?
+        let letters: [String]?
+    }
+    @MainActor static func onlineIssue(_ id: Int, fallback: PanelPunkExternalComic, fresh: Bool = false) async throws -> PanelPunkExternalComic {
+        let token = PanelPunkProviderSecrets.read("gcd")
+        let record: Online = try await PanelPunkProviderHTTP.get("gcd", url: URL(string: "https://www.comics.org/api/v2/issues/\(id)/")!,
+            token: token, scheme: "Token", fresh: fresh, interval: 5)
+        var comic = fallback
+        if let cover = record.cover_url, !cover.isEmpty, let url = URL(string: cover), url.scheme == "https" { comic.cover = url }
+        comic.date = record.on_sale_date ?? record.key_date ?? comic.date
+        comic.issue = record.number ?? comic.issue
+        let stories = record.stories ?? []
+        let synopses = stories.compactMap { story -> String? in
+            guard let summary = story.synopsis, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            if let title = story.title, !title.isEmpty { return title + "\n" + summary }
+            return summary
+        }
+        if !synopses.isEmpty { comic.summary = synopses.joined(separator: "\n\n") }
+        var credits: [String] = []
+        for story in stories {
+            let roles = [("Writer", story.script), ("Pencils", story.pencils), ("Inks", story.inks), ("Colors", story.colors), ("Letters", story.letters)]
+            for (role, names) in roles {
+                for name in names ?? [] where !name.isEmpty {
+                    let value = role + ": " + name
+                    if !credits.contains(value) { credits.append(value) }
+                }
+            }
+        }
+        if !credits.isEmpty { comic.credits = credits; comic.creditScope = "Story credits · GCD" }
+        return comic
     }
 }

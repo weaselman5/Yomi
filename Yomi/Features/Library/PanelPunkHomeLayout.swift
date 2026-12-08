@@ -53,7 +53,7 @@ enum PanelPunkHomeSection: String, CaseIterable, Identifiable {
     var defaults: [String] {
         switch self {
         case .rows: ["Resume", "Recently Added", "Daily Picks", "My Library", "Discover", "Watchlist", "New Releases", "Coming Soon", "Most Anticipated", "New Series", "Popular", "Essentials", "Story Arcs", "Creator Spotlight"]
-        case .discover: ["Sources", "Release Calendar", "Decades", "Collections", "Publishers", "Writers", "Artists", "Genres", "Characters", "Teams", "Locations", "Imprints", "Essentials", "Story Arcs", "From Page to Screen", "Eisner Awards"]
+        case .discover: ["Sources", "Release Calendar", "Decades", "Collections", "Publishers", "Writers", "Artists", "Creators", "Genres", "Characters", "Teams", "Locations", "Imprints", "Universes", "Key Issues", "Historical Comics", "Essentials", "Story Arcs", "From Page to Screen", "Eisner Awards"]
         case .library: ["All Comics", "Reading", "Completed", "History", "New Issues", "My Upcoming Issues", "Punk Roulette", "My Favorites"]
         case .detail: PanelPunkDetailRow.allCases.map(\.rawValue)
         }

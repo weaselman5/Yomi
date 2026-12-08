@@ -53,10 +53,7 @@ struct SettingsView: View {
             }
 
             Section {
-                NavigationLink("Metadata · Metron") { PanelPunkMetronSettings() }
-                NavigationLink("Release Discovery") { PanelPunkPullboxSettings() }
-                NavigationLink("Logo Comics") { PanelPunkLogoSettings() }
-                NavigationLink("API Diagnostics") { PanelPunkDiagnostics() }
+                NavigationLink("Metadata Providers") { PanelPunkMetadataProvidersView() }
             }
 
             Section {
@@ -1638,6 +1635,10 @@ private struct PanelPunkDuplicateCleanupView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 if loading { ProgressView("Scanning library…") }
                 else {
+                    if PanelPunkGCD.installed {
+                        Text("Offline GCD matching enabled. Inferred editions require manual review.").font(.caption)
+                        PanelPunkGCDCredit()
+                    }
                     Text("\(groups.count) possible duplicate groups")
                         .font(.headline)
                     Picker("Keep source", selection: $preferredSource) {
@@ -1722,13 +1723,17 @@ private struct PanelPunkDuplicateCleanupView: View {
         defer { loading = false }
         let safe = SafeMode.filter
         do {
-            let titles = try await Task.detached(priority: .userInitiated) {
-                try MangaQueries.fetchLibrary().filter(safe.allows)
+            let result = try await Task.detached(priority: .userInitiated) {
+                let titles = try MangaQueries.fetchLibrary().filter(safe.allows)
+                let keys = (try? PanelPunkGCD.duplicateKeys(titles)) ?? [:]
+                return (titles, keys)
             }.value
             try Task.checkCancellation()
-            // Compare complete normalized titles, not substrings. Separate editions by
-            // explicit publication year; do not guess a missing year from another copy.
+            let titles = result.0, gcdKeys = result.1
+            // GCD only supplies an identity when the complete title/year matches one record.
+            // Without that, use the original conservative matching strategy.
             let grouped = Dictionary(grouping: titles) { manga -> String in
+                if let id = gcdKeys[manga.id] { return "gcd:" + String(id) }
                 let match = ComicMigrationMatch(manga.title)
                 let base = match.title.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
                     .replacingOccurrences(of: "&", with: " and ")
@@ -1740,7 +1745,10 @@ private struct PanelPunkDuplicateCleanupView: View {
                 guard let first = comics.first, !key.hasPrefix("|"),
                       Set(comics.map(\.sourceId)).count > 1 else { return nil }
                 let match = ComicMigrationMatch(first.title)
-                return PanelPunkDuplicateGroup(id: key, title: match.title, year: match.year,
+                let explicitYears = Set(comics.compactMap { ComicMigrationMatch($0.title).year })
+                let allExplicit = comics.allSatisfy { ComicMigrationMatch($0.title).year != nil }
+                return PanelPunkDuplicateGroup(id: key, title: match.title,
+                                               year: allExplicit && explicitYears.count == 1 ? explicitYears.first : nil,
                                                comics: comics.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
             }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
             if !sources.contains(preferredSource) { preferredSource = "" }

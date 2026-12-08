@@ -441,3 +441,566 @@ struct PanelPunkPullboxCalendar: View {
         matched = PanelPunkPullbox.libraryMatches(comics, library: library)
     }
 }
+
+
+// MARK: - Metadata providers
+
+struct PanelPunkMetadataProvidersView: View {
+    var body: some View {
+        List {
+            Section("Release discovery") {
+                NavigationLink("Pullbox") { PanelPunkPullboxSettings() }
+            }
+            Section("Discovery and metadata") {
+                NavigationLink("VerseDB") { PanelPunkProviderConnection(provider: "verse") }
+                NavigationLink("Grand Comics Database") { PanelPunkProviderConnection(provider: "gcd") }
+                NavigationLink("Metron / Comic Vine") { PanelPunkMetronSettings() }
+                NavigationLink("Logo Comics") { PanelPunkLogoSettings() }
+                NavigationLink("API Diagnostics") { PanelPunkDiagnostics() }
+            }
+            Section("Offline data") {
+                NavigationLink("Offline Comic Database") { PanelPunkGCDSettings() }
+                Text("Offline GCD is used only on this device. VerseDB is used for supported discovery directories when selected; other providers remain available.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.navigationTitle("Metadata Providers")
+    }
+}
+
+struct PanelPunkProviderConnection: View {
+    let provider: String
+    @State private var input = ""
+    @State private var status = ""
+    @State private var busy = false
+    @State private var saved = false
+    @AppStorage("ppVersePrimary") private var preferred = false
+    private var title: String { provider == "verse" ? "VerseDB" : "Grand Comics Database" }
+
+    var body: some View {
+        List {
+            Section("Connection") {
+                SecureField("API token", text: $input).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Save token") {
+                    let token = input.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !token.isEmpty, PanelPunkProviderSecrets.save(provider, token: token) {
+                        saved = true
+                        input = ""
+                        status = "Saved in Keychain."
+                        if provider == "verse" { preferred = true }
+                    } else { status = "Unable to save token." }
+                }.disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+                Text(saved ? "Token stored in Keychain" : "No token saved").font(.caption)
+                Button("Test connection") { Task { await test() } }
+                    .disabled(busy || (provider == "verse" && !saved))
+                if busy { ProgressView() }
+                if !status.isEmpty { Text(status).font(.footnote) }
+                if saved {
+                    Button("Remove token", role: .destructive) {
+                        PanelPunkProviderSecrets.remove(provider)
+                        saved = false
+                        if provider == "verse" { preferred = false }
+                        status = "Token removed."
+                    }.disabled(busy)
+                }
+            }
+            if provider == "verse" {
+                Section("Discovery") {
+                    Toggle("Prefer VerseDB for supported directories", isOn: $preferred).disabled(!saved)
+                    Link("Comic book data from VerseDB", destination: URL(string: "https://versedb.com/")!)
+                    Link("API documentation", destination: URL(string: "https://versedb.com/api/docs")!)
+                    Text("Personal use; catalog reads only. Cached requests are reused, with conservative request budgets and Retry-After protection. No background catalog mirroring. Existing metadata providers remain available.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Section("Grand Comics Database") {
+                    Link("GCD API v2 documentation", destination: URL(string: "https://github.com/GrandComicsDatabase/gcd-django/wiki/API")!)
+                    NavigationLink("Offline Comic Database") { PanelPunkGCDSettings() }
+                    Text("The offline database needs no token. For online issue details, an optional GCD v2 token increases the request allowance. Obtain it using GCD's documented token authentication.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    PanelPunkGCDCredit()
+                }
+            }
+        }
+        .navigationTitle(title)
+        .onAppear { saved = !PanelPunkProviderSecrets.read(provider).isEmpty }
+    }
+
+    private func test() async {
+        busy = true
+        defer { busy = false }
+        do {
+            if provider == "verse" {
+                let _: [PanelPunkVerse.Name] = try await PanelPunkVerse.request("publishers", query: [.init(name: "limit", value: "1")], fresh: true)
+            } else {
+                let sample = PanelPunkExternalComic(id: "gcd:issue:256114", title: "Batman: Dark Victory", issue: "12")
+                _ = try await PanelPunkGCD.onlineIssue(256114, fallback: sample, fresh: true)
+            }
+            status = "Connection successful."
+        } catch { status = error.localizedDescription }
+    }
+}
+
+struct PanelPunkVerseCredit: View {
+    var body: some View {
+        Link("Comic book data from VerseDB", destination: URL(string: "https://versedb.com/")!)
+            .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct PanelPunkGCDCredit: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Link("Data from Grand Comics Database™", destination: URL(string: "https://www.comics.org/")!)
+            Link("CC BY-SA 4.0", destination: URL(string: "https://creativecommons.org/licenses/by-sa/4.0/")!)
+            Link("Compact extract by Paperbunkr (subset, normalized for matching)", destination: URL(string: "https://github.com/heisehis/paperbunkr-gcd-data")!)
+            Text("GCD does not endorse this app or extract.").foregroundStyle(.secondary)
+        }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct PanelPunkGCDSettings: View {
+    @State private var installed = PanelPunkGCD.installed
+    @State private var busy = false
+    @State private var status = ""
+    @State private var confirm = false
+
+    var body: some View {
+        List {
+            Section("Offline database") {
+                Text(installed ? "Installed · \(PanelPunkGCD.dumpDate)" : "Not installed")
+                Text("33.7 MB download · about 98 MB installed · 2.2 million issues. Contains publication data and series relationships, not covers or creator credits.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button(installed ? "Reinstall verified database" : "Download Offline Comic Database") {
+                    Task { await install() }
+                }.disabled(busy)
+                if busy { ProgressView("Downloading and verifying…") }
+                if !status.isEmpty { Text(status).font(.footnote) }
+                if installed {
+                    NavigationLink("Browse historical series") { PanelPunkGCDBrowse() }
+                    Button("Remove offline database", role: .destructive) { confirm = true }.disabled(busy)
+                }
+            }
+            Section("Data and licensing") { PanelPunkGCDCredit() }
+        }
+        .navigationTitle("Offline Comic Database")
+        .confirmationDialog("Remove the offline index?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Remove database", role: .destructive) {
+                do { try PanelPunkGCD.remove(); installed = false; status = "Offline index removed." }
+                catch { status = error.localizedDescription }
+            }
+        } message: { Text("Your library and reading progress will not change.") }
+    }
+
+    private func install() async {
+        busy = true
+        defer { busy = false; installed = PanelPunkGCD.installed }
+        do {
+            try await Task.detached(priority: .utility) { try await PanelPunkGCD.install() }.value
+            status = "Verified offline database installed."
+        } catch { status = error.localizedDescription }
+    }
+}
+
+struct PanelPunkGCDBrowse: View {
+    @State private var query = ""
+    @State private var items: [PanelPunkGCDSeries] = []
+    @State private var status = ""
+    @State private var page = 1
+    @State private var hasMore = false
+
+    var body: some View {
+        List {
+            Section {
+                PanelPunkGCDCredit()
+                if PanelPunkGCD.installed {
+                    TextField("Search historical series", text: $query).textFieldStyle(.roundedBorder)
+                    Text("Search by beginning of series name. No API calls.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    NavigationLink("Download offline database") { PanelPunkGCDSettings() }
+                }
+                if !status.isEmpty { Text(status).font(.caption) }
+            }
+            ForEach(items) { series in
+                NavigationLink {
+                    PanelPunkGCDSeriesView(series: series)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(series.name).font(.headline)
+                        Text([series.year.map(String.init), series.publisher, series.count.map { "\($0) issues" }].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if hasMore { Button("More series") { page += 1 } }
+        }
+        .navigationTitle("Historical Comics")
+        .onChange(of: query) { _, _ in items = []; page = 1; hasMore = false }
+        .task(id: "\(query):\(page)") {
+            guard PanelPunkGCD.installed else { return }
+            let term = query, number = page
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                let result = try await Task.detached(priority: .userInitiated) { try PanelPunkGCD.search(term, page: number) }.value
+                try Task.checkCancellation()
+                if number == 1 { items = result } else { items += result }
+                hasMore = result.count == 50
+                status = result.isEmpty && number == 1 && term.count >= 2 ? "No matching series" : ""
+            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+        }
+    }
+}
+
+struct PanelPunkGCDSeriesView: View {
+    let series: PanelPunkGCDSeries
+    var libraryComic: Manga? = nil
+    @State private var issues: [PanelPunkGCDIssue] = []
+    @State private var bonds: [PanelPunkGCDBond] = []
+    @State private var missing = Set<Int>()
+    @State private var missingOnly = false
+    @State private var hasComparison = false
+    @State private var status = ""
+
+    var body: some View {
+        List {
+            Section {
+                Text(series.name).font(.title2.bold())
+                Text([series.publisher, series.year.map(String.init), series.count.map { "\($0) catalog issues" }].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline)
+                Link("View series on GCD", destination: URL(string: "https://www.comics.org/series/\(series.id)/")!)
+                PanelPunkGCDCredit()
+                if !status.isEmpty { Text(status).font(.footnote) }
+            }
+            if !bonds.isEmpty {
+                Section("Series Timeline") {
+                    ForEach(bonds) { bond in
+                        NavigationLink {
+                            AnyView(PanelPunkGCDSeriesView(series: bond.series))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(bond.direction + " · " + bond.series.name).font(.headline)
+                                Text(bond.type.replacingOccurrences(of: "_", with: " ")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            Section("Issues") {
+                if hasComparison {
+                    Toggle("Only potentially missing issues (\(missing.count))", isOn: $missingOnly)
+                    Text("Compared against saved issue numbers from your source. Differences in numbering, specials or editions may produce false matches.").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(missingOnly ? issues.filter { missing.contains($0.id) } : issues) { issue in
+                    NavigationLink {
+                        PanelPunkExternalDetail(comic: PanelPunkExternalComic(id: "gcd:issue:\(issue.id)", title: series.name,
+                            seriesTitle: series.name, seriesID: "gcd:series:\(series.id)", year: series.year,
+                            issue: issue.number, date: issue.date, publisher: series.publisher))
+                    } label: {
+                        HStack {
+                            Text("#" + issue.number)
+                            Spacer()
+                            if missing.contains(issue.id) { Text("Not in saved list").font(.caption).foregroundStyle(.secondary) }
+                            Text(issue.date ?? "").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Series Timeline")
+        .task(id: series.id) {
+            let id = series.id
+            let mangaId = libraryComic?.id
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    let records = try PanelPunkGCD.issues(id)
+                    let relations = try PanelPunkGCD.bonds(id)
+                    let chapters = try mangaId.map { try ChapterQueries.fetchAll(mangaId: $0) } ?? []
+                    let numbers = Set(chapters.compactMap(\.chapterNumber).filter(\.isFinite))
+                    let missing = Set(records.compactMap { record -> Int? in
+                        guard let number = Double(record.number), number.isFinite, !numbers.contains(number) else { return nil }
+                        return record.id
+                    })
+                    return (records, relations, missing, !chapters.isEmpty)
+                }.value
+                try Task.checkCancellation()
+                issues = result.0; bonds = result.1; missing = result.2; hasComparison = result.3
+            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+        }
+    }
+}
+
+struct PanelPunkGCDLibraryLink: View {
+    let manga: Manga
+    @State private var match: PanelPunkGCDSeries?
+    @State private var checked = false
+
+    var body: some View {
+        Group {
+            if let match {
+                NavigationLink {
+                    PanelPunkGCDSeriesView(series: match, libraryComic: manga)
+                } label: {
+                    Label("Series Timeline & Missing Issues", systemImage: "clock.arrow.circlepath")
+                }
+            } else if checked {
+                NavigationLink {
+                    PanelPunkGCDBrowse()
+                } label: {
+                    Label("Browse GCD series", systemImage: "books.vertical")
+                }
+            }
+        }
+        .task(id: manga.id) {
+            guard PanelPunkGCD.installed else { return }
+            let title = manga.title
+            let year = ComicMigrationMatch(title).year.flatMap(Int.init)
+                ?? PanelPunkMetron.publicationYear(manga).flatMap { Int($0.prefix(4)) }
+            let result = try? await Task.detached(priority: .utility) { try PanelPunkGCD.match(title, year: year) }.value
+            if !Task.isCancelled { match = result; checked = true }
+        }
+    }
+}
+
+// MARK: - VerseDB discovery
+
+struct PanelPunkVerseDirectory: View {
+    let title: String
+    let path: String
+    @State private var query = ""
+    @State private var page = 1
+    @State private var items: [PanelPunkVerse.Name] = []
+    @State private var status: String?
+    @State private var loading = false
+    @State private var hasMore = false
+    @State private var retry = 0
+    @Environment(\.yomiCanvas) private var canvas
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                PanelPunkCaptionHeader(title: title, icon: "person.3", fontSize: 24)
+                PanelPunkVerseCredit()
+                TextField("Search " + title.lowercased(), text: $query).textFieldStyle(.roundedBorder)
+                if let status { Text(status).font(.footnote); Button("Retry") { retry += 1 } }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 106, maximum: 180), spacing: 12)], spacing: 14) {
+                    ForEach(items) { entry in
+                        NavigationLink {
+                            PanelPunkVerseEntityView(path: path, entry: entry)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                RoundedRectangle(cornerRadius: 9).fill(canvas.surface1)
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay {
+                                        if let cover = entry.cover {
+                                            CoverImage(url: cover).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                                        } else { Image(systemName: "person.crop.circle").font(.largeTitle).foregroundStyle(.red) }
+                                    }.clipShape(RoundedRectangle(cornerRadius: 9))
+                                Text(entry.label).font(.caption.bold()).lineLimit(2, reservesSpace: true)
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+                if loading { ProgressView("Loading names…") }
+                if hasMore && !loading { Button("More names") { page += 1 }.buttonStyle(.bordered) }
+                if !loading && items.isEmpty && status == nil { Text("No matching names").foregroundStyle(.secondary) }
+                if PanelPunkProviderSecrets.read("verse").isEmpty {
+                    NavigationLink("Connect VerseDB") { PanelPunkProviderConnection(provider: "verse") }
+                }
+            }.padding(YomiTokens.Layout.screenMargin)
+        }
+        .background(canvas.bg.ignoresSafeArea())
+        .navigationTitle(title)
+        .onChange(of: query) { _, _ in items = []; page = 1; hasMore = false }
+        .task(id: "\(query):\(page):\(retry)") {
+            loading = true
+            defer { if !Task.isCancelled { loading = false } }
+            let term = query, number = page
+            do {
+                try await Task.sleep(for: .milliseconds(650))
+                let result = try await PanelPunkVerse.names(path, query: term, page: number)
+                try Task.checkCancellation()
+                if number == 1 { items = [] }
+                var seen = Set(items.map(\.id))
+                items += result.filter { seen.insert($0.id).inserted }
+                hasMore = result.count >= 20
+                status = nil
+            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+        }
+    }
+}
+
+struct PanelPunkVerseEntityView: View {
+    let path: String
+    let entry: PanelPunkVerse.Name
+    @State private var detail: PanelPunkVerse.Name?
+    @State private var loading = false
+    @State private var error: String?
+    @State private var children: [PanelPunkVerse.Name] = []
+    @State private var attempt = 0
+
+    var body: some View {
+        if ["characters", "teams", "creators"].contains(path) {
+            PanelPunkVerseIssuesView(title: entry.label, path: "\(path)/\(entry.id)/issues", entry: entry, entityPath: path)
+        } else {
+            List {
+                Section {
+                    if let cover = (detail ?? entry).cover {
+                        CoverImage(url: cover).frame(width: 100, height: 140).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    Text(entry.label).font(.title2.bold())
+                    PanelPunkVerseCredit()
+                    if let text = (detail ?? entry).description ?? (detail ?? entry).biography { PanelPunkSynopsis(text) }
+                    if loading { ProgressView() }
+                    if let error { Text(error).font(.caption); Button("Retry") { attempt += 1 } }
+                }
+                if path == "universes" {
+                    Section("Story arcs") {
+                        ForEach(children) { child in
+                            NavigationLink(child.label) { AnyView(PanelPunkVerseEntityView(path: "story-arcs", entry: child)) }
+                        }
+                    }
+                }
+                if path == "story-arcs" {
+                    Section {
+                        Link("Explore story arcs on VerseDB", destination: URL(string: "https://versedb.com/")!)
+                        Text("VerseDB supplies arc details, but its public API does not document a complete arc-to-issue listing. Use the existing Story Arcs directory for associated comics.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        NavigationLink("Original Story Arcs directory") { PanelPunkDirectoryView(directory: .arcs) }
+                    }
+                }
+            }
+            .navigationTitle(entry.label)
+            .task(id: attempt) {
+                loading = true
+                defer { if !Task.isCancelled { loading = false } }
+                do {
+                    let result: PanelPunkVerse.Name = try await PanelPunkVerse.request("\(path)/\(entry.id)")
+                    if !Task.isCancelled { detail = result }
+                    if path == "universes" {
+                        let result = try await PanelPunkVerse.names("universes/\(entry.id)/story-arcs", query: "", page: 1)
+                        if !Task.isCancelled { children = result }
+                    }
+                    error = nil
+                } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            }
+        }
+    }
+}
+
+struct PanelPunkVerseIssuesView: View {
+    let title: String
+    var path = "issues"
+    var keyOnly = false
+    var entry: PanelPunkVerse.Name? = nil
+    var entityPath: String? = nil
+    @State private var query = ""
+    @State private var items: [PanelPunkExternalComic] = []
+    @State private var detail: PanelPunkVerse.Name?
+    @State private var page = 1
+    @State private var loading = false
+    @State private var hasMore = false
+    @State private var error: String?
+    @State private var retry = 0
+
+    var body: some View {
+        PanelPunkEditorialCatalog(title: title, icon: keyOnly ? "key" : "books.vertical", comics: items) {
+            VStack(alignment: .leading, spacing: 10) {
+                PanelPunkVerseCredit()
+                if let entry, let entityPath {
+                    if let text = (detail ?? entry).description ?? (detail ?? entry).biography { PanelPunkSynopsis(text) }
+                    if detail == nil {
+                        Button("Load profile details") {
+                            Task {
+                                let result: PanelPunkVerse.Name? = try? await PanelPunkVerse.request("\(entityPath)/\(entry.id)")
+                                detail = result
+                            }
+                        }.buttonStyle(.bordered)
+                    }
+                }
+                if path == "issues" { TextField("Search issues", text: $query).textFieldStyle(.roundedBorder) }
+                if keyOnly { Text("Issues with a documented key reason. Open an issue for first appearances, origins and other significance.").font(.caption).foregroundStyle(.secondary) }
+            }
+        } footer: {
+            if loading { ProgressView() }
+            if let error { Text(error).font(.caption); Button("Retry") { retry += 1 } }
+            if hasMore && !loading { Button("More issues") { page += 1 }.buttonStyle(.bordered) }
+            if !loading && items.isEmpty && error == nil { ContentUnavailableView("No matching issues", systemImage: "book.closed") }
+        }
+        .onChange(of: query) { _, _ in items = []; page = 1; hasMore = false }
+        .task(id: "\(query):\(page):\(retry)") {
+            loading = true
+            defer { if !Task.isCancelled { loading = false } }
+            let number = page
+            do {
+                if path == "issues" { try await Task.sleep(for: .milliseconds(650)) }
+                let result = try await PanelPunkVerse.issues(path: path, query: query, page: number, keyOnly: keyOnly)
+                try Task.checkCancellation()
+                items = PanelPunkDiscovery.unique((number == 1 ? [] : items) + result)
+                hasMore = !result.isEmpty
+                error = nil
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+}
+
+struct PanelPunkVerseIssueExtras: View {
+    let id: Int
+    @State private var variants: [PanelPunkVerse.Variant] = []
+    @State private var reasons: [PanelPunkVerse.Reason] = []
+    @State private var category = "All"
+    @State private var variantMessage = ""
+    @State private var reasonMessage = ""
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PanelPunkVerseCredit()
+            PanelPunkCaptionHeader(title: "Key Issue Details", icon: "key")
+            Button("Load key reasons") { Task { await loadReasons() } }.buttonStyle(.bordered).disabled(busy)
+            if !reasons.isEmpty {
+                Picker("Key reason category", selection: $category) {
+                    ForEach(["All"] + Array(Set(reasons.compactMap(\.category))).sorted(), id: \.self) {
+                        Text($0.capitalized).tag($0)
+                    }
+                }.pickerStyle(.menu)
+            }
+            ForEach(reasons.filter { category == "All" || $0.category == category }) { reason in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(reason.name ?? "Key issue").font(.headline)
+                    if let notes = reason.notes ?? reason.description { Text(notes).font(.subheadline) }
+                }
+            }
+            if !reasonMessage.isEmpty { Text(reasonMessage).font(.caption).foregroundStyle(.secondary) }
+            PanelPunkCaptionHeader(title: "Variant Covers", icon: "photo.on.rectangle")
+            Button("Load variants") { Task { await loadVariants() } }.buttonStyle(.bordered).disabled(busy)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(variants) { variant in
+                        VStack(alignment: .leading, spacing: 4) {
+                            CoverImage(url: variant.cover).frame(width: 116, height: 174).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
+                            Text(variant.variant_name ?? "Variant").font(.caption).lineLimit(2)
+                        }.frame(width: 116)
+                    }
+                }
+            }
+            if !variantMessage.isEmpty { Text(variantMessage).font(.caption).foregroundStyle(.secondary) }
+            if busy { ProgressView() }
+        }
+    }
+
+    private func loadReasons() async {
+        busy = true
+        defer { busy = false }
+        do {
+            reasons = try await PanelPunkVerse.request("issues/\(id)/key-reasons")
+            reasonMessage = reasons.isEmpty ? "No key reasons documented." : ""
+        } catch { reasonMessage = error.localizedDescription }
+    }
+    private func loadVariants() async {
+        busy = true
+        defer { busy = false }
+        do {
+            variants = try await PanelPunkVerse.request("issues/\(id)/variants")
+            variantMessage = variants.isEmpty ? "No variants documented." : ""
+        } catch { variantMessage = error.localizedDescription }
+    }
+}
