@@ -809,14 +809,14 @@ private struct ExcludedCategoriesView: View {
     static func genres(_ manga: Manga) -> [String] {
         PanelPunkCollectionsView.genreLabels(manga.genres + (cache[key(manga)]?.series?.genres?.map(\.name) ?? []))
     }
-    static func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], token: String) async throws -> T {
-        try await PanelPunkMetronQueue.shared.waitForRequest()
+    static func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], token: String, maximumWait: TimeInterval? = nil) async throws -> T {
+        try await PanelPunkMetronQueue.shared.waitForRequest(maximumWait: maximumWait)
         var url = URLComponents(string: "https://metron.cloud/api/" + path)!
         if !query.isEmpty { url.queryItems = query }
         var request = URLRequest(url: url.url!)
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("PanelPunk/1.0", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 35
+        request.timeoutInterval = maximumWait ?? 35
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 429 {
@@ -882,8 +882,13 @@ private struct ExcludedCategoriesView: View {
         let delay = header.flatMap { Double($0) } ?? header.flatMap { formatter.date(from: $0)?.timeIntervalSinceNow } ?? 65
         nextRequest = max(nextRequest, Date(timeIntervalSinceNow: max(65, delay + 2)))
     }
-    func waitForRequest() async throws {
+    func waitForRequest(maximumWait: TimeInterval? = nil) async throws {
+        let deadline = maximumWait.map { Date(timeIntervalSinceNow: $0) }
         while nextRequest > Date() {
+            if let deadline, nextRequest > deadline {
+                throw NSError(domain: "Metron", code: 429,
+                              userInfo: [NSLocalizedDescriptionKey: "Metron is cooling down. Try again shortly."])
+            }
             try Task.checkCancellation()
             secondsRemaining = max(0, Int(ceil(nextRequest.timeIntervalSinceNow)))
             try await Task.sleep(for: .seconds(min(1, nextRequest.timeIntervalSinceNow > 0 ? nextRequest.timeIntervalSinceNow : 0.01)))
@@ -1197,22 +1202,29 @@ struct PanelPunkOutlineNumber: View {
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
-    static func cv<T: Decodable>(_ path: String, _ query: [URLQueryItem]) async throws -> [T] {
-        let data = try await cvData(path, query)
+    static func cv<T: Decodable>(_ path: String, _ query: [URLQueryItem], maximumWait: TimeInterval? = nil) async throws -> [T] {
+        let data = try await cvData(path, query, maximumWait: maximumWait)
         let page = try JSONDecoder().decode(CVPage<T>.self, from: data)
         guard page.status_code == 1 else { throw NSError(domain: "Comic Vine API", code: page.status_code) }
         return page.results
     }
 
-    static func cvData(_ path: String, _ query: [URLQueryItem]) async throws -> Data {
-        while nextCV > Date() { try await Task.sleep(for: .seconds(1)) }
+    static func cvData(_ path: String, _ query: [URLQueryItem], maximumWait: TimeInterval? = nil) async throws -> Data {
+        let deadline = maximumWait.map { Date(timeIntervalSinceNow: $0) }
+        while nextCV > Date() {
+            if let deadline, nextCV > deadline {
+                throw NSError(domain: "Comic Vine HTTP", code: 429,
+                              userInfo: [NSLocalizedDescriptionKey: "Comic Vine is cooling down. Try again shortly."])
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
         try Task.checkCancellation()
         nextCV = Date(timeIntervalSinceNow: 20)
         var url = URLComponents(string: "https://comicvine.gamespot.com/api/" + path)!
         url.queryItems = query + [.init(name: "api_key", value: apiKey()), .init(name: "format", value: "json")]
         var request = URLRequest(url: url.url!)
         request.setValue("PanelPunk/1.0", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 35
+        request.timeoutInterval = maximumWait ?? 35
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 429 {

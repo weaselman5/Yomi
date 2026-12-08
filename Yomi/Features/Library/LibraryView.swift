@@ -1329,7 +1329,7 @@ private struct PanelPunkFavoritesPage: View {
     }
 }
 
-private struct PanelPunkCollectionTitles: View {
+struct PanelPunkCollectionTitles: View {
     @Environment(\.colorScheme) private var scheme
     private var dark: Bool { scheme == .dark }
     private var controlBackground: Color { dark ? Color(red: 0.16, green: 0.15, blue: 0.17) : Color(red: 0.96, green: 0.95, blue: 0.95) }
@@ -1338,6 +1338,23 @@ private struct PanelPunkCollectionTitles: View {
     let name: String
     let titles: [Manga]
     var collections: [String: Set<String>] = [:]
+    var external: [PanelPunkExternalComic]? = nil
+    var extraFilters: AnyView? = nil
+    var resultsHeader: AnyView? = nil
+    var resultsFooter: AnyView? = nil
+    init(name: String, titles: [Manga], collections: [String: Set<String>] = [:],
+         external: [PanelPunkExternalComic]? = nil, extraFilters: AnyView? = nil,
+         resultsHeader: AnyView? = nil, resultsFooter: AnyView? = nil) {
+        self.name = name
+        self.titles = titles
+        self.collections = collections
+        self.external = external
+        self.extraFilters = extraFilters
+        self.resultsHeader = resultsHeader
+        self.resultsFooter = resultsFooter
+        _sort = State(initialValue: external == nil ? "A–Z" : "As listed")
+    }
+
     @State private var updatedCollections: [String: Set<String>]?
     @State private var collection = "All"
     @State private var collectionType = "All Collections"
@@ -1424,6 +1441,24 @@ private struct PanelPunkCollectionTitles: View {
             }
         }
     }
+    private var filteredExternal: [PanelPunkExternalComic] {
+        let items = (external ?? []).filter { comic in
+            (publisher == "All" || comic.publisher == publisher) &&
+                (genre == "All" || comic.genres.contains(genre))
+        }
+        if sort == "As listed" { return items }
+        return items.sorted { a, b in
+            switch sort {
+            case "Z–A": return a.displayTitle.localizedStandardCompare(b.displayTitle) == .orderedDescending
+            case "Newest":
+                return (a.date ?? a.year.map { String($0) } ?? "") > (b.date ?? b.year.map { String($0) } ?? "")
+            case "Oldest":
+                return (a.date ?? a.year.map { String($0) } ?? "9999") < (b.date ?? b.year.map { String($0) } ?? "9999")
+            default: return a.displayTitle.localizedStandardCompare(b.displayTitle) == .orderedAscending
+            }
+        }
+    }
+
     private func pills(_ title: String, _ values: [String], _ selection: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if title != primaryTitle { Text(title.uppercased()).font(.caption.bold()).foregroundStyle(filterText) }
@@ -1478,19 +1513,24 @@ private struct PanelPunkCollectionTitles: View {
     }
     private var secondaryControls: some View {
         VStack(alignment: .leading, spacing: 10) {
-                menu("Sort", ["A–Z", "Z–A", "Newest", "Oldest", "Last read"], $sort)
-                if name == "Collections" {
+                menu("Sort", external == nil ? ["A–Z", "Z–A", "Newest", "Oldest", "Last read"] : ["A–Z", "Z–A", "Newest", "Oldest", "As listed"], $sort)
+                if let external {
+                    let publishers = options(external.compactMap(\.publisher))
+                    let genres = options(external.flatMap(\.genres))
+                    if publishers.count > 1 { menu("Publisher", publishers, $publisher) }
+                    if genres.count > 1 { menu("Genre", genres, $genre) }
+                } else if name == "Collections" {
                     menu("Reading status", ["All", "Unread", "Reading", "Completed"], $reading)
-                } else if name == "All Comics" {
+                } else if name == "All Comics" || name == "My Favorites" {
                     pills("Reading status", ["All", "Unread", "Reading", "Completed"], $reading)
                 }
-                if ["Genres", "Writers", "Artists", "Decades", "Reading", "Completed", "Collections"].contains(name) {
+                if ["Genres", "Writers", "Artists", "Decades", "Reading", "Completed", "Collections", "My Favorites", "All Comics"].contains(name) {
                     menu("Publisher", options(titles.flatMap { PanelPunkMetron.publishers($0) }), $publisher)
                 }
-                if ["Publishers", "Decades"].contains(name) {
+                if ["Publishers", "Decades", "My Favorites", "All Comics", "Reading", "Completed"].contains(name) {
                     menu("Genre", options(titles.flatMap { PanelPunkMetron.genres($0) }), $genre)
                 }
-                Button("Reset filters") { sort = "A–Z"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All"; collection = "All"; collectionType = "All Collections"; filterSearch = "" }.foregroundStyle(filterText)
+                Button("Reset filters") { sort = external == nil ? "A–Z" : "As listed"; reading = "All"; publisher = "All"; genre = "All"; decade = "All"; writer = "All"; artist = "All"; publication = "All"; collection = "All"; collectionType = "All Collections"; filterSearch = "" }.foregroundStyle(filterText)
 
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1512,6 +1552,7 @@ private struct PanelPunkCollectionTitles: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        if let extraFilters { extraFilters; Divider() }
                         if !primaryTitle.isEmpty { primaryControls; Divider() }
                         secondaryControls
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -1542,13 +1583,20 @@ private struct PanelPunkCollectionTitles: View {
             if (name == "Publishers" && publisher != "All") || (name == "Collections" && collection != "All") {
                 PanelPunkLogoTitle(name: headerName, publisher: name == "Publishers", height: 72, variant: "wide") { Text(headerName).font(.system(size: 28, weight: .black).italic()) }
             } else { PanelPunkCaptionHeader(title: headerName, icon: "books.vertical", fontSize: 22) }
-            Text("\(filtered.count) comics").font(.caption).foregroundStyle(.secondary)
+            Text("\(external == nil ? filtered.count : filteredExternal.count) comics").font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.top, 4)
     }
-    private func grid(_ count: Int) -> some View {
-        ScrollView {
+    private func grid(_ count: Int, width: CGFloat) -> some View {
+        let posterWidth = max(1, (width - 32 - CGFloat(count - 1) * 12) / CGFloat(count))
+        return ScrollView {
             catalogHeader
+            if let resultsHeader { resultsHeader.padding(.horizontal) }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count), spacing: 16) {
+                if external != nil {
+                    ForEach(filteredExternal) { comic in
+                        PanelPunkDiscoveryPoster(comic: comic, width: posterWidth)
+                    }
+                }
                 ForEach(filtered) { title in
                     NavigationLink { MangaDetailView(manga: title) } label: {
                         VStack(alignment: .leading, spacing: 5) {
@@ -1557,15 +1605,16 @@ private struct PanelPunkCollectionTitles: View {
                         }
                     }.buttonStyle(.plain).modifier(PanelPunkComicMenu(manga: title))
                 }
-            }.padding()
+            }.padding(16)
+            if let resultsFooter { resultsFooter.padding(.horizontal) }
         }.frame(maxWidth: .infinity).background { PanelPunkCatalogDots() }
     }
     var body: some View {
         GeometryReader { geo in
             if geo.size.width >= 600 {
-                HStack(spacing: 0) { grid(4).frame(width: geo.size.width * 0.68 - 1); Rectangle().fill(Color.red.opacity(0.8)).frame(width: 1); filters.frame(width: geo.size.width * 0.32) }.frame(width: geo.size.width, height: geo.size.height)
+                HStack(spacing: 0) { grid(4, width: geo.size.width * 0.68 - 1).frame(width: geo.size.width * 0.68 - 1); Rectangle().fill(Color.red.opacity(0.8)).frame(width: 1); filters.frame(width: geo.size.width * 0.32) }.frame(width: geo.size.width, height: geo.size.height)
             } else {
-                grid(3)
+                grid(3, width: geo.size.width)
             }
             Color.clear.frame(width: 0, height: 0).onAppear { wide = geo.size.width >= 600 }.onChange(of: geo.size.width) { _, value in wide = value >= 600 }
         }.navigationTitle(wide ? "" : name)

@@ -8,6 +8,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var seriesID: String? = nil
     var year: Int? = nil
     var issue: String? = nil
+    var tradePaperback: Bool? = nil
     var date: String? = nil
     var cover: URL? = nil
     var summary: String? = nil
@@ -18,7 +19,10 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var sources: [Manga] = []
 
     var searchTitle: String { seriesTitle ?? title }
-    var displayTitle: String { issue.map { "\(title) #\($0)" } ?? title }
+    var displayTitle: String {
+        if tradePaperback == true { return "\(title) · TPB" }
+        return issue.map { "\(title) #\($0)" } ?? title
+    }
     var provider: String {
         if id.hasPrefix("cv:") { return "Comic Vine" }
         if id.hasPrefix("metron:") { return "Metron" }
@@ -113,6 +117,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         let id: Int
         let series: SeriesRef
         let number: String
+        let issue: String?
         let store_date: String?
         let image: String?
         let desc: String?
@@ -141,6 +146,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         case creators = "Creator Spotlight"
 
         var id: String { rawValue }
+        var coverCacheKey: String { "ppDiscoverCovers." + rawValue }
         var metronPath: String? {
             switch self {
             case .characters: "character"
@@ -201,7 +207,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
                 let retryable = (failure.domain == NSURLErrorDomain &&
                     [NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost].contains(failure.code))
                     || (["Metron", "Comic Vine HTTP"].contains(failure.domain) && (500...599).contains(failure.code))
-                guard retryable, saved == nil || fresh else { throw error }
+                guard retryable, fresh else { throw error }
                 try await Task.sleep(for: .seconds(2))
                 value = try await load()
             }
@@ -226,14 +232,14 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         try await cached("metron:\(path):\(query)", fresh: fresh) {
             let token = PanelPunkMetron.token()
             guard !token.isEmpty else { throw Failure.metronCredentials }
-            return try await PanelPunkMetron.get(path + "/", query: query, token: token)
+            return try await PanelPunkMetron.get(path + "/", query: query, token: token, maximumWait: 15)
         }
     }
 
     static func cvList(_ path: String, _ query: [URLQueryItem], fresh: Bool = false) async throws -> [CVRecord] {
         try await cached("cv:list:\(path):\(query)", fresh: fresh) {
             guard !PanelPunkArtwork.apiKey().isEmpty else { throw Failure.comicVineCredentials }
-            return try await PanelPunkArtwork.cv(path + "/", query)
+            return try await PanelPunkArtwork.cv(path + "/", query, maximumWait: 22)
         }
     }
 
@@ -241,49 +247,86 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         try await cached("cv:detail:\(path):\(fields)", fresh: fresh) {
             guard !PanelPunkArtwork.apiKey().isEmpty else { throw Failure.comicVineCredentials }
             struct Envelope: Decodable { let results: CVRecord; let status_code: Int }
-            let data = try await PanelPunkArtwork.cvData(path + "/", [.init(name: "field_list", value: fields)])
+            let data = try await PanelPunkArtwork.cvData(path + "/", [.init(name: "field_list", value: fields)], maximumWait: 22)
             let envelope = try JSONDecoder().decode(Envelope.self, from: data)
             guard envelope.status_code == 1 else { throw NSError(domain: "Comic Vine API", code: envelope.status_code) }
             return envelope.results
         }
     }
 
-    static func releases(fresh: Bool = false) async throws -> [PanelPunkExternalComic] {
+    // These publisher feeds primarily catalogue American periodicals and collected editions.
+    // Mixed manga/comic publishers are omitted until the issue list exposes a reliable format filter.
+    private static let releasePublishers = ["Marvel", "DC Comics", "Image Comics", "IDW Publishing", "BOOM! Studios", "Dynamite Entertainment"]
+
+    static func releases(fresh: Bool = false, update: ([PanelPunkExternalComic]) -> Void = { _ in }) async throws -> [PanelPunkExternalComic] {
         let calendar = Calendar(identifier: .gregorian)
         let today = Date()
-        let start = calendar.date(byAdding: .day, value: -21, to: today) ?? today
+        let start = calendar.date(byAdding: .day, value: -20, to: today) ?? today
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         let first = formatter.string(from: start)
         let last = formatter.string(from: today)
-        if !PanelPunkArtwork.apiKey().isEmpty {
+        var results: [PanelPunkExternalComic] = []
+        var lastError: Error?
+        var reachedProvider = false
+
+        for publisher in releasePublishers {
             do {
-                let results = try await cvList("issues", [
-                    .init(name: "filter", value: "store_date:\(first)|\(last)"),
-                    .init(name: "sort", value: "store_date:desc"),
-                    .init(name: "limit", value: "24"),
-                    .init(name: "field_list", value: "id,name,image,issue_number,volume,store_date")
-                ], fresh: fresh)
-                if !results.isEmpty { return results.map { $0.comic(resource: "4000") } }
+                for number in 1...2 {
+                    let page: Page<Issue> = try await metron("issue", [
+                        .init(name: "publisher_name", value: publisher),
+                        .init(name: "store_date_range_after", value: first),
+                        .init(name: "store_date_range_before", value: last),
+                        .init(name: "page", value: String(number))
+                    ], fresh: fresh)
+                    reachedProvider = true
+                    results = unique(results + page.results.compactMap {
+                        releaseComic($0, publisher: publisher, first: first, last: last)
+                    }).sorted {
+                        if $0.date == $1.date { return $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+                        return ($0.date ?? "") > ($1.date ?? "")
+                    }
+                    try Task.checkCancellation()
+                    if !results.isEmpty { update(results) }
+                    if page.next == nil { break }
+                }
             } catch {
                 try Task.checkCancellation()
-                if PanelPunkMetron.token().isEmpty { throw error }
+                lastError = error
+                let failure = error as NSError
+                if error is Failure || (failure.domain == "Metron" && [401, 403, 429].contains(failure.code)) { break }
             }
         }
-        var issues: [Issue] = []
-        for number in 1...2 {
-            let page: Page<Issue> = try await metron("issue", [
-                .init(name: "store_date_range_after", value: first),
-                .init(name: "store_date_range_before", value: last),
-                .init(name: "page", value: String(number))
-            ], fresh: fresh)
-            issues.append(contentsOf: page.results)
-            if page.next == nil { break }
+        if let lastError, !reachedProvider || (fresh && results.isEmpty) { throw lastError }
+        return results
+    }
+
+    static func releaseComic(_ issue: Issue, publisher: String, first: String, last: String) -> PanelPunkExternalComic? {
+        guard let date = issue.store_date, (first...last).contains(date),
+              let label = issue.issue, !issue.number.isEmpty else { return nil }
+        let format = label.replacingOccurrences(of: #"^.*?\((?:19|20)[0-9]{2}\)\s*"#, with: "", options: .regularExpression)
+        let text = label.lowercased()
+        guard text.range(of: #"\b(?:manga|manhwa|manhua|hardcover|omnibus|graphic novel)\b|\s(?:hc|gn)\s*\("#,
+                         options: .regularExpression) == nil,
+              format.hasPrefix("#") else { return nil }
+        var comic = issue.comic
+        comic.publisher = publisher
+        comic.tradePaperback = text.range(of: #"\btpb\s*\("#, options: .regularExpression) != nil
+        return comic
+    }
+
+    static func featuredArcs(fresh: Bool = false) async throws -> [Entity] {
+        let results = try await cvList("story_arcs", [
+            .init(name: "sort", value: "date_last_updated:desc"),
+            .init(name: "limit", value: "16"),
+            .init(name: "field_list", value: "id,name,image")
+        ], fresh: fresh)
+        return results.compactMap { row in
+            guard let name = row.name else { return nil }
+            return Entity(id: row.id, name: name, image: row.image?.medium_url, desc: nil)
         }
-        return unique(issues.filter { $0.store_date != nil }.map(\.comic))
-            .sorted { ($0.date ?? "") > ($1.date ?? "") }.prefix(24).map { $0 }
     }
 
     static func entities(_ directory: Directory, search: String = "", page: Int = 1, fresh: Bool = false) async throws -> [Entity] {
@@ -348,7 +391,10 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         }
         if parts[0] == "metron", parts[1] == "issue" {
             let issue: Issue = try await metron("issue/\(id)")
-            return issue.comic
+            var result = issue.comic
+            result.tradePaperback = comic.tradePaperback
+            result.publisher = result.publisher ?? comic.publisher
+            return result
         }
         if parts[0] == "metron" {
             let series: Series = try await metron("series/\(id)")
@@ -438,7 +484,7 @@ extension PanelPunkDiscovery {
         return items.filter { !SafeMode.hidesGenres($0.genres) }
     }
 
-    static func popular(fresh: Bool = false) async throws -> [PanelPunkExternalComic] {
+    static func popular(fresh: Bool = false, update: ([PanelPunkExternalComic]) -> Void = { _ in }) async throws -> [PanelPunkExternalComic] {
         let sources = await enabledSources()
         try Task.checkCancellation()
         guard !sources.isEmpty else { throw Failure.noSources }
@@ -448,6 +494,13 @@ extension PanelPunkDiscovery {
             var feedPositions: [String: Int] = [:]
             var success = false
             var lastError: Error?
+            func ordered() -> [PanelPunkExternalComic] {
+                grouped.keys.sorted { first, second in
+                    let left = feedPositions[first, default: 0]
+                    let right = feedPositions[second, default: 0]
+                    return left == right ? first < second : left < right
+                }.compactMap { grouped[$0] }
+            }
             for source in sources {
                 do {
                     let results = try await sourcePage(source, query: nil, page: 1)
@@ -465,17 +518,14 @@ extension PanelPunkDiscovery {
                             grouped[key]?.sources.append(manga)
                         }
                     }
+                    if !grouped.isEmpty { update(ordered()) }
                 } catch {
                     try Task.checkCancellation()
                     lastError = error
                 }
             }
             if !success, let lastError { throw lastError }
-            return grouped.keys.sorted { first, second in
-                let left = feedPositions[first, default: 0]
-                let right = feedPositions[second, default: 0]
-                return left == right ? first < second : left < right
-            }.compactMap { grouped[$0] }
+            return ordered()
         }
     }
 
@@ -653,7 +703,7 @@ extension PanelPunkDiscovery {
 }
 
 extension PanelPunkDiscovery {
-    static func spotlight(on date: Date, fresh: Bool = false) async throws -> (entity: Entity, role: String, comics: [PanelPunkExternalComic]) {
+    static func spotlight(on date: Date, fresh: Bool = false, update: (Entity, String, [PanelPunkExternalComic]) -> Void = { _, _, _ in }) async throws -> (entity: Entity, role: String, comics: [PanelPunkExternalComic]) {
         let creators = [
             ("Gail Simone", "Writer"), ("Jack Kirby", "Writer and artist"), ("Alison Bechdel", "Writer and artist"),
             ("Fiona Staples", "Artist"), ("Brian K. Vaughan", "Writer"), ("Rumiko Takahashi", "Writer and artist"),
@@ -668,14 +718,10 @@ extension PanelPunkDiscovery {
         guard let person = people.first(where: { $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) else {
             throw Failure.missingRelationship
         }
+        update(person, role, [])
+        let comics = try await bibliography(.creators, entity: person, fresh: fresh)
+        update(person, role, comics)
         let biography: Entity = (try? await metron("creator/\(person.id)", fresh: fresh)) ?? person
-        var comics = try await bibliography(.creators, entity: person, fresh: fresh)
-        for index in comics.indices.prefix(3) {
-            let entry = comics[index]
-            guard let seriesID = entry.id.split(separator: ":").last else { continue }
-            let issues: Page<Issue>? = try? await metron("issue", [.init(name: "series_id", value: String(seriesID))])
-            comics[index].cover = issues?.results.first?.comic.cover
-        }
         return (biography, role, comics)
     }
 }

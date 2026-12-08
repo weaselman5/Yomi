@@ -112,7 +112,6 @@ private struct PanelPunkReadingSources: View {
 struct PanelPunkDiscoveryPoster: View {
     let comic: PanelPunkExternalComic
     let width: CGFloat
-    @State private var fallbackCover: URL?
 
     var body: some View {
         NavigationLink {
@@ -123,7 +122,7 @@ struct PanelPunkDiscoveryPoster: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 5) {
-                if let cover = comic.cover ?? fallbackCover {
+                if let cover = comic.cover {
                     CoverImage(url: cover)
                         .frame(width: width, height: width * 1.5).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -144,12 +143,7 @@ struct PanelPunkDiscoveryPoster: View {
         }
         .buttonStyle(.plain)
         .modifier(ExternalPosterActions(comic: comic))
-        .task(id: comic.id) {
-            guard comic.cover == nil, comic.id.hasPrefix("metron:series:"), fallbackCover == nil else { return }
-            if let detail = try? await PanelPunkDiscovery.detail(comic), !Task.isCancelled {
-                fallbackCover = detail.cover
-            }
-        }
+
     }
 }
 
@@ -180,6 +174,8 @@ struct PanelPunkExternalShelf: View {
     @State private var creatorRole = ""
     @State private var error: String?
     @State private var loaded = false
+    @State private var slow = false
+    @State private var canRetry = false
     @State private var attempt = 0
     @State private var day = Calendar.current.startOfDay(for: Date())
     private var width: CGFloat { PanelPunkShelfSize.width(size, base: 135) }
@@ -213,13 +209,27 @@ struct PanelPunkExternalShelf: View {
                             Text(error ?? "No comics available").font(.footnote).foregroundStyle(.secondary)
                             Button("Retry") { attempt += 1 }.buttonStyle(.borderless)
                         }.frame(width: max(width, 180), alignment: .leading)
-                    } else { ProgressView().padding() }
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !canRetry { ProgressView(slow ? "Waiting for the provider…" : "Loading…") }
+                            if canRetry {
+                                Text("The provider is taking longer than expected.").font(.footnote).foregroundStyle(.secondary)
+                                Button("Retry") { attempt += 1 }.buttonStyle(.borderless)
+                            }
+                        }.frame(width: max(width, 180), alignment: .leading)
+                    }
                 }
             }
         }
         .task(id: LoadKey(attempt: attempt, day: day)) { await load() }
+        .task(id: LoadKey(attempt: attempt, day: day)) {
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled && !loaded { slow = true }
+            try? await Task.sleep(for: .seconds(17))
+            if !Task.isCancelled && !loaded { canRetry = true }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            if title == "Creator Spotlight" { day = Calendar.current.startOfDay(for: Date()) }
+            if title == "Creator Spotlight" || title == "New Releases" { day = Calendar.current.startOfDay(for: Date()) }
         }
     }
 
@@ -243,45 +253,47 @@ struct PanelPunkExternalShelf: View {
     }
 
     private func load() async {
+        loaded = false
+        slow = false
+        canRetry = false
         do {
             let fresh = attempt > 0
             switch title {
-            case "New Releases": comics = try await PanelPunkDiscovery.releases(fresh: fresh)
-            case "Popular": comics = Array(try await PanelPunkDiscovery.popular(fresh: fresh).prefix(30))
+            case "New Releases":
+                comics = try await PanelPunkDiscovery.releases(fresh: fresh) { results in
+                    comics = results
+                }
+            case "Popular":
+                comics = Array(try await PanelPunkDiscovery.popular(fresh: fresh) { results in
+                    comics = Array(results.prefix(30))
+                }.prefix(30))
             case "Essentials":
                 comics = PanelPunkDiscovery.essentials
-                for index in comics.indices.prefix(5) {
-                    let seed = comics[index]
-                    guard let match = try? await PanelPunkDiscovery.searchSeries(seed.title, year: seed.year),
-                          let detail = try? await PanelPunkDiscovery.detail(match), !Task.isCancelled else { continue }
-                    comics[index].cover = detail.cover
-                    comics[index].summary = detail.summary
-                }
             case "Story Arcs":
-                let names = ["Crisis on Infinite Earths", "Civil War", "Knightfall", "The Infinity Gauntlet", "The Dark Phoenix Saga"]
-                for name in names {
-                    let results = try await PanelPunkDiscovery.entities(.arcs, search: name, fresh: fresh)
-                    guard !Task.isCancelled else { return }
-                    if let entity = results.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }),
-                       !arcs.contains(where: { $0.id == entity.id }) { arcs.append(entity) }
-                }
+                arcs = try await PanelPunkDiscovery.featuredArcs(fresh: fresh)
             default:
-                let featured = try await PanelPunkDiscovery.spotlight(on: day, fresh: fresh)
+                let featured = try await PanelPunkDiscovery.spotlight(on: day, fresh: fresh) { entity, role, results in
+                    creator = entity
+                    creatorRole = role
+                    comics = Array(results.prefix(16))
+                }
                 creator = featured.entity
                 creatorRole = featured.role
                 comics = Array(featured.comics.prefix(16))
             }
+            try Task.checkCancellation()
             error = nil
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
-        loaded = !Task.isCancelled
+        if !Task.isCancelled { loaded = true }
     }
 }
 
 struct PanelPunkDirectoryView: View {
     let directory: PanelPunkDiscovery.Directory
     @State private var entities: [PanelPunkDiscovery.Entity] = []
+    @State private var entity: PanelPunkDiscovery.Entity?
     @State private var query = ""
     @State private var loading = true
     @State private var error: String?
@@ -290,53 +302,55 @@ struct PanelPunkDirectoryView: View {
     @State private var attempt = 0
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 12)], spacing: 12) {
-                ForEach(entities) { entity in
-                    NavigationLink {
-                        PanelPunkEntityComics(directory: directory, entity: entity)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if let raw = entity.image, let url = URL(string: raw) {
-                                CoverImage(url: url).frame(height: 100).clipped()
-                            }
-                            Text(entity.name).font(.subheadline.bold()).lineLimit(2)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain)
-                }
+        PanelPunkEntityComics(directory: directory, entity: entity, extraFilters: AnyView(directoryFilters))
+            .id(entity?.id)
+            .onChange(of: query) { _, _ in page = 1 }
+            .task(id: Request(query: query, page: page, attempt: attempt)) { await loadEntities() }
+    }
+
+    private var directoryFilters: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Search " + directory.rawValue.lowercased(), text: $query)
+                .textFieldStyle(.roundedBorder)
+            if !entities.isEmpty {
+                Picker(directory.rawValue, selection: Binding<Int?>(get: { entity?.id }, set: { id in
+                    entity = entities.first { $0.id == id }
+                })) {
+                    if let entity, !entities.contains(where: { $0.id == entity.id }) {
+                        Text(entity.name).tag(Optional(entity.id))
+                    }
+                    ForEach(entities) { entry in Text(entry.name).tag(Optional(entry.id)) }
+                }.pickerStyle(.menu)
             }
-            if loading { ProgressView().padding() }
-            if !loading, entities.isEmpty {
-                ContentUnavailableView("No results", systemImage: "magnifyingglass", description: Text(error ?? "Try another name."))
+            if loading { ProgressView() }
+            if !loading, entities.isEmpty, error == nil { Text("No names found").font(.caption) }
+            if let error {
+                Text(error).font(.caption)
+                Button("Retry") { attempt += 1 }
             }
-            if !loading, error != nil { Button("Retry") { attempt += 1 }.padding() }
-            if !loading, hasMore { Button("Load More") { page += 1 }.padding() }
+            if !loading, hasMore { Button("More names") { page += 1 } }
         }
-        .padding(.horizontal, YomiTokens.Layout.screenMargin)
-        .navigationTitle(directory.rawValue)
-        .searchable(text: $query)
-        .onChange(of: query) { _, _ in page = 1 }
-        .task(id: Request(query: query, page: page, attempt: attempt)) {
-            let currentPage = page
-            let term = query
-            if currentPage == 1 { entities = []; hasMore = false }
-            loading = true
-            defer { if !Task.isCancelled { loading = false } }
-            do {
-                if currentPage == 1 { try await Task.sleep(for: .milliseconds(300)) }
-                let results = try await PanelPunkDiscovery.entities(directory, search: term, page: currentPage)
-                try Task.checkCancellation()
-                var seen = Set(entities.map(\.id))
-                let next = results.filter { seen.insert($0.id).inserted }
-                entities += next
-                hasMore = !next.isEmpty
-                error = nil
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
+    }
+
+    private func loadEntities() async {
+        let currentPage = page
+        let term = query
+        loading = true
+        defer { if !Task.isCancelled { loading = false } }
+        do {
+            if currentPage == 1 { try await Task.sleep(for: .milliseconds(300)) }
+            let results = try await PanelPunkDiscovery.entities(directory, search: term, page: currentPage)
+            try Task.checkCancellation()
+            if currentPage == 1 { entities = [] }
+            var seen = Set(entities.map(\.id))
+            let next = results.filter { seen.insert($0.id).inserted }
+            entities += next
+            hasMore = !next.isEmpty
+            error = nil
+            // Choose an initial group. Subsequent searches let the user choose a different group.
+            if entity == nil { entity = next.first }
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
         }
     }
 
@@ -345,7 +359,8 @@ struct PanelPunkDirectoryView: View {
 
 struct PanelPunkEntityComics: View {
     let directory: PanelPunkDiscovery.Directory
-    let entity: PanelPunkDiscovery.Entity
+    let entity: PanelPunkDiscovery.Entity?
+    var extraFilters: AnyView? = nil
     @State private var comics: [PanelPunkExternalComic] = []
     @State private var page = 1
     @State private var loading = true
@@ -354,35 +369,12 @@ struct PanelPunkEntityComics: View {
     @State private var attempt = 0
 
     var body: some View {
-        ScrollView {
-            if let desc = entity.desc { PanelPunkSynopsis(desc).padding(.vertical) }
-            if directory == .arcs, !comics.isEmpty {
-                Text("Related series").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                let series = PanelPunkDiscovery.unique(comics.compactMap { issue -> PanelPunkExternalComic? in
-                    guard let id = issue.seriesID else { return nil }
-                    return PanelPunkExternalComic(id: id, title: issue.searchTitle, cover: issue.cover)
-                })
-                ForEach(series) { comic in
-                    NavigationLink(comic.title) { PanelPunkExternalDetail(comic: comic) }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Text("Issues").font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
-                Text("Comic Vine issue listings").font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], alignment: .leading, spacing: 16) {
-                ForEach(comics) { comic in PanelPunkDiscoveryPoster(comic: comic, width: 126) }
-            }
-            if loading { ProgressView().padding() }
-            if !loading, comics.isEmpty {
-                ContentUnavailableView("No comics available", systemImage: "books.vertical", description: error.map { Text($0) })
-            }
-            if !loading, error != nil { Button("Retry") { attempt += 1 }.padding() }
-            if !loading, hasMore { Button("Load More") { page += 1 }.padding() }
-        }
-        .padding(.horizontal, YomiTokens.Layout.screenMargin)
-        .navigationTitle(entity.name)
+        PanelPunkCollectionTitles(
+            name: entity?.name ?? directory.rawValue, titles: [], external: comics,
+            extraFilters: extraFilters, resultsHeader: AnyView(resultsHeader), resultsFooter: AnyView(resultsFooter)
+        )
         .task(id: "\(page):\(attempt)") {
+            guard let entity else { return }
             loading = true
             defer { if !Task.isCancelled { loading = false } }
             do {
@@ -391,10 +383,42 @@ struct PanelPunkEntityComics: View {
                 let merged = PanelPunkDiscovery.unique(comics + results)
                 hasMore = merged.count > comics.count
                 comics = merged
+                let covers = merged.compactMap(\.cover).prefix(3).map(\.absoluteString)
+                if !covers.isEmpty { UserDefaults.standard.set(covers, forKey: directory.coverCacheKey) }
                 error = nil
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
+        }
+    }
+
+    @ViewBuilder private var resultsHeader: some View {
+        if let desc = entity?.desc { PanelPunkSynopsis(desc).padding(.vertical) }
+        if directory == .arcs, !comics.isEmpty {
+            Text("Related series").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+            let series = PanelPunkDiscovery.unique(comics.compactMap { issue -> PanelPunkExternalComic? in
+                guard let id = issue.seriesID else { return nil }
+                return PanelPunkExternalComic(id: id, title: issue.searchTitle, cover: issue.cover)
+            })
+            ForEach(series) { comic in
+                NavigationLink(comic.title) { PanelPunkExternalDetail(comic: comic) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Text("Issues").font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+        }
+    }
+
+    @ViewBuilder private var resultsFooter: some View {
+        if entity == nil {
+            Text("Choose a name in Filters to see comics.").font(.footnote).foregroundStyle(.secondary)
+        } else if loading {
+            ProgressView().padding()
+        } else {
+            if comics.isEmpty {
+                ContentUnavailableView("No comics available", systemImage: "books.vertical", description: error.map { Text($0) })
+            }
+            if error != nil { Button("Retry") { attempt += 1 }.padding() }
+            if hasMore { Button("Load More") { page += 1 }.padding() }
         }
     }
 }
@@ -472,17 +496,9 @@ struct PanelPunkDirectoryTile: View {
                                        startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        .task(id: directory) {
-            guard covers.isEmpty, let entity = try? await PanelPunkDiscovery.entities(directory).first,
-                  let comics = try? await PanelPunkDiscovery.bibliography(directory, entity: entity) else { return }
-            for comic in comics.prefix(3) {
-                if Task.isCancelled { return }
-                if let url = comic.cover {
-                    covers.append(url)
-                } else if let detail = try? await PanelPunkDiscovery.detail(comic), let url = detail.cover {
-                    covers.append(url)
-                }
-            }
+        .onAppear {
+            covers = (UserDefaults.standard.stringArray(forKey: directory.coverCacheKey) ?? [])
+                .compactMap(URL.init(string:))
         }
     }
 }
