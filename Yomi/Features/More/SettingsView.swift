@@ -1524,10 +1524,23 @@ struct PanelPunkOutlineNumber: View {
     }
     static func importLogo(_ image: UIImage) throws -> String {
         let name = UUID().uuidString
-        guard let data = image.pngData() else { throw URLError(.cannotDecodeContentData) }
+        // Normalize the extracted bitmap into a standard transparent UIKit image
+        // before encoding; preserve its original colors and alpha channel.
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.scale = 1
+        format.preferredRange = .standard
+        let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        guard size.width > 0, size.height > 0 else { throw URLError(.cannotDecodeContentData) }
+        let normalized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let data = normalized.pngData(), let decoded = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
         try FileManager.default.createDirectory(at: importedDirectory, withIntermediateDirectories: true)
         try data.write(to: importedDirectory.appendingPathComponent(name + ".png"), options: .atomic)
-        return "local-logo:" + name
+        let key = "local-logo:" + name
+        logoMemory.setObject(decoded, forKey: key as NSString)
+        return key
     }
     static func qualified(_ name: String, year: String?) -> String {
         guard let year, Int(year) != nil, titleParts(name).1 == nil else { return name }
@@ -1694,7 +1707,7 @@ struct PanelPunkLogoTitle<Fallback: View>: View {
     var body: some View {
         Group {
             if enabled, loadedName == name, let image {
-                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: height).accessibilityLabel(name)
+                Image(uiImage: image).renderingMode(.original).resizable().scaledToFit().frame(maxHeight: height).accessibilityLabel(name)
             } else { fallback() }
         }.task(id: "\(name):\(variant):\(enabled):\(comicID ?? ""):\(year ?? ""):\(revision)") {
             image = nil
