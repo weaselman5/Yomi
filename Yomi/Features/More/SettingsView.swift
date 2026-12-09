@@ -1474,8 +1474,29 @@ struct PanelPunkOutlineNumber: View {
 
 
 @MainActor enum PanelPunkLogoComics {
-    static var cached: [String: String] = UserDefaults.standard.dictionary(forKey: "ppLogoURLs.v2") as? [String: String] ?? [:]
+    static var cached: [String: String] = UserDefaults.standard.dictionary(forKey: "ppLogoURLs.v3") as? [String: String] ?? [:]
+    static var overrides: [String: String] = UserDefaults.standard.dictionary(forKey: "ppLogoOverrides") as? [String: String] ?? [:]
+    static var candidateURLs: [String: [String: String]] = [:]
     static var misses: [String: Date] = [:]
+    static func titleParts(_ value: String) -> (String, Int?) {
+        let pattern = #"\s*\((\d{4})(?:\s*[-–]\s*\d{0,4})?\)"#
+        let regex = try? NSRegularExpression(pattern: pattern)
+        let range = NSRange(value.startIndex..., in: value)
+        let year = regex?.firstMatch(in: value, range: range).flatMap { Range($0.range(at: 1), in: value) }.flatMap { Int(value[$0]) }
+        let clean = regex?.stringByReplacingMatches(in: value, range: range, withTemplate: "") ?? value
+        return (PanelPunkMetron.normalized(clean), year)
+    }
+    static func score(_ filename: String, name: String) -> Int? {
+        let stem = (String(filename.dropFirst(5)) as NSString).deletingPathExtension
+        let (base, year) = titleParts(name)
+        let (file, fileYear) = titleParts(stem)
+        guard !base.isEmpty else { return nil }
+        if let year, let fileYear, year != fileYear { return nil }
+        let explicit = [base + "logo", "logo" + base, base + "logowide", "logo" + base + "wide"]
+        let numbered = (1...9).contains { file == "logo" + base + String($0) || file == base + "logo" + String($0) }
+        guard file == base || explicit.contains(file) || numbered else { return nil }
+        return (explicit.contains(file) ? 30 : numbered ? 25 : 10) + (year != nil && year == fileYear ? 100 : 0)
+    }
     static var busy = false
     static var diagnostics: [String: String] = [:]
     static var filenames: [String: [String]] = [:]
@@ -1486,6 +1507,7 @@ struct PanelPunkOutlineNumber: View {
         let key = variant == "default" ? baseKey : baseKey + ":" + variant
         guard !key.isEmpty else { return nil }
         attempts.insert(key)
+        if !force, let url = overrides[baseKey], let image = await PanelPunkArtwork.image(url) { return image }
         if force { misses.removeValue(forKey: key); cached.removeValue(forKey: key) }
         diagnostics[key] = "Searching file namespace…"
         if let url = cached[key] { if let image = await PanelPunkArtwork.image(url) { diagnostics[key] = "Cached logo: " + url; return image }; cached.removeValue(forKey: key) }
@@ -1502,7 +1524,7 @@ struct PanelPunkOutlineNumber: View {
             components.queryItems = [
                 .init(name: "action", value: "query"), .init(name: "generator", value: "search"),
                 .init(name: "gsrsearch", value: name + " logo"), .init(name: "gsrnamespace", value: "6"),
-                .init(name: "gsrlimit", value: "20"), .init(name: "prop", value: "imageinfo"),
+                .init(name: "gsrlimit", value: "50"), .init(name: "prop", value: "imageinfo"),
                 .init(name: "iiprop", value: "url"), .init(name: "iiurlwidth", value: "800"),
                 .init(name: "format", value: "json")
             ]
@@ -1520,25 +1542,23 @@ struct PanelPunkOutlineNumber: View {
             if let error = result.error { diagnostics[key] = error.code + ": " + error.info; failures.insert(key); return nil }
             let pages = result.query?.pages ?? [:]
             filenames[key] = pages.values.map(\.title).sorted()
-            let matches = pages.values.filter { page in
-                let filename = String(page.title.dropFirst(5))
-                let stem = (filename as NSString).deletingPathExtension
-                let normalized = PanelPunkMetron.normalized(stem)
-                return normalized == baseKey + "logo" || normalized == baseKey || (variant != "default" && [baseKey + "logo" + variant, baseKey + variant + "logo", baseKey + variant].contains(normalized))
-            }
-            let preferred = matches.filter { page in
-                let stem = (String(page.title.dropFirst(5)) as NSString).deletingPathExtension
-                let normalized = PanelPunkMetron.normalized(stem)
-                return variant != "default" && [baseKey + "logo" + variant, baseKey + variant + "logo", baseKey + variant].contains(normalized)
-            }
-            let chosen = preferred.isEmpty ? matches : preferred
-            guard chosen.count == 1, let info = chosen.first?.imageinfo?.first else { diagnostics[key] = "\(pages.count) files returned; \(matches.count) exact matches"; misses[key] = Date(); return nil }
+            candidateURLs[key] = Dictionary(pages.values.compactMap { page -> (String, String)? in
+                guard let info = page.imageinfo?.first else { return nil }
+                return (page.title, info.thumburl ?? info.url)
+            }, uniquingKeysWith: { first, _ in first })
+            let ranked = pages.values.compactMap { page -> (Page, Int)? in
+                guard let score = score(page.title, name: name) else { return nil }
+                return (page, score)
+            }.sorted { $0.1 == $1.1 ? $0.0.title < $1.0.title : $0.1 > $1.1 }
+            guard let best = ranked.first else { diagnostics[key] = "\(pages.count) files returned; no title matches"; misses[key] = Date(); return nil }
+            let chosen = ranked.filter { $0.1 == best.1 }.map { $0.0 }
+            guard chosen.count == 1, let info = chosen.first?.imageinfo?.first else { diagnostics[key] = "Multiple equally ranked logos; select a file manually"; misses[key] = Date(); return nil }
             let value = info.thumburl ?? info.url
             guard value.hasPrefix("https://"), let image = await PanelPunkArtwork.image(value) else { diagnostics[key] = "Matched filename, but image download or decode failed"; failures.insert(key); return nil }
             diagnostics[key] = "Matched and decoded: " + (chosen.first?.title ?? name) + "\nProvider: Logo Comics Wiki\nURL: " + value
             failures.remove(key)
             cached[key] = value
-            UserDefaults.standard.set(cached, forKey: "ppLogoURLs.v2")
+            UserDefaults.standard.set(cached, forKey: "ppLogoURLs.v3")
             return image
         } catch { diagnostics[key] = error.localizedDescription; failures.insert(key); return nil }
     }
@@ -1598,10 +1618,15 @@ struct PanelPunkLogoSettings: View {
     @State private var preview: UIImage?
     @State private var report = ""
     @State private var returnedFiles: [String] = []
+    @State private var testedName = ""
+    @State private var selectedURL: String?
+    @State private var selectedFile = ""
     @State private var status = "Connection not tested"
     @State private var testing = false
     private func runLogoTest(_ name: String) {
         testing = true
+        testedName = name
+        selectedURL = nil
         preview = nil
         returnedFiles = []
         report = "Testing " + name + "…"
@@ -1631,7 +1656,7 @@ struct PanelPunkLogoSettings: View {
                 Toggle("Title logos", isOn: $titleLogos)
                 Toggle("Publisher logos", isOn: $publisherLogos)
                 Text("\(PanelPunkLogoComics.cached.count) cached logo matches").font(.caption)
-                Text("Tests use the same wide logo lookup as Home, detail pages and Roulette. Exact filename matches only; ambiguous matches use text.").font(.caption).foregroundStyle(.secondary)
+                Text("Tests use the same wide logo lookup as Home, detail pages and Roulette. Title and year-aware matching; ambiguous matches use text or a manual selection.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Publisher tests") {
                 ForEach(["Marvel", "DC Comics", "Image Comics"], id: \.self) { name in
@@ -1649,7 +1674,34 @@ struct PanelPunkLogoSettings: View {
                 Text("Searched: \(PanelPunkLogoComics.attempts.count) · Cached: \(PanelPunkLogoComics.cached.count) · Unmatched: \(PanelPunkLogoComics.misses.count) · Errors: \(PanelPunkLogoComics.failures.count)")
                 if !report.isEmpty { Text(report).textSelection(.enabled) }
                 if let preview { Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 160) }
-                ForEach(returnedFiles, id: \.self) { file in Text(file).font(.caption).textSelection(.enabled) }
+                if let url = selectedURL, preview != nil {
+                    Button("Use This Logo") {
+                        PanelPunkLogoComics.overrides[PanelPunkMetron.normalized(testedName)] = url
+                        UserDefaults.standard.set(PanelPunkLogoComics.overrides, forKey: "ppLogoOverrides")
+                        report = "Saved override: " + selectedFile
+                    }
+                }
+                if !testedName.isEmpty {
+                    Button("Clear Manual Override") {
+                        PanelPunkLogoComics.overrides.removeValue(forKey: PanelPunkMetron.normalized(testedName))
+                        UserDefaults.standard.set(PanelPunkLogoComics.overrides, forKey: "ppLogoOverrides")
+                        runLogoTest(testedName)
+                    }.disabled(testing)
+                }
+                ForEach(returnedFiles, id: \.self) { file in
+                    Button {
+                        guard let url = PanelPunkLogoComics.candidateURLs[PanelPunkMetron.normalized(testedName) + ":wide"]?[file] else { return }
+                        testing = true
+                        selectedURL = nil
+                        preview = nil
+                        Task {
+                            defer { testing = false }
+                            preview = await PanelPunkArtwork.image(url)
+                            if preview != nil { selectedURL = url; selectedFile = file }
+                            report = file
+                        }
+                    } label: { Text(file).font(.caption) }.disabled(testing)
+                }
             }
         }.navigationTitle("Logo Comics")
     }
