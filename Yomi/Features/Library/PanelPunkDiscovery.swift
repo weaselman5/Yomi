@@ -24,6 +24,7 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var screenAdaptations: [PanelPunkScreenAdaptation]? = nil
     var eisnerAwards: [PanelPunkEisnerAward]? = nil
     var pullbox: PanelPunkPullboxInfo? = nil
+    var averageRating: Double? = nil
 
     var publicationLabel: String? {
         guard let year else { return nil }
@@ -79,24 +80,49 @@ enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
 }
 
 @MainActor enum PanelPunkDiscovery {
-    static func rankedPopular(_ ranking: PanelPunkPopularRanking = .issues, fresh: Bool = false) async throws -> [PanelPunkExternalComic] {
-        let key = "panelpunk.popular.feed." + ranking.rawValue
-        guard let address = UserDefaults.standard.string(forKey: key),
-              let url = URL(string: address), url.scheme == "https" else {
-            throw NSError(domain: "Popular", code: 1, userInfo: [NSLocalizedDescriptionKey: "No authorized ranking feed configured for " + ranking.rawValue + "."])
-        }
-        return try await cached("popular:rank:v1:" + ranking.rawValue + ":" + address, fresh: fresh) {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                throw NSError(domain: "Popular", code: 2, userInfo: [NSLocalizedDescriptionKey: "Ranking feed request failed."])
-            }
-            let rows = try JSONDecoder().decode([PanelPunkExternalComic].self, from: data)
+    static func rankedPopular(_ ranking: PanelPunkPopularRanking = .issues, fresh: Bool = false, expanded: Bool = false) async throws -> [PanelPunkExternalComic] {
+        switch ranking {
+        case .rated: return try await topRated(fresh: fresh, expanded: expanded)
+        case .issues: return try await xoxoPopular(fresh: fresh, expanded: expanded)
+        case .series:
+            let issues = try await xoxoPopular(fresh: fresh, expanded: expanded)
             var seen = Set<String>()
-            return rows.filter { comic in
-                if ranking == .issues && (comic.issue?.isEmpty != false) { return false }
-                let identity = PanelPunkMetron.normalized(comic.searchTitle) + ":" + String(comic.year ?? 0) + ":" + (comic.issue ?? "")
-                return seen.insert(identity).inserted
+            return issues.compactMap { item in
+                let key = PanelPunkMetron.normalized(item.searchTitle) + ":" + String(item.year ?? 0)
+                guard seen.insert(key).inserted else { return nil }
+                var series = item
+                series.issue = nil
+                return series
             }
+        default:
+            throw NSError(domain: "Popular", code: 1, userInfo: [NSLocalizedDescriptionKey: "This ranking provider is not connected yet."])
+        }
+    }
+
+    static func topRated(fresh: Bool = false, expanded: Bool = false) async throws -> [PanelPunkExternalComic] {
+        guard !SafeMode.filter.isOn else { throw Failure.missingRelationship }
+        guard !PanelPunkProviderSecrets.read("verse").isEmpty else {
+            throw NSError(domain: "VerseDB", code: 401, userInfo: [NSLocalizedDescriptionKey: "Connect VerseDB in Metadata Providers."])
+        }
+        return try await cached("popular:verse-rated:v1:\(expanded ? 4 : 1)", fresh: fresh) {
+            var results: [PanelPunkExternalComic] = []
+            for page in 1...(expanded ? 4 : 1) {
+                let response: PanelPunkVerse.Envelope<[PanelPunkVersePopularityTest.Record]> = try await PanelPunkVerse.envelope("series", query: [
+                    .init(name: "medium", value: "comic"), .init(name: "languages", value: "en"),
+                    .init(name: "hide_unreleased", value: "true"), .init(name: "sort", value: "average_rating"),
+                    .init(name: "direction", value: "desc"), .init(name: "limit", value: "50"),
+                    .init(name: "page", value: String(page))
+                ], fresh: true)
+                results += response.data.compactMap { record in
+                    guard let title = record.name, let rating = record.average_rating, rating.isFinite, rating > 0 else { return nil }
+                    var comic = PanelPunkExternalComic(id: "verse:series:\(record.id)", title: title, year: record.start_year, cover: record.cover, publisher: record.publisher_name)
+                    comic.averageRating = rating
+                    return comic
+                }
+                if response.data.isEmpty || (response.meta?.last_page ?? 4) <= page { break }
+            }
+            guard !results.isEmpty else { throw Failure.missingRelationship }
+            return unique(results)
         }
     }
 
@@ -825,6 +851,46 @@ extension PanelPunkDiscovery {
         }
     }
 
+    private static func xoxoSource(_ id: String) -> Bool {
+        (SourceStatus.sourceName(id) + " " + id).lowercased().filter { $0.isLetter || $0.isNumber }.contains("xoxo")
+    }
+
+    private static func xoxoPopular(fresh: Bool, expanded: Bool) async throws -> [PanelPunkExternalComic] {
+        let sources = await enabledSources()
+        let xoxo = sources.filter { xoxoSource($0.id) }
+        if let source = xoxo.first {
+            do {
+                return try await cached("popular:xoxo:v1:\(expanded ? 3 : 1):\(source.id)", fresh: fresh) {
+                    var rows: [PanelPunkExternalComic] = []
+                    var seen = Set<String>()
+                    for page in 1...(expanded ? 3 : 1) {
+                        let items = try await sourcePage(source, query: nil, page: page)
+                        if items.isEmpty { break }
+                        for manga in items where seen.insert(manga.id).inserted {
+                            let match = ComicMigrationMatch(manga.title)
+                            let title = match.title
+                            let pattern = #"(?i)^(.+?)\s+#\s*([0-9]+(?:\.[0-9]+)?[A-Z]?)\s*$"#
+                            if let regex = try? NSRegularExpression(pattern: pattern),
+                               let result = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+                               let series = Range(result.range(at: 1), in: title),
+                               let issue = Range(result.range(at: 2), in: title) {
+                                let name = String(title[series])
+                                rows.append(PanelPunkExternalComic(id: "xoxo:issue:\(manga.id)", title: name, seriesTitle: name, year: match.year.flatMap(Int.init), issue: String(title[issue]), cover: manga.coverURL, summary: manga.summary))
+                            } else {
+                                rows.append(PanelPunkExternalComic(id: "xoxo:series:\(manga.id)", title: title, year: match.year.flatMap(Int.init), cover: manga.coverURL, summary: manga.summary))
+                            }
+                        }
+                    }
+                    guard !rows.isEmpty else { throw Failure.missingRelationship }
+                    let issues = rows.filter { $0.issue != nil }
+                    return issues.isEmpty ? rows : issues
+                }
+            } catch { try Task.checkCancellation() }
+        }
+        // Keep the previous working catalog when XOXO is unavailable.
+        return try await popular(fresh: fresh, expanded: expanded)
+    }
+
     // Prefer Batcave without forcing a migration or bypassing disabled/safety settings.
     private static func preferredReadingSource(_ id: String) -> Bool {
         let label = SourceStatus.sourceName(id) + " " + id
@@ -857,7 +923,7 @@ extension PanelPunkDiscovery {
     static func sourceMatches(_ comic: PanelPunkExternalComic, onlySourceID: String? = nil,
                               verification: (ReadingVerification) -> Void = { _ in },
                               update: ([Manga]) -> Void = { _ in }) async throws -> [Manga] {
-        let enabled = await enabledSources().filter { onlySourceID == nil || $0.id == onlySourceID }
+        let enabled = await enabledSources().filter { (onlySourceID == nil || $0.id == onlySourceID) && (!comic.id.hasPrefix("xoxo:") || !xoxoSource($0.id)) }
         let sources = enabled.filter { preferredReadingSource($0.id) } + enabled.filter { !preferredReadingSource($0.id) }
         try Task.checkCancellation()
         guard !sources.isEmpty else { throw Failure.noSources }

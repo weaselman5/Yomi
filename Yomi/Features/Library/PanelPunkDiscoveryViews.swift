@@ -363,6 +363,7 @@ struct PanelPunkDiscoveryPoster: View {
     @AppStorage("ppReleaseRatingOverlay") private var showRating = false
 
     private var metadata: String? {
+        if let rating = comic.averageRating { return "★ " + rating.formatted(.number.precision(.fractionLength(1))) }
         if let date = comic.date { return date }
         if let award = comic.eisnerAwards?.first { return award.caption }
         if let adaptation = comic.screenAdaptations?.first { return adaptation.caption }
@@ -374,7 +375,7 @@ struct PanelPunkDiscoveryPoster: View {
             if comic.id.hasPrefix("library:"), let manga = comic.sources.first {
                 MangaDetailView(manga: manga)
             } else {
-                PanelPunkExternalDetail(comic: comic)
+                PanelPunkExternalDetail(comic: comic, showReadingSources: comic.id.hasPrefix("xoxo:"))
             }
         } label: {
             VStack(alignment: .leading, spacing: 5) {
@@ -460,6 +461,7 @@ struct PanelPunkExternalShelf: View {
         switch title {
         case "New Releases": "calendar"
         case "Popular": "chart.bar"
+        case "Top Rated": "star.fill"
         case "Essentials": "star"
         case "Story Arcs": "point.3.connected.trianglepath.dotted"
         default: "person.crop.circle"
@@ -468,8 +470,8 @@ struct PanelPunkExternalShelf: View {
 
     var body: some View {
         PanelPunkShelf {
-            if title == "Popular" {
-                NavigationLink { PanelPunkPopularCatalog(seed: comics) } label: {
+            if title == "Popular" || title == "Top Rated" {
+                NavigationLink { PanelPunkPopularCatalog(seed: comics, topRated: title == "Top Rated") } label: {
                     PanelPunkVerticalShelfLabel(title: title, icon: icon, height: width * 1.5)
                 }.buttonStyle(.plain)
             } else if title == "New Releases", !comics.isEmpty {
@@ -492,7 +494,7 @@ struct PanelPunkExternalShelf: View {
                 ForEach(arcs) { entity in
                     entityTile(entity, directory: .arcs, subtitle: "Story arc")
                 }
-                ForEach(title == "Popular" ? Array(comics.prefix(30)) : (title == "New Releases" ? Array(comics.prefix(40)) : comics)) { comic in
+                ForEach((title == "Popular" || title == "Top Rated") ? Array(comics.prefix(30)) : (title == "New Releases" ? Array(comics.prefix(40)) : comics)) { comic in
                     PanelPunkDiscoveryPoster(comic: comic, width: width)
                 }
                 if title == "New Releases", !comics.isEmpty {
@@ -534,7 +536,7 @@ struct PanelPunkExternalShelf: View {
             if !Task.isCancelled && !loaded { canRetry = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            if title == "Today's Creator" || title == "New Releases" || title == "Popular" { day = Calendar.current.startOfDay(for: Date()) }
+            if title == "Today's Creator" || title == "New Releases" || title == "Popular" || title == "Top Rated" { day = Calendar.current.startOfDay(for: Date()) }
         }
     }
 
@@ -577,6 +579,8 @@ struct PanelPunkExternalShelf: View {
                 }
             case "Popular":
                 comics = try await PanelPunkDiscovery.rankedPopular(.issues, fresh: fresh)
+            case "Top Rated":
+                comics = try await PanelPunkDiscovery.topRated(fresh: fresh)
             case "Essentials":
                 comics = PanelPunkDiscovery.essentials
             case "Story Arcs":
@@ -973,23 +977,29 @@ struct PanelPunkPopularCatalog: View {
     @State private var ranking: PanelPunkPopularRanking = .issues
     @State private var publisher = ""
     @State private var year = ""
-    @State private var feedURL = ""
+    let topRated: Bool
+    @State private var minimumRating = 0.0
     @State private var loading = false
     @State private var error: String?
     @State private var attempt = 0
 
-    init(seed: [PanelPunkExternalComic]) { _comics = State(initialValue: seed.filter { $0.issue?.isEmpty == false }) }
+    init(seed: [PanelPunkExternalComic], topRated: Bool = false) {
+        self.topRated = topRated
+        _comics = State(initialValue: seed)
+        _ranking = State(initialValue: topRated ? .rated : .issues)
+    }
 
     var body: some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let results = comics.filter { comic in
             (term.isEmpty || comic.displayTitle.localizedCaseInsensitiveContains(term)) &&
             (publisher.isEmpty || comic.publisher == publisher) &&
-            (year.isEmpty || comic.year.map(String.init) == year)
+            (year.isEmpty || comic.year.map(String.init) == year) &&
+            (minimumRating == 0 || (comic.averageRating ?? 0) >= minimumRating)
         }
-        PanelPunkEditorialCatalog(title: "Popular", icon: "chart.bar", comics: results, sidebar: true) {
+        PanelPunkEditorialCatalog(title: topRated ? "Top Rated" : "Popular", icon: topRated ? "star.fill" : "chart.bar", comics: results, sidebar: true) {
             TextField("Search Popular", text: $query).textFieldStyle(.roundedBorder)
-            ForEach(PanelPunkPopularRanking.allCases) { category in
+            ForEach(topRated ? [.rated] : [.issues, .series, .rated], id: \.self) { category in
                 Button { ranking = category } label: {
                     Text(category.rawValue).frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.borderedProminent).tint(ranking == category ? .red : .gray)
@@ -1002,10 +1012,15 @@ struct PanelPunkPopularCatalog: View {
                 Text("All Years").tag("")
                 ForEach(Array(Set(comics.compactMap(\.year))).sorted(by: >), id: \.self) { Text(String($0)).tag(String($0)) }
             }
-            TextField("Authorized HTTPS feed URL", text: $feedURL).textFieldStyle(.roundedBorder)
-            Button("Save feed") {
-                UserDefaults.standard.set(feedURL, forKey: "panelpunk.popular.feed." + ranking.rawValue)
-                attempt += 1
+            if ranking == .rated {
+                Picker("Minimum rating", selection: $minimumRating) {
+                    Text("Any rating").tag(0.0)
+                    Text("4+").tag(4.0)
+                    Text("4.5+").tag(4.5)
+                }
+                Text("Average ratings; review counts unavailable.").font(.caption).foregroundStyle(.secondary)
+            } else if ranking == .issues && comics.contains(where: { $0.issue == nil }) {
+                Text("Showing popular series until issue-level rankings are available.").font(.caption).foregroundStyle(.secondary)
             }
             Button("Refresh catalog") { attempt += 1 }.disabled(loading)
         } footer: {
@@ -1014,12 +1029,12 @@ struct PanelPunkPopularCatalog: View {
             if results.isEmpty && !loading && error == nil { ContentUnavailableView.search(text: term) }
         }
         .task(id: ranking.rawValue + ":" + String(attempt)) {
-            feedURL = UserDefaults.standard.string(forKey: "panelpunk.popular.feed." + ranking.rawValue) ?? ""
-            publisher = ""; year = ""; comics = []
+            publisher = ""; year = ""; minimumRating = 0
+            if attempt == 0 && ranking != (topRated ? .rated : .issues) { comics = [] }
             loading = true
             defer { if !Task.isCancelled { loading = false } }
             do {
-                let items = try await PanelPunkDiscovery.rankedPopular(ranking, fresh: attempt > 0)
+                let items = try await PanelPunkDiscovery.rankedPopular(ranking, fresh: attempt > 0, expanded: true)
                 try Task.checkCancellation()
                 comics = items
                 error = nil

@@ -103,7 +103,7 @@ struct LibraryView: View {
         let dates = viewModel.libraryAddedDates.count
         let unread = viewModel.unreadCounts.values.reduce(0, +)
         let categories = favorites.map(\.id).joined(separator: ",")
-        return ids + "|\(dates)|\(unread)|" + categories
+        return ids + "|\(dates)|\(unread)|" + categories + "|" + hiddenRecent
     }
     private func refreshSpotlight() {
         let pool = shownManga.filter { PanelPunkArtwork.seriesCover($0) != nil || $0.coverURL != nil }
@@ -113,7 +113,8 @@ struct LibraryView: View {
         }
         let daily = pool.sorted { rank($0) < rank($1) }
         let resume = pool.filter { $0.lastReadAt != nil && $0.readingStatus != .completed && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }.sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
-        let recent = pool.filter { viewModel.libraryAddedDates[$0.id] != nil }.sorted { (viewModel.libraryAddedDates[$0.id] ?? 0) > (viewModel.libraryAddedDates[$1.id] ?? 0) }
+        let hidden = Set(hiddenRecent.split(separator: ",").map(String.init))
+        let recent = pool.filter { viewModel.libraryAddedDates[$0.id] != nil && !hidden.contains(Data($0.id.utf8).base64EncodedString()) }.sorted { (viewModel.libraryAddedDates[$0.id] ?? 0) > (viewModel.libraryAddedDates[$1.id] ?? 0) }
         let favoriteIDs = Set(favorites.map(\.id))
         let favorites = daily.filter { favoriteIDs.contains($0.id) }
         let unread = daily.filter { $0.lastReadAt == nil && $0.readingStatus != .completed && $0.readingStatus != .reading && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }
@@ -130,7 +131,11 @@ struct LibraryView: View {
         for item in daily where labels[item.id] == nil && picked.count < 60 {
             picked.append(item); labels[item.id] = "DAILY PICK"
         }
-        if featured.map(\.id) != picked.map(\.id) { featured = picked; spotlightIndex = 0 }
+        if featured.map(\.id) != picked.map(\.id) {
+            let current = featured.indices.contains(spotlightIndex) ? featured[spotlightIndex].id : nil
+            featured = picked
+            spotlightIndex = picked.firstIndex { $0.id == current } ?? min(spotlightIndex, max(0, picked.count - 1))
+        }
         spotlightLabels = labels
     }
     private var collectionMembership: [String: Set<String>] {
@@ -2611,9 +2616,7 @@ private struct PanelPunkRoulette: View {
         return VStack(spacing: 12) {
             CoverImage(url: metadata?.cover ?? PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL)
                 .frame(width: 120, height: 180).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
-            PanelPunkLogoTitle(name: title, height: 65, variant: "wide") {
-                Text(title).font(.title2.bold()).multilineTextAlignment(.center)
-            }
+            Text(title).font(.title2.bold()).multilineTextAlignment(.center)
             if let publisher {
                 PanelPunkLogoTitle(name: publisher, publisher: true, height: 36, variant: "wide") {
                     Text(publisher).font(.subheadline.bold())
@@ -2711,9 +2714,6 @@ private struct PanelPunkRoulette: View {
             _ = try? await KingfisherManager.shared.retrieveImage(with: url)
         }
         guard !Task.isCancelled else { return }
-        if UserDefaults.standard.object(forKey: "ppTitleLogos") as? Bool ?? true {
-            _ = await PanelPunkLogoComics.logo(PanelPunkMetron.displayTitle(winner), variant: "wide")
-        }
         if UserDefaults.standard.object(forKey: "ppPublisherLogos") as? Bool ?? true,
            let publisher = PanelPunkMetron.publishers(winner).first {
             _ = await PanelPunkLogoComics.logo(publisher, variant: "wide")
