@@ -2529,7 +2529,7 @@ nonisolated struct ChapterListPrefs: Codable, Equatable {
 private final class PanelPunkIssueCoverLoader {
     static let shared = PanelPunkIssueCoverLoader()
     private var fetching = false
-    private var failed = Set<String>()
+    private var failed = [String: Date]()
 
     func firstPage(chapter: Chapter, manga: Manga, bridge: JSBridge?) async -> String? {
         // This path only reads existing local files and cached page lists.
@@ -2550,7 +2550,7 @@ private final class PanelPunkIssueCoverLoader {
         while fetching {
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return nil }
         }
-        guard !Task.isCancelled, !failed.contains(key.digest) else { return nil }
+        guard !Task.isCancelled, (failed[key.digest].map { Date().timeIntervalSince($0) > 30 } ?? true) else { return nil }
         if let cached = await Task.detached(priority: .utility, operation: { PageListCache.pages(for: key) }).value {
             return PageNames.scoped(cached, to: key).first
         }
@@ -2566,7 +2566,7 @@ private final class PanelPunkIssueCoverLoader {
         } else if let bridge {
             pages = await Task.detached(priority: .utility) { bridge.getPageList(chapterPath: chapter.path) }.value
         } else { return nil }
-        guard !pages.isEmpty else { failed.insert(key.digest); return nil }
+        guard !pages.isEmpty else { if !Task.isCancelled { failed[key.digest] = Date() }; return nil }
         await Task.detached(priority: .utility) { PageListCache.store(pages, for: key) }.value
         return PageNames.scoped(pages, to: key).first
     }
@@ -2609,24 +2609,29 @@ private struct PanelPunkIssueCover: View {
                 metadataImage = image
                 return
             }
-            let result = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
-            guard !Task.isCancelled else { return }
-            page = result
-            // Show already-cached reading artwork while metadata artwork loads.
-            // Do not download the same failed URL twice in one card task.
-            for attempt in 0..<3 {
-                guard !Task.isCancelled else { return }
-                let artworkURL: String?
-                if let cached = PanelPunkArtwork.cachedURL(manga, chapter) { artworkURL = cached }
-                else { artworkURL = await PanelPunkArtwork.cover(manga, chapter: chapter) }
-                if let artworkURL, let image = await PanelPunkArtwork.image(artworkURL), !Task.isCancelled {
-                    metadataImage = image
-                    return
+            // Metadata artwork and reader-page fallback must not block each other.
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { @MainActor in
+                    for attempt in 0..<3 {
+                        guard !Task.isCancelled else { return }
+                        let artworkURL: String?
+                        if let cached = PanelPunkArtwork.cachedURL(manga, chapter) { artworkURL = cached }
+                        else { artworkURL = await PanelPunkArtwork.cover(manga, chapter: chapter) }
+                        if let artworkURL, let image = await PanelPunkArtwork.image(artworkURL), !Task.isCancelled {
+                            metadataImage = image
+                            return
+                        }
+                        if attempt < 2 {
+                            do { try await Task.sleep(for: .seconds(2 + attempt * 3)) } catch { return }
+                        }
+                    }
                 }
-                if attempt < 2 {
-                    do { try await Task.sleep(for: .seconds(2 + attempt * 3)) } catch { return }
-                    page = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
+                group.addTask { @MainActor in
+                    let result = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
+                    guard !Task.isCancelled else { return }
+                    page = result
                 }
+                await group.waitForAll()
             }
         }
     }
