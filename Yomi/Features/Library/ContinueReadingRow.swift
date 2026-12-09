@@ -374,7 +374,7 @@ private struct ContinueShelfLabel: View {
                 .clipShape(Circle())
                 Circle().strokeBorder(Color.red, lineWidth: 3)
                 Circle().trim(from: 0, to: min(max(progress, 0), 1))
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .stroke(cream, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .padding(2)
                 if isLoading {
