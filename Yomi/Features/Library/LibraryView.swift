@@ -2753,7 +2753,7 @@ struct PanelPunkHubCircle<Artwork: View>: View {
                     .clipShape(Circle())
             }
             .frame(width: diameter, height: diameter)
-            .overlay { Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1.5) }
+            .overlay { Circle().strokeBorder(Color.red, lineWidth: 3) }
             Text(name)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(canvas.textPrimary)
