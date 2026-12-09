@@ -989,44 +989,33 @@ struct PanelPunkPopularCatalog: View {
         _ranking = State(initialValue: topRated ? .rated : .issues)
     }
 
-    var body: some View {
+    private var filteredComics: [PanelPunkExternalComic] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = comics.filter { comic in
-            (term.isEmpty || comic.displayTitle.localizedCaseInsensitiveContains(term)) &&
-            (publisher.isEmpty || comic.publisher == publisher) &&
-            (year.isEmpty || comic.year.map(String.init) == year) &&
-            (minimumRating == 0 || (comic.averageRating ?? 0) >= minimumRating)
+        return comics.filter { comic in
+            if !term.isEmpty && !comic.displayTitle.localizedCaseInsensitiveContains(term) { return false }
+            if !publisher.isEmpty && comic.publisher != publisher { return false }
+            if !year.isEmpty && comic.year.map(String.init) != year { return false }
+            if minimumRating > 0 && (comic.averageRating ?? 0) < minimumRating { return false }
+            return true
         }
-        PanelPunkEditorialCatalog(title: topRated ? "Top Rated" : "Popular", icon: topRated ? "star.fill" : "chart.bar", comics: results, sidebar: true) {
-            TextField("Search Popular", text: $query).textFieldStyle(.roundedBorder)
-            ForEach(topRated ? [.rated] : [.issues, .series, .rated], id: \.self) { category in
-                Button { ranking = category } label: {
-                    Text(category.rawValue).frame(maxWidth: .infinity, alignment: .leading)
-                }.buttonStyle(.borderedProminent).tint(ranking == category ? .red : .gray)
-            }
-            Picker("Publisher", selection: $publisher) {
-                Text("All Publishers").tag("")
-                ForEach(Array(Set(comics.compactMap(\.publisher))).sorted(), id: \.self) { Text($0).tag($0) }
-            }
-            Picker("Release year", selection: $year) {
-                Text("All Years").tag("")
-                ForEach(Array(Set(comics.compactMap(\.year))).sorted(by: >), id: \.self) { Text(String($0)).tag(String($0)) }
-            }
-            if ranking == .rated {
-                Picker("Minimum rating", selection: $minimumRating) {
-                    Text("Any rating").tag(0.0)
-                    Text("4+").tag(4.0)
-                    Text("4.5+").tag(4.5)
-                }
-                Text("Average ratings; review counts unavailable.").font(.caption).foregroundStyle(.secondary)
-            } else if ranking == .issues && comics.contains(where: { $0.issue == nil }) {
-                Text("Showing popular series until issue-level rankings are available.").font(.caption).foregroundStyle(.secondary)
-            }
-            Button("Refresh catalog") { attempt += 1 }.disabled(loading)
+    }
+
+    private var publisherOptions: [String] { Array(Set(comics.compactMap(\.publisher))).sorted() }
+    private var yearOptions: [Int] { Array(Set(comics.compactMap(\.year))).sorted(by: >) }
+    private var rankingOptions: [PanelPunkPopularRanking] {
+        topRated ? [.rated] : [.issues, .series, .rated]
+    }
+
+    var body: some View {
+        PanelPunkEditorialCatalog(
+            title: topRated ? "Top Rated" : "Popular",
+            icon: topRated ? "star.fill" : "chart.bar",
+            comics: filteredComics,
+            sidebar: true
+        ) {
+            sidebarControls
         } footer: {
-            if loading { ProgressView("Loading Popular…") }
-            if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
-            if results.isEmpty && !loading && error == nil { ContentUnavailableView.search(text: term) }
+            catalogFooter
         }
         .task(id: ranking.rawValue + ":" + String(attempt)) {
             publisher = ""; year = ""; minimumRating = 0
@@ -1043,4 +1032,53 @@ struct PanelPunkPopularCatalog: View {
             }
         }
     }
+
+    private var sidebarControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Search Popular", text: $query).textFieldStyle(.roundedBorder)
+            ForEach(rankingOptions) { category in
+                Button {
+                    ranking = category
+                } label: {
+                    Text(category.rawValue).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ranking == category ? .red : .gray)
+            }
+            Picker("Publisher", selection: $publisher) {
+                Text("All Publishers").tag("")
+                ForEach(publisherOptions, id: \.self) { name in Text(name).tag(name) }
+            }
+            Picker("Release year", selection: $year) {
+                Text("All Years").tag("")
+                ForEach(yearOptions, id: \.self) { value in Text(String(value)).tag(String(value)) }
+            }
+            ratingControls
+            Button("Refresh catalog") { attempt += 1 }.disabled(loading)
+        }
+    }
+
+    @ViewBuilder private var ratingControls: some View {
+        if ranking == .rated {
+            Picker("Minimum rating", selection: $minimumRating) {
+                Text("Any rating").tag(0.0)
+                Text("4+").tag(4.0)
+                Text("4.5+").tag(4.5)
+            }
+            Text("Average ratings; review counts unavailable.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if ranking == .issues && comics.contains(where: { $0.issue == nil }) {
+            Text("Showing popular series until issue-level rankings are available.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var catalogFooter: some View {
+        if loading { ProgressView("Loading Popular…") }
+        if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+        if filteredComics.isEmpty && !loading && error == nil {
+            ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
 }
