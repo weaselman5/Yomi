@@ -1501,7 +1501,9 @@ struct PanelPunkOutlineNumber: View {
         if value.hasPrefix("local-logo:") {
             let name = String(value.dropFirst("local-logo:".count))
             guard UUID(uuidString: name) != nil else { return nil }
-            return UIImage(contentsOfFile: importedDirectory.appendingPathComponent(name + ".png").path)
+            guard let image = UIImage(contentsOfFile: importedDirectory.appendingPathComponent(name + ".png").path), hasVisiblePixels(image) else { return nil }
+            logoMemory.setObject(image, forKey: value as NSString)
+            return image
         }
         guard let url = URL(string: value), url.scheme == "https" else { return nil }
         let directory = PanelPunkArtwork.imageFile(value).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TransparentLogos", isDirectory: true)
@@ -1535,12 +1537,22 @@ struct PanelPunkOutlineNumber: View {
         let normalized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-        guard let data = normalized.pngData(), let decoded = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+        guard let data = normalized.pngData(), let decoded = UIImage(data: data),
+              hasVisiblePixels(decoded) else {
+            throw NSError(domain: "Logo Lab", code: 1, userInfo: [NSLocalizedDescriptionKey: "The saved logo has no visible pixels. Adjust the extraction tolerance and try again."])
+        }
         try FileManager.default.createDirectory(at: importedDirectory, withIntermediateDirectories: true)
         try data.write(to: importedDirectory.appendingPathComponent(name + ".png"), options: .atomic)
         let key = "local-logo:" + name
         logoMemory.setObject(decoded, forKey: key as NSString)
         return key
+    }
+    static func hasVisiblePixels(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage,
+              let ctx = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 256, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+        guard let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        return stride(from: 3, to: 64 * 64 * 4, by: 4).contains { pixels[$0] > 16 }
     }
     static func qualified(_ name: String, year: String?) -> String {
         guard let year, Int(year) != nil, titleParts(name).1 == nil else { return name }
@@ -1763,6 +1775,9 @@ struct PanelPunkLogoSettings: View {
     }
     private func prepareImport(_ data: Data) {
         guard let image = UIImage(data: data) else { report = "Unable to decode image"; return }
+        prepareImportImage(image)
+    }
+    private func prepareImportImage(_ image: UIImage) {
         do {
             selectedURL = try PanelPunkLogoComics.importLogo(image)
             preview = image
@@ -1873,7 +1888,7 @@ struct PanelPunkLogoSettings: View {
                 if let coverURL {
                     NavigationStack {
                         PanelPunkLogoLab(coverURL: coverURL, title: comicTitle) { image in
-                            if let data = image.pngData() { prepareImport(data) }
+                            prepareImportImage(image)
                             showLogoLab = false
                         }
                     }
