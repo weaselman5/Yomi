@@ -771,7 +771,7 @@ struct MangaDetailView: View {
     @ViewBuilder private var headerSection: some View {
         Section {
             PanelPunkDetailHero(title: PanelPunkMetron.displayTitle(manga),
-                                preferred: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL,
+                                preferred: PanelPunkArtwork.heroCover(manga) ?? manga.coverURL,
                                 fallback: manga.coverURL, customPath: manga.resolvedCustomCoverPath,
                                 coverWidth: coverWidth, comicID: manga.id, logoYear: PanelPunkMetron.publicationYear(manga)) {
                 let metadata = PanelPunkMetron.heroMetadata(manga)
@@ -1130,6 +1130,9 @@ struct MangaDetailView: View {
             }
             .background { PanelPunkCatalogDots() }
             .id(selected)
+        }
+        .task(id: subset.map(\.id)) {
+            await PanelPunkArtwork.prefetchVisible(manga, chapters: subset)
         }
         .onChange(of: chapterSearchText) { _, _ in issueRange = nil }
         .onChange(of: chapterFilter) { _, _ in issueRange = nil }

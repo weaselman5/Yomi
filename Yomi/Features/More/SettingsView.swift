@@ -1308,6 +1308,14 @@ struct PanelPunkOutlineNumber: View {
         return covers[PanelPunkMetron.key(manga)]?[String(Double(n))]
     }
     static func number(_ value: String) -> String { Double(value).map { String($0) } ?? value }
+    static func prefetchVisible(_ manga: Manga, chapters: [Chapter]) async {
+        for chapter in chapters.prefix(25) {
+            guard !Task.isCancelled else { return }
+            if let url = await cover(manga, chapter: chapter) {
+                _ = await image(url)
+            }
+        }
+    }
     static func cover(_ manga: Manga, chapter: Chapter) async -> String? {
         guard let n = chapter.chapterNumber, n.isFinite else { return nil }
         let key = PanelPunkMetron.key(manga)
@@ -1373,11 +1381,21 @@ struct PanelPunkOutlineNumber: View {
                     }
                 }
                 if let series {
+                    // Resolve the requested issue directly before scanning the series.
+                    if found[issue] == nil {
+                        let exact: IssuePage? = try? await PanelPunkMetron.get("issue/", query: [.init(name: "series_id", value: String(series.id)), .init(name: "number", value: issue.hasSuffix(".0") ? String(issue.dropLast(2)) : issue)], token: token, maximumWait: 10)
+                        if let exact {
+                            for item in exact.results where number(item.number) == issue {
+                                if let image = item.image, image.hasPrefix("https://") { found[issue] = image }
+                            }
+                            publish()
+                        }
+                    }
                     var pageNumber = nextIssueArtworkPage[key, default: 1]
                     let endPage = pageNumber + 4
                     while pageNumber > 0 && pageNumber < endPage {
                         try Task.checkCancellation()
-                        let page: IssuePage = try await PanelPunkMetron.get("issue/", query: [.init(name: "series_id", value: String(series.id)), .init(name: "page", value: String(pageNumber))], token: token, maximumWait: 10)
+                        let page: IssuePage = try await PanelPunkMetron.get("issue/", query: [.init(name: "series_id", value: String(series.id)), .init(name: "page", value: String(pageNumber)), .init(name: "ordering", value: "number")], token: token, maximumWait: 10)
                         for item in page.results { if let image = item.image, image.hasPrefix("https://") { if found[number(item.number)] == nil { found[number(item.number)] = image } } }
                         nextIssueArtworkPage[key] = page.next == nil ? 0 : pageNumber + 1
                         publish()

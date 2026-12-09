@@ -49,7 +49,9 @@ struct PanelPunkDetailCover: View {
     let preferred: URL?
     var fallback: URL? = nil
     var customPath: String? = nil
+    var highResolution = false
     @State private var failed = false
+    @State private var softening: CGFloat = 0
 
     var body: some View {
         Group {
@@ -61,16 +63,22 @@ struct PanelPunkDetailCover: View {
                         KFImage(fallback).coverSized().onlyFromCache().resizable().scaledToFill()
                     }
                     KFImage(preferred)
-                        .coverSized()
+                        .setProcessor(DownsamplingImageProcessor(size: highResolution ? CGSize(width: 2400, height: 3000) : CGSize(width: 600, height: 900)))
+                        .scaleFactor(1)
+                        .backgroundDecode()
+                        .onSuccess { result in
+                            softening = highResolution && result.image.size.width * result.image.scale < 650 ? 1.5 : 0
+                        }
                         .placeholder { Color.clear }
                         .onFailure { _ in failed = true }
                         .resizable().scaledToFill()
                 }
             } else {
-                KFImage(fallback).coverSized().resizable().scaledToFill()
+                KFImage(fallback).setProcessor(DownsamplingImageProcessor(size: highResolution ? CGSize(width: 2400, height: 3000) : CGSize(width: 600, height: 900))).scaleFactor(1).resizable().scaledToFill()
             }
         }
-        .onChange(of: preferred) { _, _ in failed = false }
+        .blur(radius: highResolution ? softening : 0)
+        .onChange(of: preferred) { _, _ in failed = false; softening = 0 }
         .clipped()
     }
 }
@@ -116,7 +124,7 @@ struct PanelPunkDetailHero<Metadata: View, Actions: View>: View {
             GeometryReader { geo in
                 ZStack {
                     Color.black
-                    PanelPunkDetailCover(preferred: preferred, fallback: fallback, customPath: customPath)
+                    PanelPunkDetailCover(preferred: preferred, fallback: fallback, customPath: customPath, highResolution: true)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped().opacity(0.85)
                     LinearGradient(colors: [.black.opacity(0.8), .black.opacity(0.15)], startPoint: .leading, endPoint: .trailing)

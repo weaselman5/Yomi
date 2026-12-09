@@ -2183,6 +2183,7 @@ private struct PanelPunkSpotlight: View {
                                     .scaledToFill()
                                     .frame(width: artWidth + geo.size.width * 0.08, height: geo.size.height)
                                     .offset(x: !reduceMotion ? -(drift[item.id] ?? 0) * geo.size.width * 0.04 : 0)
+                                    .blur(radius: image.size.width * image.scale < 650 ? 1.5 : 0)
                                     .clipped()
                                     .opacity(item.id == manga.id ? 1 : 0)
                             }
