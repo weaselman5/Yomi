@@ -136,9 +136,17 @@ struct LibraryView: View {
         var picked: [PanelPunkHeroItem] = []
         var labels: [String: String] = [:]
         var seen = Set<String>()
+        func heroRank(_ item: PanelPunkHeroItem, category: String) -> UInt64 {
+            ("\(day):" + category + ":" + item.id).utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+        }
         for (label, candidates) in groups {
             var count = 0
-            for item in candidates {
+            let randomized = candidates.sorted { a, b in
+                let first = heroRank(a, category: label)
+                let second = heroRank(b, category: label)
+                return first == second ? a.id < b.id : first < second
+            }
+            for item in randomized {
                 let key = PanelPunkMetron.normalized(item.title)
                 guard !key.isEmpty, labels[item.id] == nil, seen.insert(key).inserted else { continue }
                 picked.append(item)
