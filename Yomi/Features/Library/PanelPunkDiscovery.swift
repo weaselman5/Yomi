@@ -69,7 +69,37 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     }
 }
 
+enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
+    case issues = "Trending Issues"
+    case series = "Trending Series"
+    case allTime = "All-Time Popular"
+    case bestsellers = "Bestsellers"
+    case rated = "Top Rated"
+    var id: String { rawValue }
+}
+
 @MainActor enum PanelPunkDiscovery {
+    static func rankedPopular(_ ranking: PanelPunkPopularRanking = .issues, fresh: Bool = false) async throws -> [PanelPunkExternalComic] {
+        let key = "panelpunk.popular.feed." + ranking.rawValue
+        guard let address = UserDefaults.standard.string(forKey: key),
+              let url = URL(string: address), url.scheme == "https" else {
+            throw NSError(domain: "Popular", code: 1, userInfo: [NSLocalizedDescriptionKey: "No authorized ranking feed configured for " + ranking.rawValue + "."])
+        }
+        return try await cached("popular:rank:v1:" + ranking.rawValue + ":" + address, fresh: fresh) {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw NSError(domain: "Popular", code: 2, userInfo: [NSLocalizedDescriptionKey: "Ranking feed request failed."])
+            }
+            let rows = try JSONDecoder().decode([PanelPunkExternalComic].self, from: data)
+            var seen = Set<String>()
+            return rows.filter { comic in
+                if ranking == .issues && (comic.issue?.isEmpty != false) { return false }
+                let identity = PanelPunkMetron.normalized(comic.searchTitle) + ":" + String(comic.year ?? 0) + ":" + (comic.issue ?? "")
+                return seen.insert(identity).inserted
+            }
+        }
+    }
+
     struct Page<T: Codable>: Codable {
         let next: String?
         let results: [T]

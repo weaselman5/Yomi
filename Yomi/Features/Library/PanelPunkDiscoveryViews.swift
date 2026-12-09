@@ -576,9 +576,7 @@ struct PanelPunkExternalShelf: View {
                     comics = results
                 }
             case "Popular":
-                comics = try await PanelPunkDiscovery.popular(fresh: fresh) { results in
-                    comics = results
-                }
+                comics = try await PanelPunkDiscovery.rankedPopular(.issues, fresh: fresh)
             case "Essentials":
                 comics = PanelPunkDiscovery.essentials
             case "Story Arcs":
@@ -972,30 +970,58 @@ struct PanelPunkDirectoryTile: View {
 struct PanelPunkPopularCatalog: View {
     @State private var comics: [PanelPunkExternalComic]
     @State private var query = ""
+    @State private var ranking: PanelPunkPopularRanking = .issues
+    @State private var publisher = ""
+    @State private var year = ""
+    @State private var feedURL = ""
     @State private var loading = false
     @State private var error: String?
     @State private var attempt = 0
 
-    init(seed: [PanelPunkExternalComic]) { _comics = State(initialValue: seed) }
+    init(seed: [PanelPunkExternalComic]) { _comics = State(initialValue: seed.filter { $0.issue?.isEmpty == false }) }
 
     var body: some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let results = comics.filter { term.isEmpty || $0.title.localizedCaseInsensitiveContains(term) }
-        PanelPunkEditorialCatalog(title: "Popular", icon: "chart.bar", comics: results) {
+        let results = comics.filter { comic in
+            (term.isEmpty || comic.displayTitle.localizedCaseInsensitiveContains(term)) &&
+            (publisher.isEmpty || comic.publisher == publisher) &&
+            (year.isEmpty || comic.year.map(String.init) == year)
+        }
+        PanelPunkEditorialCatalog(title: "Popular", icon: "chart.bar", comics: results, sidebar: true) {
             TextField("Search Popular", text: $query).textFieldStyle(.roundedBorder)
+            ForEach(PanelPunkPopularRanking.allCases) { category in
+                Button { ranking = category } label: {
+                    Text(category.rawValue).frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.borderedProminent).tint(ranking == category ? .red : .gray)
+            }
+            Picker("Publisher", selection: $publisher) {
+                Text("All Publishers").tag("")
+                ForEach(Array(Set(comics.compactMap(\.publisher))).sorted(), id: \.self) { Text($0).tag($0) }
+            }
+            Picker("Release year", selection: $year) {
+                Text("All Years").tag("")
+                ForEach(Array(Set(comics.compactMap(\.year))).sorted(by: >), id: \.self) { Text(String($0)).tag(String($0)) }
+            }
+            TextField("Authorized HTTPS feed URL", text: $feedURL).textFieldStyle(.roundedBorder)
+            Button("Save feed") {
+                UserDefaults.standard.set(feedURL, forKey: "panelpunk.popular.feed." + ranking.rawValue)
+                attempt += 1
+            }
             Button("Refresh catalog") { attempt += 1 }.disabled(loading)
         } footer: {
             if loading { ProgressView("Loading Popular…") }
             if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
-            if results.isEmpty && !loading { ContentUnavailableView.search(text: term) }
+            if results.isEmpty && !loading && error == nil { ContentUnavailableView.search(text: term) }
         }
-        .task(id: attempt) {
+        .task(id: ranking.rawValue + ":" + String(attempt)) {
+            feedURL = UserDefaults.standard.string(forKey: "panelpunk.popular.feed." + ranking.rawValue) ?? ""
+            publisher = ""; year = ""; comics = []
             loading = true
-            defer { loading = false }
+            defer { if !Task.isCancelled { loading = false } }
             do {
-                comics = try await PanelPunkDiscovery.popular(fresh: attempt > 0, expanded: true) { items in
-                    if !Task.isCancelled { comics = items }
-                }
+                let items = try await PanelPunkDiscovery.rankedPopular(ranking, fresh: attempt > 0)
+                try Task.checkCancellation()
+                comics = items
                 error = nil
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }

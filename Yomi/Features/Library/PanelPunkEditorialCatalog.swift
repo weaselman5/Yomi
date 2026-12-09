@@ -6,6 +6,7 @@ struct PanelPunkEditorialCatalog<Controls: View, Footer: View>: View {
     let icon: String
     let comics: [PanelPunkExternalComic]
     var groupByReleaseDate = false
+    var sidebar = false
     @ViewBuilder var controls: Controls
     @ViewBuilder var footer: Footer
     @Environment(\.yomiCanvas) private var canvas
@@ -19,6 +20,16 @@ struct PanelPunkEditorialCatalog<Controls: View, Footer: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     header
+                    if sidebar && available >= 600 {
+                        let sideWidth = min(280, available * 0.32)
+                        let gridWidth = available - sideWidth - 20
+                        let columns = max(2, Int((gridWidth + 14) / 160))
+                        HStack(alignment: .top, spacing: 20) {
+                            grid(comics, columns: columns, width: (gridWidth - CGFloat(columns - 1) * 14) / CGFloat(columns))
+                                .frame(width: gridWidth, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 12) { controls }.frame(width: sideWidth)
+                        }
+                    } else {
                     controls
                     if groupByReleaseDate {
                         let dates = Dictionary(grouping: comics) { $0.date ?? "" }
@@ -30,6 +41,7 @@ struct PanelPunkEditorialCatalog<Controls: View, Footer: View>: View {
                         }
                     } else {
                         grid(comics, columns: count, width: width)
+                    }
                     }
                     footer
                 }
