@@ -2609,29 +2609,27 @@ private struct PanelPunkIssueCover: View {
                 metadataImage = image
                 return
             }
-            // Metadata artwork and reader-page fallback must not block each other.
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { @MainActor in
-                    for attempt in 0..<3 {
-                        guard !Task.isCancelled else { return }
-                        let artworkURL: String?
-                        if let cached = PanelPunkArtwork.cachedURL(manga, chapter) { artworkURL = cached }
-                        else { artworkURL = await PanelPunkArtwork.cover(manga, chapter: chapter) }
-                        if let artworkURL, let image = await PanelPunkArtwork.image(artworkURL), !Task.isCancelled {
-                            metadataImage = image
-                            return
-                        }
-                        if attempt < 2 {
-                            do { try await Task.sleep(for: .seconds(2 + attempt * 3)) } catch { return }
-                        }
-                    }
+            // Prefer persistent metadata artwork; only contact the reading source
+            // when the metadata lookup or image download cannot supply this issue.
+            let artworkURL: String?
+            if let cachedURL { artworkURL = cachedURL }
+            else { artworkURL = await PanelPunkArtwork.cover(manga, chapter: chapter) }
+            guard !Task.isCancelled else { return }
+            if let artworkURL, let image = await PanelPunkArtwork.image(artworkURL) {
+                guard !Task.isCancelled else { return }
+                metadataImage = image
+                return
+            }
+            guard !Task.isCancelled else { return }
+            page = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
+            // A provider cooldown or a later batch may make artwork available.
+            if page == nil {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                guard !Task.isCancelled else { return }
+                if let url = await PanelPunkArtwork.cover(manga, chapter: chapter),
+                   let image = await PanelPunkArtwork.image(url), !Task.isCancelled {
+                    metadataImage = image
                 }
-                group.addTask { @MainActor in
-                    let result = await PanelPunkIssueCoverLoader.shared.firstPage(chapter: chapter, manga: manga, bridge: bridge)
-                    guard !Task.isCancelled else { return }
-                    page = result
-                }
-                await group.waitForAll()
             }
         }
     }

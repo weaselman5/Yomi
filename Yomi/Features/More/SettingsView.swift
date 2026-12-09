@@ -1321,7 +1321,7 @@ struct PanelPunkOutlineNumber: View {
             let remaining = max(0, artworkWaiters[key, default: 1] - 1)
             if remaining == 0 {
                 artworkWaiters.removeValue(forKey: key)
-                artworkJobs[key]?.cancel()
+                // Finish the bounded metadata batch even if visible cards scroll away.
             } else {
                 artworkWaiters[key] = remaining
             }
@@ -1350,7 +1350,7 @@ struct PanelPunkOutlineNumber: View {
     private static func loadIssueArtwork(_ manga: Manga, key: String, issue: String) async {
         busy = true
         defer { busy = false }
-        attempted[key] = Date(timeIntervalSinceNow: 900)
+        attempted[key] = Date(timeIntervalSinceNow: 30)
         var found = covers[key] ?? [:]
         func publish() {
             covers[key] = found
@@ -1374,14 +1374,14 @@ struct PanelPunkOutlineNumber: View {
                 }
                 if let series {
                     var pageNumber = nextIssueArtworkPage[key, default: 1]
-                    let endPage = pageNumber + 2
+                    let endPage = pageNumber + 4
                     while pageNumber > 0 && pageNumber < endPage {
                         try Task.checkCancellation()
                         let page: IssuePage = try await PanelPunkMetron.get("issue/", query: [.init(name: "series_id", value: String(series.id)), .init(name: "page", value: String(pageNumber))], token: token, maximumWait: 10)
-                        for item in page.results { if let image = item.image, image.hasPrefix("https://") { found[number(item.number)] = image } }
+                        for item in page.results { if let image = item.image, image.hasPrefix("https://") { if found[number(item.number)] == nil { found[number(item.number)] = image } } }
                         nextIssueArtworkPage[key] = page.next == nil ? 0 : pageNumber + 1
                         publish()
-                        if page.next == nil || !needsMore() { break }
+                        if page.next == nil { break }
                         pageNumber += 1
                     }
                 }
@@ -1415,7 +1415,7 @@ struct PanelPunkOutlineNumber: View {
             } catch { }
         }
         publish()
-        if Task.isCancelled { attempted.removeValue(forKey: key) }
+        if Task.isCancelled || !needsMore() { attempted.removeValue(forKey: key) }
     }
 }
 
