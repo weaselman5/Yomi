@@ -2130,6 +2130,32 @@ private struct PanelPunkSpotlight: View {
         if manga.status != .unknown { credits.append(manga.status.rawValue.capitalized) }
         return credits.joined(separator: " · ")
     }
+    @ViewBuilder private func heroInfo(_ manga: PanelPunkHeroItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 48); Label(labels[manga.id] ?? "DAILY PICK", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }.frame(height: 50, alignment: .leading)
+            PanelPunkLogoTitle(name: manga.title, variant: "wide", comicID: manga.local?.id, year: manga.year) { Text(PanelPunkMetron.displayTitle(manga)).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6) }.frame(height: 90, alignment: .topLeading)
+            Text(manga.metadata).font(.caption).lineLimit(1).frame(height: 16, alignment: .leading)
+            Text(spotlightDescription(manga)).font(.caption).lineLimit(2).frame(height: 32, alignment: .topLeading)
+            HStack {
+                NavigationLink { 
+                    if let local = manga.local { MangaDetailView(manga: local) }
+                    else if let external = manga.external { PanelPunkExternalDetail(comic: external, showReadingSources: true) }
+                } label: {
+                    Label(labels[manga.id] == "RESUME" ? "Continue Comic" : "Comic Details", systemImage: "book").font(.subheadline.bold()).padding(.horizontal, 22).padding(.vertical, 10).background(Color.red, in: Capsule())
+                }.buttonStyle(.plain)
+                Button { withAnimation(.easeInOut(duration: 0.65)) { advance() } } label: {
+                    Image(systemName: "arrow.right").padding(12).background(.white.opacity(0.2), in: Circle())
+                }.buttonStyle(.plain).accessibilityLabel("Next featured comic")
+            }
+            HStack(spacing: 4) {
+                ForEach(0..<min(titles.count, 10), id: \.self) { i in
+                    Capsule().fill(i == index % 10 ? Color.red : Color.white.opacity(0.4)).frame(width: i == index % 10 ? 16 : 5, height: 4)
+                }
+            }.padding(.top, 8)
+        }.padding(.horizontal, 24).padding(.top, 40).frame(maxWidth: 380, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in interacting = true }.onEnded { _ in interacting = false })
+    }
     var body: some View {
         ZStack {
         if !titles.isEmpty {
@@ -2167,30 +2193,7 @@ private struct PanelPunkSpotlight: View {
                 }.clipped()
                 LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .bottom, endPoint: .center)
                 }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 48); Label(labels[manga.id] ?? "DAILY PICK", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }.frame(height: 50, alignment: .leading)
-                    PanelPunkLogoTitle(name: manga.title, variant: "wide", comicID: manga.local?.id, year: manga.year) { Text(PanelPunkMetron.displayTitle(manga)).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6) }.frame(height: 90, alignment: .topLeading)
-                    Text(manga.metadata).font(.caption).lineLimit(1).frame(height: 16, alignment: .leading)
-                    Text(spotlightDescription(manga)).font(.caption).lineLimit(2).frame(height: 32, alignment: .topLeading)
-                    HStack {
-                        NavigationLink { 
-                            if let local = manga.local { MangaDetailView(manga: local) }
-                            else if let external = manga.external { PanelPunkExternalDetail(comic: external, showReadingSources: true) }
-                        } label: {
-                            Label(labels[manga.id] == "RESUME" ? "Continue Comic" : "Comic Details", systemImage: "book").font(.subheadline.bold()).padding(.horizontal, 22).padding(.vertical, 10).background(Color.red, in: Capsule())
-                        }.buttonStyle(.plain)
-                        Button { withAnimation(.easeInOut(duration: 0.65)) { advance() } } label: {
-                            Image(systemName: "arrow.right").padding(12).background(.white.opacity(0.2), in: Circle())
-                        }.buttonStyle(.plain).accessibilityLabel("Next featured comic")
-                    }
-                    HStack(spacing: 4) {
-                        ForEach(0..<min(titles.count, 10), id: \.self) { i in
-                            Capsule().fill(i == index % 10 ? Color.red : Color.white.opacity(0.4)).frame(width: i == index % 10 ? 16 : 5, height: 4)
-                        }
-                    }.padding(.top, 8)
-                }.padding(.horizontal, 24).padding(.top, 40).frame(maxWidth: 380, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in interacting = true }.onEnded { _ in interacting = false })
+                heroInfo(manga)
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: PanelPunkShelfSize.width(heroSize, base: 390)).foregroundStyle(.white)
                 .overlay(alignment: .top) {
