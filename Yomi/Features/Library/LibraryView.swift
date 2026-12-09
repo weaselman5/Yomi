@@ -89,6 +89,7 @@ struct LibraryView: View {
             .animation(ambientReduceMotion ? nil : .easeInOut(duration: 0.65), value: spotlightAmbient.map { ObjectIdentifier($0) })
         }.frame(height: total).allowsHitTesting(false).accessibilityHidden(true)
     }
+    @State private var heroSeed = UUID().uuidString
     @State private var spotlightIndex = 0
     @State private var featured: [PanelPunkHeroItem] = []
     @State private var heroReleases: [PanelPunkExternalComic] = []
@@ -96,6 +97,7 @@ struct LibraryView: View {
     @State private var spotlightLabels: [String: String] = [:]
     private var spotlightHero: some View {
         PanelPunkSpotlight(candidates: featured, labels: spotlightLabels, index: $spotlightIndex, ambient: $spotlightAmbient)
+            .onAppear { heroSeed = UUID().uuidString; refreshSpotlight() }
             .task(id: spotlightRefreshKey) { refreshSpotlight() }
             .task(id: Calendar.current.startOfDay(for: Date())) {
                 heroReleases = (try? await PanelPunkDiscovery.releases()) ?? []
@@ -131,13 +133,14 @@ struct LibraryView: View {
             ("NEW RELEASE", heroReleases.filter { $0.cover != nil }.map { PanelPunkHeroItem(external: $0) }),
             ("RECENTLY ADDED", recent.map { PanelPunkHeroItem(local: $0) }),
             ("POPULAR", heroPopular.filter { $0.cover != nil }.map { PanelPunkHeroItem(external: $0) }),
-            ("DAILY PICK", daily.map { PanelPunkHeroItem(local: $0) })
+            ("DAILY PICK", Array(daily.prefix(20)).map { PanelPunkHeroItem(local: $0) }),
+            ("UNREAD", daily.filter { $0.lastReadAt == nil && $0.readingStatus != .completed && $0.readingStatus != .reading && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }.map { PanelPunkHeroItem(local: $0) })
         ]
         var picked: [PanelPunkHeroItem] = []
         var labels: [String: String] = [:]
         var seen = Set<String>()
         func heroRank(_ item: PanelPunkHeroItem, category: String) -> UInt64 {
-            ("\(day):" + category + ":" + item.id).utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+            (heroSeed + ":" + category + ":" + item.id).utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 }
         }
         for (label, candidates) in groups {
             var count = 0
@@ -152,7 +155,7 @@ struct LibraryView: View {
                 picked.append(item)
                 labels[item.id] = label
                 count += 1
-                if count == 2 { break }
+                if count == (label == "DAILY PICK" || label == "UNREAD" ? 1 : 2) { break }
             }
         }
         for manga in daily where picked.count < 10 {
@@ -160,6 +163,13 @@ struct LibraryView: View {
             guard labels[item.id] == nil, seen.insert(PanelPunkMetron.normalized(item.title)).inserted else { continue }
             picked.append(item)
             labels[item.id] = "DAILY PICK"
+        }
+        var remaining = picked.sorted { heroRank($0, category: "ORDER") < heroRank($1, category: "ORDER") }
+        picked = []
+        while !remaining.isEmpty {
+            let previous = picked.last.flatMap { labels[$0.id] }
+            let next = remaining.firstIndex { labels[$0.id] != previous } ?? 0
+            picked.append(remaining.remove(at: next))
         }
         if featured.map(\.id) != picked.map(\.id) {
             let current = featured.indices.contains(spotlightIndex) ? featured[spotlightIndex].id : nil

@@ -295,6 +295,7 @@ struct MangaDetailView: View {
 
     @State private var showPanelPunkActions = false
     @State private var showTitleLogoEditor = false
+    @State private var showAutoLogo = false
     @State private var showPanelPunkLinks = false
     @State private var confirmLibraryRemoval = false
     @State private var recommendations: [PanelPunkExternalComic] = []
@@ -581,7 +582,7 @@ struct MangaDetailView: View {
                     .accessibilityLabel("Back")
                     .font(.system(size: 15, weight: .semibold))
             }
-            .glassChip()
+            .padding(12).foregroundStyle(.white).background(Color.black.opacity(0.55), in: Circle()).buttonStyle(.plain)
 
             Spacer()
             if scrolledPastHeader {
@@ -600,11 +601,11 @@ struct MangaDetailView: View {
                     .accessibilityLabel(manga.inLibrary ? Text("Remove from Library") : Text("Add to Library"))
                     .foregroundStyle(manga.inLibrary ? Color.accentColor : .primary)
             }
-            .glassChip()
+            .padding(12).foregroundStyle(.white).background(Color.black.opacity(0.55), in: Circle()).buttonStyle(.plain)
             .accessibilityLabel(manga.inLibrary ? "Remove from library" : "Add to library")
 
             Button { showPanelPunkActions = true } label: {
-                Image(systemName: "ellipsis").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
+                Image(systemName: "ellipsis").font(.headline).frame(width: 44, height: 44).foregroundStyle(.white).background(Color.black.opacity(0.55), in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("More")
@@ -664,7 +665,7 @@ struct MangaDetailView: View {
                         selectedChapterIds = []
                     }
                 } label: {
-                    Label("Select chapters", systemImage: "checkmark.circle")
+                    Label("Select Issues", systemImage: "checkmark.circle")
                 }
                 .disabled(chapters.isEmpty)
 
@@ -683,10 +684,33 @@ struct MangaDetailView: View {
                         Label("Mark all as unread", systemImage: "circle")
                     }
                 }
-                Button("Edit Title Logo") { showPanelPunkActions = false; showTitleLogoEditor = true }
-                Button("Alternate website links") { showPanelPunkActions = false; showPanelPunkLinks = true }
-                Button("Close") { showPanelPunkActions = false }
-                }.padding(20).frame(minWidth: 260).buttonStyle(.plain)
+                Divider()
+                Button { showPanelPunkActions = false; showAutoLogo = true } label: {
+                    Label("Auto Extract Logo", systemImage: "wand.and.stars")
+                }.disabled(PanelPunkArtwork.seriesCover(manga) == nil && manga.coverURL == nil)
+                Button { showPanelPunkActions = false; showTitleLogoEditor = true } label: {
+                    Label("Edit Title Logo", systemImage: "text.viewfinder")
+                }
+                Divider()
+                Button { showPanelPunkActions = false; showPanelPunkLinks = true } label: {
+                    Label("Alternate Website Links", systemImage: "globe")
+                }
+                }.padding(20).frame(minWidth: 290).buttonStyle(.plain).foregroundStyle(.white).preferredColorScheme(.dark).presentationCompactAdaptation(.popover)
+            }
+            .fullScreenCover(isPresented: $showAutoLogo) {
+                if let cover = PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL {
+                    NavigationStack {
+                        PanelPunkLogoLab(coverURL: cover, title: PanelPunkMetron.displayTitle(manga), automatic: true) { image in
+                            do {
+                                let key = try PanelPunkLogoComics.importLogo(image)
+                                PanelPunkLogoComics.overrides["comic:" + manga.id] = key
+                                UserDefaults.standard.set(PanelPunkLogoComics.overrides, forKey: "ppLogoOverrides")
+                                UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "ppLogoRevision") + 1, forKey: "ppLogoRevision")
+                                showAutoLogo = false
+                            } catch { toastMessage = error.localizedDescription; showAutoLogo = false }
+                        }
+                    }
+                }
             }
             .sheet(isPresented: $showTitleLogoEditor) {
                 NavigationStack { PanelPunkLogoSettings(comicID: manga.id, comicTitle: PanelPunkMetron.displayTitle(manga), comicYear: PanelPunkMetron.publicationYear(manga), coverURL: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL) }

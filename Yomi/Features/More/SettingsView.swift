@@ -1838,7 +1838,7 @@ struct PanelPunkLogoSettings: View {
                 }
             }
         }.navigationTitle(comicID == nil ? "Logo Comics" : "Edit Title Logo")
-            .sheet(isPresented: $showLogoLab) {
+            .fullScreenCover(isPresented: $showLogoLab) {
                 if let coverURL {
                     NavigationStack {
                         PanelPunkLogoLab(coverURL: coverURL, title: comicTitle) { image in
@@ -2058,9 +2058,10 @@ private struct PanelPunkDuplicateCleanupView: View {
 
  
 // MARK: - Experimental cover logo extraction
-private struct PanelPunkLogoLab: View {
+struct PanelPunkLogoLab: View {
     let coverURL: URL
     let title: String
+    var automatic = false
     let onUse: (UIImage) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var cover: UIImage?
@@ -2088,7 +2089,7 @@ private struct PanelPunkLogoLab: View {
                         .offset(x: w * crop.minX, y: h * crop.minY)
                 }.frame(width: proxy.size.width, height: proxy.size.height)
             }
-        }.frame(height: 300)
+        }
     }
     private func detectTitle() {
         guard let cg = cover?.cgImage else { return }
@@ -2137,9 +2138,11 @@ private struct PanelPunkLogoLab: View {
         if let result = ctx.makeImage() { output = UIImage(cgImage: result); message = "Preview the mask before saving." }
     }
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                coverPreview
+        GeometryReader { geo in
+            VStack(spacing: 8) {
+                coverPreview.frame(height: max(160, geo.size.height * 0.48))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
                 Button("Detect title region", action: detectTitle).disabled(cover == nil)
                 Text("Adjust title crop").font(.headline)
                 Text("Left"); Slider(value: $left, in: 0...0.95)
@@ -2156,12 +2159,14 @@ private struct PanelPunkLogoLab: View {
                     Button("Use extracted logo") { onUse(output) }.buttonStyle(.borderedProminent).tint(.red)
                 }
                 Text(message).font(.caption).foregroundStyle(.secondary)
-            }.padding()
+                    }.padding()
+                }
+            }
         }.navigationTitle("Logo Lab").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         .task {
             cover = await PanelPunkArtwork.image(coverURL.absoluteString)
             message = cover == nil ? "Cover unavailable" : "Select the title region."
-            if cover != nil { extract() }
+            if cover != nil { if automatic { detectTitle() } else { extract() } }
         }
     }
 }
