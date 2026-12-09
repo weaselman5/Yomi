@@ -90,11 +90,21 @@ struct LibraryView: View {
         }.frame(height: total).allowsHitTesting(false).accessibilityHidden(true)
     }
     @State private var spotlightIndex = 0
-    @State private var featured: [Manga] = []
+    @State private var featured: [PanelPunkHeroItem] = []
+    @State private var heroReleases: [PanelPunkExternalComic] = []
+    @State private var heroPopular: [PanelPunkExternalComic] = []
     @State private var spotlightLabels: [String: String] = [:]
     private var spotlightHero: some View {
         PanelPunkSpotlight(candidates: featured, labels: spotlightLabels, index: $spotlightIndex, ambient: $spotlightAmbient)
             .task(id: spotlightRefreshKey) { refreshSpotlight() }
+            .task(id: Calendar.current.startOfDay(for: Date())) {
+                heroReleases = (try? await PanelPunkDiscovery.releases()) ?? []
+                guard !Task.isCancelled else { return }
+                refreshSpotlight()
+                heroPopular = (try? await PanelPunkDiscovery.rankedPopular(.issues)) ?? []
+                guard !Task.isCancelled else { return }
+                refreshSpotlight()
+            }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name.panelPunkReadingSaved)) { _ in
                 Task { await viewModel.loadLibrary(); refreshSpotlight() }
             }
@@ -116,21 +126,32 @@ struct LibraryView: View {
         let resume = pool.filter { !PanelPunkReadingShelf.isHidden($0, in: hiddenResume) && $0.lastReadAt != nil && $0.readingStatus != .completed && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }.sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
         let hidden = Set(hiddenRecent.split(separator: ",").map(String.init))
         let recent = pool.filter { !PanelPunkReadingShelf.isHidden($0, in: hiddenResume) && viewModel.libraryAddedDates[$0.id] != nil && !hidden.contains(Data($0.id.utf8).base64EncodedString()) }.sorted { (viewModel.libraryAddedDates[$0.id] ?? 0) > (viewModel.libraryAddedDates[$1.id] ?? 0) }
-        let favoriteIDs = Set(favorites.map(\.id))
-        let favorites = daily.filter { favoriteIDs.contains($0.id) }
-        let unread = daily.filter { $0.lastReadAt == nil && $0.readingStatus != .completed && $0.readingStatus != .reading && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }
-        let groups: [(String, [Manga])] = [("RESUME", resume), ("RECENTLY ADDED", recent), ("DAILY PICK", daily), ("FAVORITE", favorites), ("UNREAD", unread)]
-        var picked: [Manga] = []
+        let groups: [(String, [PanelPunkHeroItem])] = [
+            ("RESUME", resume.map { PanelPunkHeroItem(local: $0) }),
+            ("NEW RELEASE", heroReleases.filter { $0.cover != nil }.map { PanelPunkHeroItem(external: $0) }),
+            ("RECENTLY ADDED", recent.map { PanelPunkHeroItem(local: $0) }),
+            ("POPULAR", heroPopular.filter { $0.cover != nil }.map { PanelPunkHeroItem(external: $0) }),
+            ("DAILY PICK", daily.map { PanelPunkHeroItem(local: $0) })
+        ]
+        var picked: [PanelPunkHeroItem] = []
         var labels: [String: String] = [:]
-        for _ in 0..<2 {
-            for (label, candidates) in groups {
-                if let item = candidates.first(where: { labels[$0.id] == nil }) {
-                    picked.append(item); labels[item.id] = label
-                }
+        var seen = Set<String>()
+        for (label, candidates) in groups {
+            var count = 0
+            for item in candidates {
+                let key = PanelPunkMetron.normalized(item.title)
+                guard !key.isEmpty, labels[item.id] == nil, seen.insert(key).inserted else { continue }
+                picked.append(item)
+                labels[item.id] = label
+                count += 1
+                if count == 2 { break }
             }
         }
-        for item in daily where labels[item.id] == nil && picked.count < 60 {
-            picked.append(item); labels[item.id] = "DAILY PICK"
+        for manga in daily where picked.count < 10 {
+            let item = PanelPunkHeroItem(local: manga)
+            guard labels[item.id] == nil, seen.insert(PanelPunkMetron.normalized(item.title)).inserted else { continue }
+            picked.append(item)
+            labels[item.id] = "DAILY PICK"
         }
         if featured.map(\.id) != picked.map(\.id) {
             let current = featured.indices.contains(spotlightIndex) ? featured[spotlightIndex].id : nil
@@ -2035,22 +2056,35 @@ private struct PanelPunkPoster: View {
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("PanelPunkArtworkRecovered"))) { _ in artworkRevision += 1 }
     }
 }
+private struct PanelPunkHeroItem: Identifiable {
+    var local: Manga? = nil
+    var external: PanelPunkExternalComic? = nil
+    var id: String { local?.id ?? external?.id ?? "" }
+    var title: String { local.map { PanelPunkMetron.displayTitle($0) } ?? external?.searchTitle ?? "" }
+    var year: String? { if let local { return PanelPunkMetron.publicationYear(local) }; return external?.year.map { String($0) } }
+    var coverURL: URL? { local?.coverURL ?? external?.cover }
+    var heroCover: URL? { if let local { return PanelPunkArtwork.heroCover(local) ?? local.coverURL }; return external?.cover }
+    var metadata: String {
+        if let local { return [PanelPunkMetron.heroMetadata(local), PanelPunkMetron.heroCredits(local)].filter { !$0.isEmpty }.joined(separator: " · ") }
+        return [external?.publisher, external?.publicationLabel, external?.issue.map { "#" + $0 }].compactMap { $0 }.joined(separator: " · ")
+    }
+}
 private struct PanelPunkSpotlight: View {
-    let candidates: [Manga]
+    let candidates: [PanelPunkHeroItem]
     let labels: [String: String]
     @Binding var index: Int
     @Binding var ambient: UIImage?
     @AppStorage("ppResumeBackground") private var resumeBackground = "Shelf Band"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drift: [Manga.ID: CGFloat] = [:]
+    @State private var drift: [String: CGFloat] = [:]
     @State private var interacting = false
-    @State private var titles: [Manga] = []
-    @State private var ready = Set<Manga.ID>()
+    @State private var titles: [PanelPunkHeroItem] = []
+    @State private var ready = Set<String>()
     @State private var probe = 0
-    @State private var completed = Set<Manga.ID>()
+    @State private var completed = Set<String>()
     private let batchSize = 8
-    private var batch: [Manga] { Array(candidates.dropFirst(probe).prefix(batchSize)) }
-    private func finish(_ candidate: Manga, image: UIImage?) {
+    private var batch: [PanelPunkHeroItem] { Array(candidates.dropFirst(probe).prefix(batchSize)) }
+    private func finish(_ candidate: PanelPunkHeroItem, image: UIImage?) {
         guard batch.contains(where: { $0.id == candidate.id }), !completed.contains(candidate.id) else { return }
         completed.insert(candidate.id)
         if let image, titles.count < 10, artwork[candidate.id] == nil {
@@ -2061,7 +2095,7 @@ private struct PanelPunkSpotlight: View {
         }
         if batch.allSatisfy({ completed.contains($0.id) }) && titles.count < 10 { probe += batchSize }
     }
-    @State private var artwork: [Manga.ID: UIImage] = [:]
+    @State private var artwork: [String: UIImage] = [:]
     private func advance() {
         guard !titles.isEmpty else { return }
         index = (index + 1) % titles.count
@@ -2072,7 +2106,8 @@ private struct PanelPunkSpotlight: View {
         let height = min(3000, max(1600, PanelPunkShelfSize.width(heroSize, base: 390) * heroDisplayScale * 2.5))
         return CGSize(width: height * 0.8, height: height)
     }
-    private func spotlightDescription(_ manga: Manga) -> String {
+    private func spotlightDescription(_ item: PanelPunkHeroItem) -> String {
+        guard let manga = item.local else { return item.external?.summary ?? "" }
         let summary = Notation.synopsisText(PanelPunkArtwork.summary(manga) ?? manga.summary ?? "")
         let normalized = summary.lowercased().replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         let junk = ["na", "n/a", "none", "null", "unknown", "-", "no description", "no synopsis"]
@@ -2126,11 +2161,14 @@ private struct PanelPunkSpotlight: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack { PanelPunkOutlineNumber(value: String(index % titles.count + 1), size: 48); Label(labels[manga.id] ?? "DAILY PICK", systemImage: "bolt.fill").font(.caption.bold()).foregroundStyle(.red) }.frame(height: 50, alignment: .leading)
-                    PanelPunkLogoTitle(name: PanelPunkMetron.displayTitle(manga), variant: "wide", comicID: manga.id, year: PanelPunkMetron.publicationYear(manga)) { Text(PanelPunkMetron.displayTitle(manga)).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6) }.frame(height: 90, alignment: .topLeading)
-                    Text([PanelPunkMetron.heroMetadata(manga), PanelPunkMetron.heroCredits(manga)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).lineLimit(1).frame(height: 16, alignment: .leading)
+                    PanelPunkLogoTitle(name: manga.title, variant: "wide", comicID: manga.local?.id, year: manga.year) { Text(PanelPunkMetron.displayTitle(manga)).font(.system(size: 36, weight: .black, design: .default)).lineLimit(3).minimumScaleFactor(0.6) }.frame(height: 90, alignment: .topLeading)
+                    Text(manga.metadata).font(.caption).lineLimit(1).frame(height: 16, alignment: .leading)
                     Text(spotlightDescription(manga)).font(.caption).lineLimit(2).frame(height: 32, alignment: .topLeading)
                     HStack {
-                        NavigationLink(destination: MangaDetailView(manga: manga)) {
+                        NavigationLink { 
+                            if let local = manga.local { MangaDetailView(manga: local) }
+                            else if let external = manga.external { PanelPunkExternalDetail(comic: external, showReadingSources: true) }
+                        } label: {
                             Label(labels[manga.id] == "RESUME" ? "Continue Comic" : "Comic Details", systemImage: "book").font(.subheadline.bold()).padding(.horizontal, 22).padding(.vertical, 10).background(Color.red, in: Capsule())
                         }.buttonStyle(.plain)
                         Button { withAnimation(.easeInOut(duration: 0.65)) { advance() } } label: {
@@ -2192,7 +2230,7 @@ private struct PanelPunkSpotlight: View {
             if probe < candidates.count && titles.count < 10 {
                 ZStack {
                     ForEach(batch, id: \.id) { candidate in
-                        KFImage(PanelPunkArtwork.heroCover(candidate) ?? candidate.coverURL)
+                        KFImage(candidate.heroCover)
                             .setProcessor(DownsamplingImageProcessor(size: heroDecodeSize))
                             .scaleFactor(1)
                             .backgroundDecode()
