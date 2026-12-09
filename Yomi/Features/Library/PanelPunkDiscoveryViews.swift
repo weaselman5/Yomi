@@ -993,7 +993,7 @@ struct PanelPunkPopularCatalog: View {
             loading = true
             defer { loading = false }
             do {
-                comics = try await PanelPunkDiscovery.popular(fresh: attempt > 0) { items in
+                comics = try await PanelPunkDiscovery.popular(fresh: attempt > 0, expanded: true) { items in
                     if !Task.isCancelled { comics = items }
                 }
                 error = nil

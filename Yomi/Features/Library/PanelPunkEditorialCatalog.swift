@@ -1266,7 +1266,7 @@ struct PanelPunkVersePopularityTest: View {
                 records.prefix(25).map { "\($0.name ?? "Unnamed") — \($0.reviews ?? 0)" }.joined(separator: "\n")
             ].joined(separator: "\n")
         } catch {
-            report = "Catalog test failed: \(error.localizedDescription)"
+            report = "VerseDB series catalog test failed: \(String(reflecting: error))"
         }
     }
 }

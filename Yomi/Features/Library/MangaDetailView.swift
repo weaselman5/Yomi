@@ -1811,7 +1811,7 @@ struct MangaDetailView: View {
     /// L3a (S171, Tachimanga v3.4): a library title whose saved chapters are on screen and that was checked against
     /// its source less than an hour ago — by a refresh or an earlier visit — isn't fetched again on open.
     private func skipsSource(force: Bool) async -> Bool {
-        guard !force, manga.inLibrary, !chapters.isEmpty, AppSettings.shared.detailRefreshHourly else { return false }
+        guard !force, !chapters.isEmpty, AppSettings.shared.detailRefreshHourly else { return false }
         let id = manga.id
         return await Task.detached { (try? UpdateScheduleQueries.checkedRecently(.manga, id: id)) ?? false }.value
     }
@@ -1940,25 +1940,6 @@ struct MangaDetailView: View {
         }
         isLoadingChapters = true
 
-        // Details first: a browse result usually carries only title + cover. A failure here is not fatal.
-        if let detail = try? await KeiyoushiBridge.shared.details(sourceId: sourceId, mangaURL: mangaURL) {
-            if let summary = detail.description, !summary.isEmpty,
-               manga.summary == nil || manga.summary!.isEmpty {
-                manga.summary = summary
-            }
-            if let author = detail.author, !author.isEmpty, manga.author == nil { manga.author = author }
-            if let artist = detail.artist, !artist.isEmpty, manga.artist == nil { manga.artist = artist }
-            let genres = KeiyoushiMapping.genres(detail.genre)
-            if !genres.isEmpty, manga.genres.isEmpty { manga.genres = genres }
-            let status = KeiyoushiMapping.status(detail.status)
-            if status != .unknown { manga.status = status }
-            // Also replaces a pre-S134 cover that points at the bridge's per-launch image proxy.
-            if manga.coverURL == nil || KeiyoushiCovers.isProxyURL(manga.coverURL),
-               let cover = detail.thumbnail_url.flatMap({ URL(string: $0) }) {
-                manga.coverURL = cover
-            }
-        }
-
         let fetched: [Chapter]
         let uploadDates: [String: Date]
         do {
@@ -2014,6 +1995,28 @@ struct MangaDetailView: View {
         }
 
         isLoadingChapters = false
+        guard !Task.isCancelled else { return }
+        // Details first: a browse result usually carries only title + cover. A failure here is not fatal.
+        if let detail = try? await KeiyoushiBridge.shared.details(sourceId: sourceId, mangaURL: mangaURL) {
+            if let summary = detail.description, !summary.isEmpty,
+               manga.summary == nil || manga.summary!.isEmpty {
+                manga.summary = summary
+            }
+            if let author = detail.author, !author.isEmpty, manga.author == nil { manga.author = author }
+            if let artist = detail.artist, !artist.isEmpty, manga.artist == nil { manga.artist = artist }
+            let genres = KeiyoushiMapping.genres(detail.genre)
+            if !genres.isEmpty, manga.genres.isEmpty { manga.genres = genres }
+            let status = KeiyoushiMapping.status(detail.status)
+            if status != .unknown { manga.status = status }
+            // Also replaces a pre-S134 cover that points at the bridge's per-launch image proxy.
+            if manga.coverURL == nil || KeiyoushiCovers.isProxyURL(manga.coverURL),
+               let cover = detail.thumbnail_url.flatMap({ URL(string: $0) }) {
+                manga.coverURL = cover
+            }
+        }
+
+        let enriched = manga
+        await Task.detached { try? MangaQueries.updateSourceMetadata(enriched) }.value
     }
 
     private func savedChapters(mangaId: String) async -> [Chapter] {

@@ -742,12 +742,12 @@ extension PanelPunkDiscovery {
         return items.filter { !SafeMode.hidesGenres($0.genres) }
     }
 
-    static func popular(fresh: Bool = false, update: ([PanelPunkExternalComic]) -> Void = { _ in }) async throws -> [PanelPunkExternalComic] {
+    static func popular(fresh: Bool = false, expanded: Bool = false, update: ([PanelPunkExternalComic]) -> Void = { _ in }) async throws -> [PanelPunkExternalComic] {
         let sources = await enabledSources()
         try Task.checkCancellation()
         guard !sources.isEmpty else { throw Failure.noSources }
         let key = sources.map(\.id).sorted().joined(separator: ",") + "|" + SuwayomiService.shared.baseURL
-        return try await cached("popular:v2:\(key)", fresh: fresh) {
+        return try await cached("popular:v3:\(expanded ? 3 : 1):\(key)", fresh: fresh) {
             var grouped: [String: PanelPunkExternalComic] = [:]
             var feedPositions: [String: Int] = [:]
             var success = false
@@ -761,9 +761,15 @@ extension PanelPunkDiscovery {
             }
             for source in sources {
                 do {
-                    let results = try await sourcePage(source, query: nil, page: 1)
+                    var seen = Set<String>()
+                    var offset = 0
+                    for page in 1...(expanded ? 3 : 1) {
+                    let results = try await sourcePage(source, query: nil, page: page)
                     success = true
-                    for (position, manga) in results.enumerated() {
+                    let unique = results.filter { seen.insert($0.id).inserted }
+                    if unique.isEmpty { break }
+                    for (index, manga) in unique.enumerated() {
+                        let position = offset + index
                         let match = ComicMigrationMatch(manga.title)
                         let key = PanelPunkMetron.normalized(match.title) + ":" + (match.year ?? "")
                         feedPositions[key] = min(feedPositions[key] ?? position, position)
@@ -776,7 +782,9 @@ extension PanelPunkDiscovery {
                             grouped[key]?.sources.append(manga)
                         }
                     }
+                    offset += unique.count
                     if !grouped.isEmpty { update(ordered()) }
+                    }
                 } catch {
                     try Task.checkCancellation()
                     lastError = error
