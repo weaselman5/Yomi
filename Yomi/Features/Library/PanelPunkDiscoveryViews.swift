@@ -468,7 +468,11 @@ struct PanelPunkExternalShelf: View {
 
     var body: some View {
         PanelPunkShelf {
-            if title == "New Releases", !comics.isEmpty {
+            if title == "Popular" {
+                NavigationLink { PanelPunkPopularCatalog(seed: comics) } label: {
+                    PanelPunkVerticalShelfLabel(title: title, icon: icon, height: width * 1.5)
+                }.buttonStyle(.plain)
+            } else if title == "New Releases", !comics.isEmpty {
                 NavigationLink {
                     if pullboxEnabled { PanelPunkPullboxCalendar(initialMode: "New Releases", seed: comics) }
                     else { PanelPunkReleaseCatalog(comics: comics, needsRefresh: !loaded) }
@@ -488,7 +492,7 @@ struct PanelPunkExternalShelf: View {
                 ForEach(arcs) { entity in
                     entityTile(entity, directory: .arcs, subtitle: "Story arc")
                 }
-                ForEach(title == "New Releases" ? Array(comics.prefix(40)) : comics) { comic in
+                ForEach(title == "Popular" ? Array(comics.prefix(30)) : (title == "New Releases" ? Array(comics.prefix(40)) : comics)) { comic in
                     PanelPunkDiscoveryPoster(comic: comic, width: width)
                 }
                 if title == "New Releases", !comics.isEmpty {
@@ -530,7 +534,7 @@ struct PanelPunkExternalShelf: View {
             if !Task.isCancelled && !loaded { canRetry = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            if title == "Today's Creator" || title == "New Releases" { day = Calendar.current.startOfDay(for: Date()) }
+            if title == "Today's Creator" || title == "New Releases" || title == "Popular" { day = Calendar.current.startOfDay(for: Date()) }
         }
     }
 
@@ -572,9 +576,9 @@ struct PanelPunkExternalShelf: View {
                     comics = results
                 }
             case "Popular":
-                comics = Array(try await PanelPunkDiscovery.popular(fresh: fresh) { results in
-                    comics = Array(results.prefix(30))
-                }.prefix(30))
+                comics = try await PanelPunkDiscovery.popular(fresh: fresh) { results in
+                    comics = results
+                }
             case "Essentials":
                 comics = PanelPunkDiscovery.essentials
             case "Story Arcs":
@@ -960,6 +964,42 @@ struct PanelPunkDirectoryTile: View {
         .onAppear {
             covers = (UserDefaults.standard.stringArray(forKey: directory.coverCacheKey) ?? [])
                 .compactMap(URL.init(string:))
+        }
+    }
+}
+
+
+struct PanelPunkPopularCatalog: View {
+    @State private var comics: [PanelPunkExternalComic]
+    @State private var query = ""
+    @State private var loading = false
+    @State private var error: String?
+    @State private var attempt = 0
+
+    init(seed: [PanelPunkExternalComic]) { _comics = State(initialValue: seed) }
+
+    var body: some View {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = comics.filter { term.isEmpty || $0.title.localizedCaseInsensitiveContains(term) }
+        PanelPunkEditorialCatalog(title: "Popular", icon: "chart.bar", comics: results) {
+            TextField("Search Popular", text: $query).textFieldStyle(.roundedBorder)
+            Button("Refresh catalog") { attempt += 1 }.disabled(loading)
+        } footer: {
+            if loading { ProgressView("Loading Popular…") }
+            if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+            if results.isEmpty && !loading { ContentUnavailableView.search(text: term) }
+        }
+        .task(id: attempt) {
+            loading = true
+            defer { loading = false }
+            do {
+                comics = try await PanelPunkDiscovery.popular(fresh: attempt > 0) { items in
+                    if !Task.isCancelled { comics = items }
+                }
+                error = nil
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
         }
     }
 }
