@@ -2492,6 +2492,8 @@ nonisolated struct ChapterListPrefs: Codable, Equatable {
 @MainActor
 private final class PanelPunkIssueCoverLoader {
     static let shared = PanelPunkIssueCoverLoader()
+    private var fetching = false
+    private var failed = Set<String>()
 
     func firstPage(chapter: Chapter, manga: Manga, bridge: JSBridge?) async -> String? {
         // This path only reads existing local files and cached page lists.
@@ -2508,8 +2510,29 @@ private final class PanelPunkIssueCoverLoader {
             return PageNames.scoped(cached, to: key).first
         }
         guard !Task.isCancelled else { return nil }
-        // Browsing must never fetch remote chapter lists for artwork.
-        return nil
+        // Serialize fallback requests and avoid repeating failures during this session.
+        while fetching {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return nil }
+        }
+        guard !Task.isCancelled, !failed.contains(key.digest) else { return nil }
+        if let cached = await Task.detached(priority: .utility, operation: { PageListCache.pages(for: key) }).value {
+            return PageNames.scoped(cached, to: key).first
+        }
+        guard !fetching else { return nil }
+        fetching = true
+        defer { fetching = false }
+        let pages: [String]
+        if let ref = KeiyoushiMapping.chapterRef(from: chapter.path) {
+            let items = (try? await KeiyoushiBridge.shared.pages(sourceId: ref.sourceId, chapterURL: ref.url, chapterName: ref.name)) ?? []
+            pages = items.sorted { $0.index < $1.index }.compactMap { $0.imageUrl ?? $0.url }
+        } else if SuwayomiService.chapterRef(from: chapter.path) != nil {
+            pages = (try? await SuwayomiService.shared.fetchPageURLs(chapterPath: chapter.path)) ?? []
+        } else if let bridge {
+            pages = await Task.detached(priority: .utility) { bridge.getPageList(chapterPath: chapter.path) }.value
+        } else { return nil }
+        guard !pages.isEmpty else { failed.insert(key.digest); return nil }
+        await Task.detached(priority: .utility) { PageListCache.store(pages, for: key) }.value
+        return PageNames.scoped(pages, to: key).first
     }
 }
 
@@ -2534,7 +2557,6 @@ private struct PanelPunkIssueCover: View {
                 } else {
                     KFImage(source: PageNames.source(page))
                         .coverSized()
-                        .onlyFromCache()
                         .resizable()
                         .scaledToFill()
                 }

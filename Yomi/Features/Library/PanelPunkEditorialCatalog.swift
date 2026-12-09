@@ -1174,6 +1174,29 @@ struct PanelPunkBrowsePagination: View {
 
 struct PanelPunkVersePopularityTest: View {
     private struct Record: Codable, Identifiable {
+        enum CodingKeys: String, CodingKey { case id, name, average_rating, review_count, reviews_count, rated_issues_count, cover_url, images }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func number(_ key: CodingKeys) -> Double? {
+                if let value = try? c.decode(Double.self, forKey: key) { return value }
+                if let value = try? c.decode(String.self, forKey: key) { return Double(value) }
+                return nil
+            }
+            func integer(_ key: CodingKeys) -> Int? {
+                if let value = try? c.decode(Int.self, forKey: key) { return value }
+                if let value = try? c.decode(String.self, forKey: key) { return Int(value) }
+                return nil
+            }
+            guard let identifier = integer(.id) else { throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "Missing numeric series ID") }
+            id = identifier
+            name = try? c.decode(String.self, forKey: .name)
+            average_rating = number(.average_rating)
+            review_count = integer(.review_count)
+            reviews_count = integer(.reviews_count)
+            rated_issues_count = integer(.rated_issues_count)
+            cover_url = try? c.decode(String.self, forKey: .cover_url)
+            images = try? c.decode(PanelPunkVerse.Images.self, forKey: .images)
+        }
         let id: Int
         let name: String?
         let average_rating: Double?

@@ -345,7 +345,7 @@ private struct ContinueShelfLabel: View {
 
     private var circleLabel: some View {
         let diameter = PanelPunkShelfSize.width(resumeSize, base: 130)
-        let cream = Color(red: 0.98, green: 0.95, blue: 0.86)
+        let cream = Color(red: 245.0 / 255, green: 230.0 / 255, blue: 200.0 / 255)
         let issue = chapterName.map { name -> String in
             let stripped = name.replacingOccurrences(of: title, with: "", options: .caseInsensitive)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -372,11 +372,12 @@ private struct ContinueShelfLabel: View {
                 }
                 .frame(width: diameter, height: diameter)
                 .clipShape(Circle())
-                Circle().strokeBorder(Color.red, lineWidth: 3)
+                Circle().strokeBorder(Color.red, lineWidth: 5)
                 Circle().trim(from: 0, to: min(max(progress, 0), 1))
-                    .stroke(cream, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .stroke(cream, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .padding(8)
+                    .padding(4)
+                Circle().strokeBorder(Color.red, lineWidth: 1.5)
                 if isLoading {
                     ProgressView().padding(12).background(.ultraThinMaterial, in: Circle())
                 } else {
