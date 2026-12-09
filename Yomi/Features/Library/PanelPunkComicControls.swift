@@ -84,6 +84,8 @@ struct PanelPunkDetailHero<Metadata: View, Actions: View>: View {
     var customPath: String? = nil
     let coverWidth: CGFloat
     var topPadding: CGFloat = 116
+    var comicID: String? = nil
+    var logoYear: String? = nil
     @ViewBuilder var metadata: Metadata
     @ViewBuilder var actions: Actions
 
@@ -91,7 +93,7 @@ struct PanelPunkDetailHero<Metadata: View, Actions: View>: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .bottom, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    PanelPunkLogoTitle(name: title, height: 90, variant: "wide") {
+                    PanelPunkLogoTitle(name: title, height: 90, variant: "wide", comicID: comicID, year: logoYear) {
                         Text(title)
                             .font(.system(size: 34, weight: .black, design: .default))
                             .fixedSize(horizontal: false, vertical: true)

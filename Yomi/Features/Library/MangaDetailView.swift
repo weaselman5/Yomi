@@ -294,6 +294,7 @@ struct MangaDetailView: View {
     // MARK: - Body
 
     @State private var showPanelPunkActions = false
+    @State private var showTitleLogoEditor = false
     @State private var showPanelPunkLinks = false
     @State private var confirmLibraryRemoval = false
     @State private var recommendations: [PanelPunkExternalComic] = []
@@ -682,9 +683,13 @@ struct MangaDetailView: View {
                         Label("Mark all as unread", systemImage: "circle")
                     }
                 }
+                Button("Edit Title Logo") { showPanelPunkActions = false; showTitleLogoEditor = true }
                 Button("Alternate website links") { showPanelPunkActions = false; showPanelPunkLinks = true }
                 Button("Close") { showPanelPunkActions = false }
                 }.padding(20).frame(minWidth: 260).buttonStyle(.plain)
+            }
+            .sheet(isPresented: $showTitleLogoEditor) {
+                NavigationStack { PanelPunkLogoSettings(comicID: manga.id, comicTitle: PanelPunkMetron.displayTitle(manga), comicYear: PanelPunkMetron.publicationYear(manga)) }
             }
             .sheet(isPresented: $showPanelPunkLinks) {
                 NavigationStack { PanelPunkWebLinksView(storageKey: "panelpunk.webLinks." + manga.id) }
@@ -737,7 +742,7 @@ struct MangaDetailView: View {
             PanelPunkDetailHero(title: PanelPunkMetron.displayTitle(manga),
                                 preferred: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL,
                                 fallback: manga.coverURL, customPath: manga.resolvedCustomCoverPath,
-                                coverWidth: coverWidth) {
+                                coverWidth: coverWidth, comicID: manga.id, logoYear: PanelPunkMetron.publicationYear(manga)) {
                 let metadata = PanelPunkMetron.heroMetadata(manga)
                 if !metadata.isEmpty {
                     Text(metadata).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85))

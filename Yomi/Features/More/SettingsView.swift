@@ -1474,6 +1474,36 @@ struct PanelPunkOutlineNumber: View {
 
 
 @MainActor enum PanelPunkLogoComics {
+    static let logoMemory = NSCache<NSString, UIImage>()
+    static func image(_ value: String) async -> UIImage? {
+        if let image = logoMemory.object(forKey: value as NSString) { return image }
+        guard let url = URL(string: value), url.scheme == "https" else { return nil }
+        let directory = PanelPunkArtwork.imageFile(value).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TransparentLogos", isDirectory: true)
+        let destination = directory.appendingPathComponent(PanelPunkArtwork.imageFile(value).deletingPathExtension().lastPathComponent + ".image")
+        if let data = try? Data(contentsOf: destination), let image = UIImage(data: data) {
+            logoMemory.setObject(image, forKey: value as NSString)
+            return image
+        }
+        let request = URLRequest(url: url, timeoutInterval: 20)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let image = UIImage(data: data) else { return nil }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: destination, options: .atomic)
+        logoMemory.setObject(image, forKey: value as NSString)
+        return image
+    }
+    static func qualified(_ name: String, year: String?) -> String {
+        guard let year, Int(year) != nil, titleParts(name).1 == nil else { return name }
+        return name + " (" + year + ")"
+    }
+    static func alias(_ name: String) -> String {
+        guard let range = name.range(of: " by ", options: .caseInsensitive) else { return name }
+        let suffix = String(name[range.upperBound...])
+        guard suffix.contains("&") || suffix.localizedCaseInsensitiveContains(" and ") else { return name }
+        let title = String(name[..<range.lowerBound])
+        return qualified(title, year: titleParts(name).1.map { String($0) })
+    }
     static var cached: [String: String] = UserDefaults.standard.dictionary(forKey: "ppLogoURLs.v3") as? [String: String] ?? [:]
     static var overrides: [String: String] = UserDefaults.standard.dictionary(forKey: "ppLogoOverrides") as? [String: String] ?? [:]
     static var candidateURLs: [String: [String: String]] = [:]
@@ -1517,20 +1547,21 @@ struct PanelPunkOutlineNumber: View {
     static var filenames: [String: [String]] = [:]
     static var attempts = Set<String>()
     static var failures = Set<String>()
-    static func logo(_ name: String, force: Bool = false, variant: String = "default") async -> UIImage? {
+    static func logo(_ name: String, force: Bool = false, variant: String = "default", comicID: String? = nil) async -> UIImage? {
         let baseKey = PanelPunkMetron.normalized(name)
         let key = variant == "default" ? baseKey : baseKey + ":" + variant
         guard !key.isEmpty else { return nil }
         attempts.insert(key)
-        if !force, let url = overrides[baseKey], let image = await PanelPunkArtwork.image(url) { return image }
+        if !force, let comicID, let url = overrides["comic:" + comicID], let image = await PanelPunkLogoComics.image(url) { return image }
+        if !force, let url = overrides[baseKey], let image = await PanelPunkLogoComics.image(url) { return image }
         if force { misses.removeValue(forKey: key); cached.removeValue(forKey: key) }
         diagnostics[key] = "Searching file namespace…"
-        if let url = cached[key] { if let image = await PanelPunkArtwork.image(url) { diagnostics[key] = "Cached logo: " + url; return image }; cached.removeValue(forKey: key) }
+        if let url = cached[key] { if let image = await PanelPunkLogoComics.image(url) { diagnostics[key] = "Cached logo: " + url; return image }; cached.removeValue(forKey: key) }
         guard misses[key].map({ Date().timeIntervalSince($0) < 86400 }) != true else { return nil }
         while busy {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil }
         }
-        if let url = cached[key] { let image = await PanelPunkArtwork.image(url); diagnostics[key] = image == nil ? "Cached URL image failed" : "Cached logo loaded"; return image }
+        if let url = cached[key] { let image = await PanelPunkLogoComics.image(url); diagnostics[key] = image == nil ? "Cached URL image failed" : "Cached logo loaded"; return image }
         guard !Task.isCancelled else { return nil }
         busy = true
         defer { busy = false }
@@ -1538,7 +1569,7 @@ struct PanelPunkOutlineNumber: View {
             var components = URLComponents(string: "https://logocomics.fandom.com/api.php")!
             components.queryItems = [
                 .init(name: "action", value: "query"), .init(name: "generator", value: "search"),
-                .init(name: "gsrsearch", value: name + " logo"), .init(name: "gsrnamespace", value: "6"),
+                .init(name: "gsrsearch", value: alias(name) + " logo"), .init(name: "gsrnamespace", value: "6"),
                 .init(name: "gsrlimit", value: "50"), .init(name: "prop", value: "imageinfo"),
                 .init(name: "iiprop", value: "url"), .init(name: "iiurlwidth", value: "800"),
                 .init(name: "format", value: "json")
@@ -1562,14 +1593,15 @@ struct PanelPunkOutlineNumber: View {
                 return (page.title, info.thumburl ?? info.url)
             }, uniquingKeysWith: { first, _ in first })
             let ranked = pages.values.compactMap { page -> (Page, Int)? in
-                guard let score = score(page.title, name: name) else { return nil }
-                return (page, score)
+                if let exact = score(page.title, name: name) { return (page, exact + 20) }
+                guard let alternative = score(page.title, name: alias(name)) else { return nil }
+                return (page, alternative)
             }.sorted { $0.1 == $1.1 ? $0.0.title < $1.0.title : $0.1 > $1.1 }
             guard let best = ranked.first else { diagnostics[key] = "\(pages.count) files returned; no title matches"; misses[key] = Date(); return nil }
             let chosen = ranked.filter { $0.1 == best.1 }.map { $0.0 }
             guard chosen.count == 1, let info = chosen.first?.imageinfo?.first else { diagnostics[key] = "Multiple equally ranked logos; select a file manually"; misses[key] = Date(); return nil }
             let value = info.thumburl ?? info.url
-            guard value.hasPrefix("https://"), let image = await PanelPunkArtwork.image(value) else { diagnostics[key] = "Matched filename, but image download or decode failed"; failures.insert(key); return nil }
+            guard value.hasPrefix("https://"), let image = await PanelPunkLogoComics.image(value) else { diagnostics[key] = "Matched filename, but image download or decode failed"; failures.insert(key); return nil }
             diagnostics[key] = "Matched and decoded: " + (chosen.first?.title ?? name) + "\nProvider: Logo Comics Wiki\nURL: " + value
             failures.remove(key)
             cached[key] = value
@@ -1604,6 +1636,9 @@ struct PanelPunkLogoTitle<Fallback: View>: View {
     var publisher = false
     var height: CGFloat = 85
     var variant = "default"
+    var comicID: String? = nil
+    var year: String? = nil
+    @AppStorage("ppLogoRevision") private var revision = 0
     @ViewBuilder var fallback: () -> Fallback
     @AppStorage("ppTitleLogos") private var titleLogos = true
     @AppStorage("ppPublisherLogos") private var publisherLogos = true
@@ -1615,11 +1650,11 @@ struct PanelPunkLogoTitle<Fallback: View>: View {
             if enabled, loadedName == name, let image {
                 Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: height).accessibilityLabel(name)
             } else { fallback() }
-        }.task(id: name + ":" + variant + ":" + String(enabled)) {
+        }.task(id: "\(name):\(variant):\(enabled):\(comicID ?? ""):\(year ?? ""):\(revision)") {
             image = nil
             loadedName = name
             guard enabled else { return }
-            let result = await PanelPunkLogoComics.logo(name, variant: variant)
+            let result = await PanelPunkLogoComics.logo(PanelPunkLogoComics.qualified(name, year: year), variant: variant, comicID: comicID)
             guard !Task.isCancelled else { return }
             image = result
         }
@@ -1627,6 +1662,14 @@ struct PanelPunkLogoTitle<Fallback: View>: View {
 }
 
 struct PanelPunkLogoSettings: View {
+    var comicID: String? = nil
+    var comicTitle: String = ""
+    var comicYear: String? = nil
+    @AppStorage("ppLogoRevision") private var revision = 0
+    private var overrideKey: String {
+        if let comicID { return "comic:" + comicID }
+        return PanelPunkMetron.normalized(testedName)
+    }
     @AppStorage("ppTitleLogos") private var titleLogos = true
     @AppStorage("ppPublisherLogos") private var publisherLogos = true
     @State private var searchName = ""
@@ -1685,20 +1728,26 @@ struct PanelPunkLogoSettings: View {
                 TextField("Custom title or publisher", text: $searchName)
                 Button("Search logo") { runLogoTest(searchName) }.disabled(testing || searchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            Section("Saved logos") {
+                Text("\(PanelPunkLogoComics.overrides.count) manual assignments")
+                Text("\(PanelPunkLogoComics.misses.count) unmatched searches this session")
+            }
             Section("Diagnostics") {
                 Text("Searched: \(PanelPunkLogoComics.attempts.count) · Cached: \(PanelPunkLogoComics.cached.count) · Unmatched: \(PanelPunkLogoComics.misses.count) · Errors: \(PanelPunkLogoComics.failures.count)")
                 if !report.isEmpty { Text(report).textSelection(.enabled) }
                 if let preview { Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 160) }
                 if let url = selectedURL, preview != nil {
                     Button("Use This Logo") {
-                        PanelPunkLogoComics.overrides[PanelPunkMetron.normalized(testedName)] = url
+                        PanelPunkLogoComics.overrides[overrideKey] = url
+                        revision += 1
                         UserDefaults.standard.set(PanelPunkLogoComics.overrides, forKey: "ppLogoOverrides")
                         report = "Saved override: " + selectedFile
                     }
                 }
                 if !testedName.isEmpty {
                     Button("Clear Manual Override") {
-                        PanelPunkLogoComics.overrides.removeValue(forKey: PanelPunkMetron.normalized(testedName))
+                        PanelPunkLogoComics.overrides.removeValue(forKey: overrideKey)
+                        revision += 1
                         UserDefaults.standard.set(PanelPunkLogoComics.overrides, forKey: "ppLogoOverrides")
                         runLogoTest(testedName)
                     }.disabled(testing)
@@ -1711,14 +1760,17 @@ struct PanelPunkLogoSettings: View {
                         preview = nil
                         Task {
                             defer { testing = false }
-                            preview = await PanelPunkArtwork.image(url)
+                            preview = await PanelPunkLogoComics.image(url)
                             if preview != nil { selectedURL = url; selectedFile = file }
                             report = file
                         }
                     } label: { Text(file).font(.caption) }.disabled(testing)
                 }
             }
-        }.navigationTitle("Logo Comics")
+        }.navigationTitle(comicID == nil ? "Logo Comics" : "Edit Title Logo")
+            .onAppear {
+                if comicID != nil && searchName.isEmpty { searchName = PanelPunkLogoComics.qualified(comicTitle, year: comicYear) }
+            }
     }
 }
 
