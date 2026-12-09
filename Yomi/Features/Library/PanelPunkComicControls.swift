@@ -91,9 +91,11 @@ struct PanelPunkDetailHero<Metadata: View, Actions: View>: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .bottom, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(title)
-                        .font(.system(size: 34, weight: .black, design: .default))
-                        .fixedSize(horizontal: false, vertical: true)
+                    PanelPunkLogoTitle(name: title, height: 90, variant: "wide") {
+                        Text(title)
+                            .font(.system(size: 34, weight: .black, design: .default))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     metadata
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 PanelPunkDetailCover(preferred: preferred, fallback: fallback, customPath: customPath)

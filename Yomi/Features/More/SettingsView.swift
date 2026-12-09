@@ -1474,7 +1474,7 @@ struct PanelPunkOutlineNumber: View {
 
 
 @MainActor enum PanelPunkLogoComics {
-    static var cached: [String: String] = UserDefaults.standard.dictionary(forKey: "ppLogoURLs") as? [String: String] ?? [:]
+    static var cached: [String: String] = UserDefaults.standard.dictionary(forKey: "ppLogoURLs.v2") as? [String: String] ?? [:]
     static var misses: [String: Date] = [:]
     static var busy = false
     static var diagnostics: [String: String] = [:]
@@ -1488,7 +1488,7 @@ struct PanelPunkOutlineNumber: View {
         attempts.insert(key)
         if force { misses.removeValue(forKey: key); cached.removeValue(forKey: key) }
         diagnostics[key] = "Searching file namespace…"
-        if let url = cached[key] { let image = await PanelPunkArtwork.image(url); diagnostics[key] = image == nil ? "Cached URL image failed" : "Cached logo loaded"; return image }
+        if let url = cached[key] { if let image = await PanelPunkArtwork.image(url) { diagnostics[key] = "Cached logo: " + url; return image }; cached.removeValue(forKey: key) }
         guard misses[key].map({ Date().timeIntervalSince($0) < 86400 }) != true else { return nil }
         while busy {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil }
@@ -1526,15 +1526,19 @@ struct PanelPunkOutlineNumber: View {
                 let normalized = PanelPunkMetron.normalized(stem)
                 return normalized == baseKey + "logo" || normalized == baseKey || (variant != "default" && [baseKey + "logo" + variant, baseKey + variant + "logo", baseKey + variant].contains(normalized))
             }
-            let preferred = matches.filter { PanelPunkMetron.normalized($0.title).contains(variant) }
-            let chosen = preferred.count == 1 ? preferred : matches
+            let preferred = matches.filter { page in
+                let stem = (String(page.title.dropFirst(5)) as NSString).deletingPathExtension
+                let normalized = PanelPunkMetron.normalized(stem)
+                return variant != "default" && [baseKey + "logo" + variant, baseKey + variant + "logo", baseKey + variant].contains(normalized)
+            }
+            let chosen = preferred.isEmpty ? matches : preferred
             guard chosen.count == 1, let info = chosen.first?.imageinfo?.first else { diagnostics[key] = "\(pages.count) files returned; \(matches.count) exact matches"; misses[key] = Date(); return nil }
             let value = info.thumburl ?? info.url
             guard value.hasPrefix("https://"), let image = await PanelPunkArtwork.image(value) else { diagnostics[key] = "Matched filename, but image download or decode failed"; failures.insert(key); return nil }
-            diagnostics[key] = "Matched and decoded: " + (matches.first?.title ?? name)
+            diagnostics[key] = "Matched and decoded: " + (chosen.first?.title ?? name) + "\nProvider: Logo Comics Wiki\nURL: " + value
             failures.remove(key)
             cached[key] = value
-            UserDefaults.standard.set(cached, forKey: "ppLogoURLs")
+            UserDefaults.standard.set(cached, forKey: "ppLogoURLs.v2")
             return image
         } catch { diagnostics[key] = error.localizedDescription; failures.insert(key); return nil }
     }
@@ -1576,7 +1580,7 @@ struct PanelPunkLogoTitle<Fallback: View>: View {
             if enabled, loadedName == name, let image {
                 Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: height).accessibilityLabel(name)
             } else { fallback() }
-        }.task(id: name + String(enabled)) {
+        }.task(id: name + ":" + variant + ":" + String(enabled)) {
             image = nil
             loadedName = name
             guard enabled else { return }
@@ -1603,8 +1607,8 @@ struct PanelPunkLogoSettings: View {
         report = "Testing " + name + "…"
         Task {
             defer { testing = false }
-            let key = PanelPunkMetron.normalized(name)
-            preview = await PanelPunkLogoComics.logo(name, force: true)
+            let key = PanelPunkMetron.normalized(name) + ":wide"
+            preview = await PanelPunkLogoComics.logo(name, force: true, variant: "wide")
             report = name + ": " + (PanelPunkLogoComics.diagnostics[key] ?? "No result")
             returnedFiles = PanelPunkLogoComics.filenames[key] ?? []
         }
@@ -1627,7 +1631,7 @@ struct PanelPunkLogoSettings: View {
                 Toggle("Title logos", isOn: $titleLogos)
                 Toggle("Publisher logos", isOn: $publisherLogos)
                 Text("\(PanelPunkLogoComics.cached.count) cached logo matches").font(.caption)
-                Text("Exact filename matches only. Existing text and bundled logos are used when no reliable match is found.").font(.caption).foregroundStyle(.secondary)
+                Text("Tests use the same wide logo lookup as Home, detail pages and Roulette. Exact filename matches only; ambiguous matches use text.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Publisher tests") {
                 ForEach(["Marvel", "DC Comics", "Image Comics"], id: \.self) { name in
@@ -1635,7 +1639,7 @@ struct PanelPunkLogoSettings: View {
                 }
             }
             Section("Comic title tests") {
-                ForEach(["Batman", "Superman", "The Amazing Spider-Man", "Spawn", "The Walking Dead", "Invincible"], id: \.self) { name in
+                ForEach(["X-Men: Deadly Genesis", "Absolute Superman", "Absolute Batman", "100 Bullets", "Batman", "Superman", "The Amazing Spider-Man", "Spawn", "The Walking Dead", "Invincible"], id: \.self) { name in
                     Button(name) { runLogoTest(name) }.disabled(testing)
                 }
                 TextField("Custom title or publisher", text: $searchName)
