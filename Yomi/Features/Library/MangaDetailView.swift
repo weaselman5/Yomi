@@ -1686,7 +1686,7 @@ struct MangaDetailView: View {
 
         // Library manga: show the saved chapter list at once; every path below refreshes it from the source
         // (opening took ~470 ms on device and far longer for Keiyoushi sources under the JVM, RESEARCH §23.6).
-        if manga.inLibrary && chapters.isEmpty {
+        if chapters.isEmpty {
             let saved = await Task.detached(priority: .userInitiated) {
                 (try? ChapterQueries.fetchAll(mangaId: mangaId)) ?? []
             }.value
