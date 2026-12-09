@@ -509,6 +509,7 @@ struct PanelPunkProviderConnection: View {
             if provider == "verse" {
                 Section("Discovery") {
                     Toggle("Prefer VerseDB for supported directories", isOn: $preferred).disabled(!saved)
+                    NavigationLink("Test Popular Catalog") { PanelPunkVersePopularityTest() }.disabled(!saved)
                     Link("Comic book data from VerseDB", destination: URL(string: "https://versedb.com/")!)
                     Link("API documentation", destination: URL(string: "https://versedb.com/api/docs")!)
                     Text("Personal use; catalog reads only. Cached requests are reused, with conservative request budgets and Retry-After protection. No background catalog mirroring. Existing metadata providers remain available.")
@@ -1167,5 +1168,105 @@ struct PanelPunkBrowsePagination: View {
         }
         .buttonStyle(.bordered).tint(.red)
         .padding(6).background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+
+struct PanelPunkVersePopularityTest: View {
+    private struct Record: Codable, Identifiable {
+        let id: Int
+        let name: String?
+        let average_rating: Double?
+        let review_count: Int?
+        let reviews_count: Int?
+        let rated_issues_count: Int?
+        let cover_url: String?
+        let images: PanelPunkVerse.Images?
+        var reviews: Int? { review_count ?? reviews_count }
+        var cover: URL? { images?.url ?? cover_url.flatMap(URL.init(string:)) }
+    }
+    @State private var records: [Record] = []
+    @State private var report = ""
+    @State private var busy = false
+
+    var body: some View {
+        List {
+            Section {
+                Button("Run catalog test") { Task { await run() } }.disabled(busy)
+                if busy { ProgressView("Sampling VerseDB…") }
+                Text("Samples up to 100 released English-language comic series sorted by average rating. This is a diagnostic, not a verified trending chart.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !report.isEmpty {
+                    Text(report).font(.footnote).textSelection(.enabled)
+                    ShareLink(item: report)
+                }
+            }
+            Section("Most reviewed in sample") {
+                ForEach(records.prefix(25)) { record in
+                    HStack {
+                        if let cover = record.cover {
+                            CoverImage(url: cover).frame(width: 44, height: 66).clipped()
+                        }
+                        VStack(alignment: .leading) {
+                            Text(record.name ?? "Unnamed series")
+                            Text("Reviews: \(record.reviews.map(String.init) ?? "Unavailable")")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }.navigationTitle("Test Popular Catalog")
+    }
+
+    private func run() async {
+        busy = true
+        records = []
+        report = ""
+        defer { busy = false }
+        let start = Date()
+        do {
+            var sample: [Record] = []
+            var seen = Set<Int>()
+            var total: Int?
+            for page in 1...2 {
+                let response: PanelPunkVerse.Envelope<[Record]> = try await PanelPunkVerse.envelope("series", query: [
+                    .init(name: "medium", value: "comic"),
+                    .init(name: "languages", value: "en"),
+                    .init(name: "hide_unreleased", value: "true"),
+                    .init(name: "sort", value: "average_rating"),
+                    .init(name: "direction", value: "desc"),
+                    .init(name: "limit", value: "50"),
+                    .init(name: "page", value: String(page))
+                ], fresh: true)
+                total = response.meta?.total ?? total
+                sample += response.data.filter { seen.insert($0.id).inserted }
+                if response.data.isEmpty || (response.meta?.last_page ?? 2) <= page { break }
+            }
+            let counts = sample.compactMap(\.reviews)
+            let rated = sample.filter { ($0.average_rating ?? 0) > 0 }.count
+            let reviewed = counts.filter { $0 > 0 }.count
+            let average = counts.isEmpty ? 0 : Double(counts.reduce(0, +)) / Double(counts.count)
+            records = sample.filter { ($0.reviews ?? 0) > 0 }.sorted {
+                if $0.reviews != $1.reviews { return ($0.reviews ?? 0) > ($1.reviews ?? 0) }
+                return ($0.average_rating ?? 0) > ($1.average_rating ?? 0)
+            }
+            let percent = sample.isEmpty ? 0 : 100.0 * Double(rated) / Double(sample.count)
+            let reviewPercent = sample.isEmpty ? 0 : 100.0 * Double(reviewed) / Double(sample.count)
+            report = [
+                "Connection successful",
+                "Eligible total: \(total.map(String.init) ?? "Unavailable")",
+                "Sampled: \(sample.count)",
+                "Rated: \(rated) (\(String(format: "%.1f", percent))%)",
+                "With reviews: \(reviewed) (\(String(format: "%.1f", reviewPercent))%)",
+                "Review count field present: \(counts.count)/\(sample.count)",
+                "Average reviews (known counts): \(counts.isEmpty ? "Unavailable" : String(format: "%.2f", average))",
+                "Maximum reviews: \(counts.max().map(String.init) ?? "Unavailable")",
+                "Elapsed: \(String(format: "%.2f", Date().timeIntervalSince(start)))s",
+                "Top reviewed series in sample:",
+                records.prefix(25).map { "\($0.name ?? "Unnamed") — \($0.reviews ?? 0)" }.joined(separator: "\n")
+            ].joined(separator: "\n")
+        } catch {
+            report = "Catalog test failed: \(error.localizedDescription)"
+        }
     }
 }
