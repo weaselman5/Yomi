@@ -344,7 +344,8 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         if key.hasPrefix("pullbox:") { return 86_400 }
         if key.hasPrefix("verse:") { return 7 * 86_400 }
         if key.hasPrefix("gcd:") { return 3600 } // GCD cover URLs can be signed and expire.
-        if key.hasPrefix("popular:") || key.contains("store_date_range") { return 21_600 }
+        if key.hasPrefix("popular:") { return 86_400 }
+        if key.contains("store_date_range") { return 21_600 }
         let directoryPaths = ["character", "team", "imprint", "creator"]
         if directoryPaths.contains(where: { key.hasPrefix("metron:\($0):") || key.hasPrefix("metron:\($0)/") })
             || key.hasPrefix("cv:list:locations:") || key.hasPrefix("cv:list:story_arcs:")
@@ -746,7 +747,7 @@ extension PanelPunkDiscovery {
         try Task.checkCancellation()
         guard !sources.isEmpty else { throw Failure.noSources }
         let key = sources.map(\.id).sorted().joined(separator: ",") + "|" + SuwayomiService.shared.baseURL
-        return try await cached("popular:\(key)", fresh: fresh) {
+        return try await cached("popular:v2:\(key)", fresh: fresh) {
             var grouped: [String: PanelPunkExternalComic] = [:]
             var feedPositions: [String: Int] = [:]
             var success = false
@@ -762,7 +763,7 @@ extension PanelPunkDiscovery {
                 do {
                     let results = try await sourcePage(source, query: nil, page: 1)
                     success = true
-                    for (position, manga) in results.prefix(12).enumerated() {
+                    for (position, manga) in results.enumerated() {
                         let match = ComicMigrationMatch(manga.title)
                         let key = PanelPunkMetron.normalized(match.title) + ":" + (match.year ?? "")
                         feedPositions[key] = min(feedPositions[key] ?? position, position)
