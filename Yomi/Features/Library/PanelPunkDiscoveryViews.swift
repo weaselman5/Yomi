@@ -952,25 +952,9 @@ struct PanelPunkDirectoryTile: View {
                     }
             } else { PanelPunkDirectoryView(directory: directory) }
         } label: {
-            HStack(alignment: .center, spacing: 12) {
-                ZStack {
-                    if covers.isEmpty { Image(systemName: icon).font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
-                    ForEach(Array(covers.enumerated()), id: \.offset) { entry in
-                        CoverImage(url: entry.element)
-                            .frame(width: PanelPunkShelfSize.width(size, base: 48), height: PanelPunkShelfSize.width(size, base: 72))
-                            .clipped().clipShape(RoundedRectangle(cornerRadius: 4))
-                            .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
-                            .offset(x: CGFloat(entry.offset - 1) * 12)
-                    }
-                }.frame(width: PanelPunkShelfSize.width(size, base: 82))
-                    .clipped()
-                PanelPunkHubTitle(name: directory.rawValue)
+            PanelPunkHubCircle(name: directory.rawValue, size: size, color: color) { diameter in
+                PanelPunkHubCollage(covers: covers, icon: icon, diameter: diameter)
             }
-            .padding(12)
-            .frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))
-            .foregroundStyle(.white)
-            .background(LinearGradient(colors: [color, color.opacity(0.85), color.opacity(0.65)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .onAppear {

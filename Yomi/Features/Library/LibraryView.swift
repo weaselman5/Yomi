@@ -2317,7 +2317,7 @@ private struct PanelPunkHomeHubs: View {
 
     private func cardShelf(_ section: PanelPunkHomeSection, icon: String) -> some View {
         let cards = homeLayout[section].filter(\.visible)
-        let height = cards.map { PanelPunkShelfSize.width(homeLayout.size($0, in: section, fallback: size), base: 110) }.max() ?? 0
+        let height = cards.map { PanelPunkShelfSize.width(homeLayout.size($0, in: section, fallback: size), base: 130) + 26 }.max() ?? 0
         return PanelPunkShelf {
             PanelPunkVerticalShelfLabel(title: row, icon: icon, height: height)
         } content: {
@@ -2381,14 +2381,14 @@ private struct PanelPunkHomeHubs: View {
             }.buttonStyle(.plain)
         case "Punk Roulette":
             NavigationLink { PanelPunkRoulette(titles: titles) } label: {
-                HStack(alignment: .center, spacing: 12) {
-                    Image("OnboardingIcon").resizable().scaledToFit().frame(width: 42, height: 48)
-                    Text("?").font(.system(size: 32, weight: .black)).foregroundStyle(Color(red: 1, green: 0.92, blue: 0.76))
-                    PanelPunkHubTitle(name: name)
-                }.padding(12).frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))
-                    .foregroundStyle(.white)
-                    .background(LinearGradient(colors: [.teal, .teal.opacity(0.85), .teal.opacity(0.65)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
+                PanelPunkHubCircle(name: name, size: size, color: .teal) { diameter in
+                    HStack(spacing: 3) {
+                        Image("OnboardingIcon").resizable().scaledToFit()
+                            .frame(width: diameter * 0.43, height: diameter * 0.54)
+                        Text("?").font(.system(size: diameter * 0.35, weight: .black))
+                            .foregroundStyle(Color(red: 1, green: 0.92, blue: 0.76))
+                    }
+                }
             }.buttonStyle(.plain)
         default:
             NavigationLink { PanelPunkFavoritesPage() } label: {
@@ -2468,34 +2468,26 @@ private struct PanelPunkHomeHubs: View {
     }
 
     private func tile(_ name: String, size: Int, color: Color, items: [Manga], icon: String = "books.vertical", covers: [URL] = []) -> some View {
-        let artwork = covers.isEmpty ? items.map { PanelPunkArtwork.seriesCover($0) ?? $0.coverURL } : covers.map(Optional.some)
-        return HStack(alignment: .center, spacing: 12) {
-            ZStack {
-                if artwork.isEmpty { Image(systemName: icon).font(.largeTitle).foregroundStyle(.white.opacity(0.8)) }
-                if name == PanelPunkCollectionsView.Kind.publisher.rawValue {
+        let artwork = covers.isEmpty ? items.compactMap { PanelPunkArtwork.seriesCover($0) ?? $0.coverURL } : covers
+        return PanelPunkHubCircle(name: name, size: size, color: color) { diameter in
+            if name == PanelPunkCollectionsView.Kind.publisher.rawValue {
+                ZStack {
                     ForEach(Array(["marvel", "dc-comics", "image-comics"].enumerated()), id: \.offset) { entry in
                         ZStack {
                             Color.white
-                            PanelPunkLogoTitle(name: ["Marvel", "DC Comics", "Image Comics"][entry.offset], publisher: true, height: 72, variant: "portrait") { Image("Publisher-" + entry.element).resizable().scaledToFit() }.padding(2)
-                        }.frame(width: PanelPunkShelfSize.width(publisherLogoSize, base: 48), height: PanelPunkShelfSize.width(publisherLogoSize, base: 72))
+                            PanelPunkLogoTitle(name: ["Marvel", "DC Comics", "Image Comics"][entry.offset], publisher: true, height: 72, variant: "portrait") { Image("Publisher-" + entry.element).resizable().scaledToFit() }
+                                .padding(2)
+                        }
+                        .frame(width: diameter * 0.38, height: diameter * 0.57)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
-                        .offset(x: CGFloat(entry.offset - 1) * 19)
+                        .offset(x: CGFloat(entry.offset - 1) * diameter * 0.20)
                     }
-                } else {
-                ForEach(Array(artwork.prefix(3).enumerated()), id: \.offset) { entry in
-                    CoverImage(url: entry.element).frame(width: PanelPunkShelfSize.width(size, base: 48), height: PanelPunkShelfSize.width(size, base: 72)).clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                        .rotationEffect(.degrees(Double(entry.offset - 1) * 12))
-                        .offset(x: CGFloat(entry.offset - 1) * 12)
                 }
-                }
-            }.frame(width: PanelPunkShelfSize.width(size, base: 82))
-                .clipped()
-            PanelPunkHubTitle(name: name)
-        }.padding(12).frame(width: PanelPunkShelfSize.width(size, base: 205), height: PanelPunkShelfSize.width(size, base: 105))
-            .foregroundStyle(.white)
-            .background(LinearGradient(colors: [color, color.opacity(0.85), color.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12))
+            } else {
+                PanelPunkHubCollage(covers: artwork, icon: icon, diameter: diameter)
+            }
+        }
     }
 }
 
@@ -2738,5 +2730,69 @@ struct PanelPunkHubTitle: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel(name)
+    }
+}
+
+
+// Shared sizing and shape for Discover and My Library shortcuts.
+struct PanelPunkHubCircle<Artwork: View>: View {
+    let name: String
+    let size: Int
+    let color: Color
+    @Environment(\.yomiCanvas) private var canvas
+    @ViewBuilder let artwork: (CGFloat) -> Artwork
+
+    var body: some View {
+        let diameter = PanelPunkShelfSize.width(size, base: 130)
+        VStack(spacing: 6) {
+            ZStack {
+                Circle().fill(LinearGradient(colors: [color, color.opacity(0.85), color.opacity(0.65)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                artwork(diameter)
+                    .frame(width: diameter, height: diameter)
+                    .clipShape(Circle())
+            }
+            .frame(width: diameter, height: diameter)
+            .overlay { Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1.5) }
+            Text(name)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(canvas.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(height: 17)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+        }
+        .frame(width: diameter + 8)
+        .contentShape(Rectangle())
+        .accessibilityLabel(name)
+    }
+}
+
+struct PanelPunkHubCollage: View {
+    let covers: [URL]
+    let icon: String
+    let diameter: CGFloat
+
+    var body: some View {
+        ZStack {
+            if covers.isEmpty {
+                Image(systemName: icon)
+                    .font(.system(size: diameter * 0.34, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+            } else {
+                let shown = Array(covers.prefix(3))
+                ForEach(Array(shown.enumerated()), id: \.offset) { entry in
+                    let position = Double(entry.offset) - Double(shown.count - 1) / 2
+                    CoverImage(url: entry.element)
+                        .frame(width: diameter * 0.42, height: diameter * 0.63)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .rotationEffect(.degrees(position * 13))
+                        .offset(x: CGFloat(position) * diameter * 0.20)
+                        .shadow(color: .black.opacity(0.25), radius: 3, x: 0, y: 2)
+                }
+            }
+        }
     }
 }
