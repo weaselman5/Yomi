@@ -1491,11 +1491,26 @@ struct PanelPunkOutlineNumber: View {
         let (base, year) = titleParts(name)
         let (file, fileYear) = titleParts(stem)
         guard !base.isEmpty else { return nil }
-        if let year, let fileYear, year != fileYear { return nil }
+        if let requestedYear = year, let candidateYear = fileYear, requestedYear != candidateYear {
+            return nil
+        }
         let explicit = [base + "logo", "logo" + base, base + "logowide", "logo" + base + "wide"]
-        let numbered = (1...9).contains { file == "logo" + base + String($0) || file == base + "logo" + String($0) }
-        guard file == base || explicit.contains(file) || numbered else { return nil }
-        return (explicit.contains(file) ? 30 : numbered ? 25 : 10) + (year != nil && year == fileYear ? 100 : 0)
+        var numbered = false
+        for number in 1...9 {
+            let suffix = String(number)
+            if file == "logo" + base + suffix || file == base + "logo" + suffix {
+                numbered = true
+                break
+            }
+        }
+        let isExplicit = explicit.contains(file)
+        guard file == base || isExplicit || numbered else { return nil }
+        let matchScore: Int
+        if isExplicit { matchScore = 30 }
+        else if numbered { matchScore = 25 }
+        else { matchScore = 10 }
+        let yearBonus = (year != nil && year == fileYear) ? 100 : 0
+        return matchScore + yearBonus
     }
     static var busy = false
     static var diagnostics: [String: String] = [:]
