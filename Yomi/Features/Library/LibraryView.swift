@@ -2151,9 +2151,9 @@ private struct PanelPunkSpotlight: View {
                     HStack(spacing: 18) {
                         HStack(spacing: 8) { Image("OnboardingIcon").resizable().scaledToFit().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 5)); HStack(spacing: 0) { Text("PANEL").foregroundStyle(.white); Text("PUNK").foregroundStyle(.red) }.font(.system(size: 23, weight: .black, design: .default)) }
                         Spacer()
-                        Button { appRouter.selectedTab = AppRouter.tabBrowse } label: { Image(systemName: "magnifyingglass") }
-                        Button { appRouter.selectedTab = AppRouter.tabUpdates } label: { Image(systemName: "arrow.clockwise") }
-                        Button { appRouter.selectedTab = AppRouter.tabMore } label: { Image(systemName: "gearshape") }
+                        Button { appRouter.selectedTab = AppRouter.tabBrowse } label: { Image(systemName: "magnifyingglass").frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle()).environment(\.colorScheme, .dark).overlay(Circle().fill(Color.black.opacity(0.22)).allowsHitTesting(false)) }
+                        Button { appRouter.selectedTab = AppRouter.tabUpdates } label: { Image(systemName: "arrow.clockwise").frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle()).environment(\.colorScheme, .dark).overlay(Circle().fill(Color.black.opacity(0.22)).allowsHitTesting(false)) }
+                        Button { appRouter.selectedTab = AppRouter.tabMore } label: { Image(systemName: "gearshape").frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle()).environment(\.colorScheme, .dark).overlay(Circle().fill(Color.black.opacity(0.22)).allowsHitTesting(false)) }
                     }.font(.title3.weight(.semibold)).foregroundStyle(.white).buttonStyle(.plain).padding(16)
                         .frame(maxWidth: .infinity)
                         .background(alignment: .top) {

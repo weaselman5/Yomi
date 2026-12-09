@@ -3,6 +3,8 @@ import Observation
 import Security
 import LocalAuthentication
 import AVFAudio
+import PhotosUI
+import UniformTypeIdentifiers
 
 // MARK: - ConnectionTestStatus
 
@@ -1477,6 +1479,11 @@ struct PanelPunkOutlineNumber: View {
     static let logoMemory = NSCache<NSString, UIImage>()
     static func image(_ value: String) async -> UIImage? {
         if let image = logoMemory.object(forKey: value as NSString) { return image }
+        if value.hasPrefix("local-logo:") {
+            let name = String(value.dropFirst("local-logo:".count))
+            guard UUID(uuidString: name) != nil else { return nil }
+            return UIImage(contentsOfFile: importedDirectory.appendingPathComponent(name + ".png").path)
+        }
         guard let url = URL(string: value), url.scheme == "https" else { return nil }
         let directory = PanelPunkArtwork.imageFile(value).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TransparentLogos", isDirectory: true)
         let destination = directory.appendingPathComponent(PanelPunkArtwork.imageFile(value).deletingPathExtension().lastPathComponent + ".image")
@@ -1492,6 +1499,16 @@ struct PanelPunkOutlineNumber: View {
         try? data.write(to: destination, options: .atomic)
         logoMemory.setObject(image, forKey: value as NSString)
         return image
+    }
+    static var importedDirectory: URL {
+        PanelPunkArtwork.imageFile("local").deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("ImportedLogos", isDirectory: true)
+    }
+    static func importLogo(_ image: UIImage) throws -> String {
+        let name = UUID().uuidString
+        guard let data = image.pngData() else { throw URLError(.cannotDecodeContentData) }
+        try FileManager.default.createDirectory(at: importedDirectory, withIntermediateDirectories: true)
+        try data.write(to: importedDirectory.appendingPathComponent(name + ".png"), options: .atomic)
+        return "local-logo:" + name
     }
     static func qualified(_ name: String, year: String?) -> String {
         guard let year, Int(year) != nil, titleParts(name).1 == nil else { return name }
@@ -1547,7 +1564,7 @@ struct PanelPunkOutlineNumber: View {
     static var filenames: [String: [String]] = [:]
     static var attempts = Set<String>()
     static var failures = Set<String>()
-    static func logo(_ name: String, force: Bool = false, variant: String = "default", comicID: String? = nil) async -> UIImage? {
+    static func logo(_ name: String, force: Bool = false, variant: String = "default", comicID: String? = nil, provider: String = "Logo Comics") async -> UIImage? {
         let baseKey = PanelPunkMetron.normalized(name)
         let key = variant == "default" ? baseKey : baseKey + ":" + variant
         guard !key.isEmpty else { return nil }
@@ -1566,7 +1583,13 @@ struct PanelPunkOutlineNumber: View {
         busy = true
         defer { busy = false }
         do {
-            var components = URLComponents(string: "https://logocomics.fandom.com/api.php")!
+            let endpoint: String
+            switch provider {
+            case "Wikimedia Commons": endpoint = "https://commons.wikimedia.org/w/api.php"
+            case "Logopedia": endpoint = "https://logos.fandom.com/api.php"
+            default: endpoint = "https://logocomics.fandom.com/api.php"
+            }
+            var components = URLComponents(string: endpoint)!
             components.queryItems = [
                 .init(name: "action", value: "query"), .init(name: "generator", value: "search"),
                 .init(name: "gsrsearch", value: alias(name) + " logo"), .init(name: "gsrnamespace", value: "6"),
@@ -1592,6 +1615,10 @@ struct PanelPunkOutlineNumber: View {
                 guard let info = page.imageinfo?.first else { return nil }
                 return (page.title, info.thumburl ?? info.url)
             }, uniquingKeysWith: { first, _ in first })
+            if provider != "Logo Comics" {
+                diagnostics[key] = provider + ": " + String(pages.count) + " files returned. Select a candidate to preview."
+                return nil
+            }
             let ranked = pages.values.compactMap { page -> (Page, Int)? in
                 if let exact = score(page.title, name: name) { return (page, exact + 20) }
                 guard let alternative = score(page.title, name: alias(name)) else { return nil }
@@ -1673,6 +1700,10 @@ struct PanelPunkLogoSettings: View {
     @AppStorage("ppTitleLogos") private var titleLogos = true
     @AppStorage("ppPublisherLogos") private var publisherLogos = true
     @State private var searchName = ""
+    @State private var provider = "Logo Comics"
+    @State private var photo: PhotosPickerItem?
+    @State private var importing = false
+    @State private var customURL = ""
     @State private var preview: UIImage?
     @State private var report = ""
     @State private var returnedFiles: [String] = []
@@ -1691,10 +1722,41 @@ struct PanelPunkLogoSettings: View {
         Task {
             defer { testing = false }
             let key = PanelPunkMetron.normalized(name) + ":wide"
-            preview = await PanelPunkLogoComics.logo(name, force: true, variant: "wide")
+            preview = await PanelPunkLogoComics.logo(name, force: true, variant: "wide", provider: provider)
             report = name + ": " + (PanelPunkLogoComics.diagnostics[key] ?? "No result")
             returnedFiles = PanelPunkLogoComics.filenames[key] ?? []
         }
+    }
+    private func prepareImport(_ data: Data) {
+        guard let image = UIImage(data: data) else { report = "Unable to decode image"; return }
+        do {
+            selectedURL = try PanelPunkLogoComics.importLogo(image)
+            preview = image
+            selectedFile = "Imported logo"
+            testedName = searchName.isEmpty ? comicTitle : searchName
+            report = "Imported logo ready. Tap Use This Logo."
+        } catch { report = error.localizedDescription }
+    }
+    private var importControls: some View {
+        Section("Custom logo") {
+            PhotosPicker(selection: $photo, matching: .images) { Label("Import from Photos", systemImage: "photo") }
+            Button("Import from Files") { importing = true }
+            TextField("HTTPS image URL", text: $customURL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Preview URL") {
+                testing = true
+                selectedURL = nil
+                Task {
+                    defer { testing = false }
+                    preview = await PanelPunkLogoComics.image(customURL)
+                    if preview != nil {
+                        selectedURL = customURL
+                        selectedFile = "Custom URL"
+                        testedName = searchName.isEmpty ? comicTitle : searchName
+                        report = "URL ready. Tap Use This Logo."
+                    } else { report = "Unable to load image URL" }
+                }
+            }.disabled(testing || !customURL.hasPrefix("https://"))
+        }.disabled(comicID == nil && searchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
     var body: some View {
         Form {
@@ -1722,12 +1784,16 @@ struct PanelPunkLogoSettings: View {
                 }
             }
             Section("Comic title tests") {
+                Picker("Logo provider", selection: $provider) {
+                    ForEach(["Logo Comics", "Wikimedia Commons", "Logopedia"], id: \.self) { Text($0).tag($0) }
+                }.disabled(testing)
                 ForEach(["X-Men: Deadly Genesis", "Absolute Superman", "Absolute Batman", "100 Bullets", "Batman", "Superman", "The Amazing Spider-Man", "Spawn", "The Walking Dead", "Invincible"], id: \.self) { name in
                     Button(name) { runLogoTest(name) }.disabled(testing)
                 }
                 TextField("Custom title or publisher", text: $searchName)
                 Button("Search logo") { runLogoTest(searchName) }.disabled(testing || searchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            importControls
             Section("Saved logos") {
                 Text("\(PanelPunkLogoComics.overrides.count) manual assignments")
                 Text("\(PanelPunkLogoComics.misses.count) unmatched searches this session")
@@ -1768,6 +1834,21 @@ struct PanelPunkLogoSettings: View {
                 }
             }
         }.navigationTitle(comicID == nil ? "Logo Comics" : "Edit Title Logo")
+            .onChange(of: photo) { _, item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self) { prepareImport(data) }
+                    else { report = "Unable to import photo" }
+                }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.image]) { result in
+                do {
+                    let url = try result.get()
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    prepareImport(try Data(contentsOf: url))
+                } catch { report = error.localizedDescription }
+            }
             .onAppear {
                 if comicID != nil && searchName.isEmpty { searchName = PanelPunkLogoComics.qualified(comicTitle, year: comicYear) }
             }
