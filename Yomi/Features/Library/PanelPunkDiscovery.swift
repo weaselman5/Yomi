@@ -187,7 +187,7 @@ enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
                                          seriesTitle: series, seriesID: volume.map { "cv:4050:\($0.id)" },
                                          year: start_year.flatMap(Int.init),
                                          issue: issue_number, date: store_date,
-                                         cover: (image?.medium_url ?? image?.super_url).flatMap(URL.init(string:)),
+                                         cover: (image?.super_url ?? image?.medium_url).flatMap(URL.init(string:)),
                                          summary: description, publisher: publisher?.name,
                                          credits: person_credits?.compactMap(\.creditLabel) ?? [], issueCount: count_of_issues)
         }
@@ -1531,7 +1531,7 @@ nonisolated struct PanelPunkPullboxInfo: Codable, Sendable {
         let tile_sm: String?
         let profile_md: String?
         let full_lg: String?
-        var url: URL? { (cover_md ?? profile_md ?? tile_sm ?? cover_sm ?? full_lg ?? cover_lg).flatMap(URL.init(string:)) }
+        var url: URL? { (cover_lg ?? full_lg ?? cover_md ?? profile_md ?? cover_sm ?? tile_sm).flatMap(URL.init(string:)) }
     }
     nonisolated struct Name: Codable, Sendable, Identifiable {
         let id: Int

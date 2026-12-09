@@ -2159,6 +2159,27 @@ struct PanelPunkLogoLab: View {
             extract()
         } catch { message = error.localizedDescription }
     }
+    @State private var savedDiagnostic: UIImage?
+    @State private var diagnosticReport = ""
+    @State private var diagnosticKey: String?
+    private func checkExport(_ image: UIImage) {
+        savedDiagnostic = nil
+        diagnosticReport = ""
+        if let diagnosticKey {
+            let name = String(diagnosticKey.dropFirst("local-logo:".count))
+            try? FileManager.default.removeItem(at: PanelPunkLogoComics.importedDirectory.appendingPathComponent(name + ".png"))
+            PanelPunkLogoComics.logoMemory.removeObject(forKey: diagnosticKey as NSString)
+        }
+        do {
+            let key = try PanelPunkLogoComics.importLogo(image)
+            diagnosticKey = key
+            let name = String(key.dropFirst("local-logo:".count))
+            let url = PanelPunkLogoComics.importedDirectory.appendingPathComponent(name + ".png")
+            let data = try Data(contentsOf: url)
+            savedDiagnostic = UIImage(data: data)
+            diagnosticReport = "Original: \(Int(image.size.width)) × \(Int(image.size.height)) · PNG: \(data.count) bytes · Visible pixels: \(savedDiagnostic.map { PanelPunkLogoComics.hasVisiblePixels($0) } == true ? "yes" : "no")"
+        } catch { diagnosticReport = error.localizedDescription }
+    }
     private func extract() {
         guard let cg = cover?.cgImage else { return }
         let rect = CGRect(x: crop.minX * CGFloat(cg.width), y: crop.minY * CGFloat(cg.height), width: crop.width * CGFloat(cg.width), height: crop.height * CGFloat(cg.height)).integral
@@ -2181,7 +2202,21 @@ struct PanelPunkLogoLab: View {
             let alpha = max(0, min(1, (signal-tolerance)/0.18))
             for channel in 0..<4 { pixels[i+channel] = UInt8(Double(pixels[i+channel])*alpha) }
         }
-        if let result = ctx.makeImage() { output = UIImage(cgImage: result); message = "Preview the mask before saving." }
+        if let result = ctx.makeImage() {
+            // Copy the extracted bitmap into independently owned storage before
+            // the temporary CGContext is released.
+            let extracted = UIImage(cgImage: result)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            format.preferredRange = .standard
+            output = UIGraphicsImageRenderer(size: extracted.size, format: format).image { _ in
+                extracted.draw(at: .zero)
+            }
+            savedDiagnostic = nil
+            diagnosticReport = ""
+            message = "Preview the mask before saving."
+        }
     }
     var body: some View {
         GeometryReader { geo in
@@ -2202,6 +2237,12 @@ struct PanelPunkLogoLab: View {
                 Button("Update transparent preview", action: extract).buttonStyle(.borderedProminent).tint(.red)
                 if let output {
                     Image(uiImage: output).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 160).padding().background(Color(white: 0.15))
+                    Button("Check saved PNG") { checkExport(output) }.buttonStyle(.bordered)
+                    if let savedDiagnostic {
+                        Text("Saved PNG — reloaded from disk").font(.caption.bold())
+                        Image(uiImage: savedDiagnostic).renderingMode(.original).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 160).padding().background(Color(white: 0.15))
+                    }
+                    if !diagnosticReport.isEmpty { Text(diagnosticReport).font(.caption).textSelection(.enabled) }
                     Button("Use extracted logo") { onUse(output) }.buttonStyle(.borderedProminent).tint(.red)
                 }
                 Text(message).font(.caption).foregroundStyle(.secondary)
