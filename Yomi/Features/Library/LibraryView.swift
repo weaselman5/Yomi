@@ -2066,7 +2066,7 @@ private struct PanelPunkHeroItem: Identifiable {
     var heroCover: URL? { if let local { return PanelPunkArtwork.heroCover(local) ?? local.coverURL }; return external?.cover }
     var metadata: String {
         if let local { return [PanelPunkMetron.heroMetadata(local), PanelPunkMetron.heroCredits(local)].filter { !$0.isEmpty }.joined(separator: " · ") }
-        return [external?.publisher, external?.publicationLabel, external?.issue.map { "#" + $0 }].compactMap { $0 }.joined(separator: " · ")
+        return [external?.publisher, external?.publicationLabel, external.flatMap { $0.issue }.map { "#" + $0 }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 private struct PanelPunkSpotlight: View {

@@ -1693,7 +1693,7 @@ struct PanelPunkLogoSettings: View {
     var comicID: String? = nil
     var comicTitle: String = ""
     var comicYear: String? = nil
-    var coverURL: String? = nil
+    var coverURL: URL? = nil
     @State private var showLogoLab = false
     @AppStorage("ppLogoRevision") private var revision = 0
     private var overrideKey: String {
@@ -2059,7 +2059,7 @@ private struct PanelPunkDuplicateCleanupView: View {
  
 // MARK: - Experimental cover logo extraction
 private struct PanelPunkLogoLab: View {
-    let coverURL: String
+    let coverURL: URL
     let title: String
     let onUse: (UIImage) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -2120,7 +2120,7 @@ private struct PanelPunkLogoLab: View {
         let w = max(1, Int(Double(region.width) * scale))
         let h = max(1, Int(Double(region.height) * scale))
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w*4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return }
-        ctx.draw(region, in: CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(region, in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
         guard let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return }
         for i in stride(from: 0, to: w*h*4, by: 4) {
             let r = Double(pixels[i])/255, g = Double(pixels[i+1])/255, b = Double(pixels[i+2])/255
@@ -2159,7 +2159,7 @@ private struct PanelPunkLogoLab: View {
             }.padding()
         }.navigationTitle("Logo Lab").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         .task {
-            cover = await PanelPunkArtwork.image(coverURL)
+            cover = await PanelPunkArtwork.image(coverURL.absoluteString)
             message = cover == nil ? "Cover unavailable" : "Select the title region."
             if cover != nil { extract() }
         }
