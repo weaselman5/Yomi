@@ -159,7 +159,7 @@ struct ChapterReaderView: View {
                     .padding()
             } else if !pages.isEmpty {
                 if guidedView {
-                    GuidedComicReader(pages: pages, currentPage: $currentPage, showOverlay: $showOverlay, onPageTurn: playPageTurn)
+                    GuidedComicReader(pages: pages, currentPage: $currentPage, showOverlay: $showOverlay)
                 } else {
                 switch readerMode {
                 case .horizontalRTL:
@@ -1051,7 +1051,8 @@ private extension ChapterReaderView {
     }
 
     private func playPageTurn() {
-        guard pageTurnSound, !isLoading, !isScrubbing else { return }
+        guard pageTurnSound, !guidedView, !isLoading, !isScrubbing else { return }
+        preparePageTurn()
         pageTurnPlayer?.currentTime = 0
         pageTurnPlayer?.play()
     }

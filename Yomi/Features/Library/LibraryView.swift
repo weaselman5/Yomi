@@ -16,14 +16,31 @@ struct LibraryView: View {
     @AppStorage("ppHeroSize") private var ambientHeroSize = 1
     @Environment(\.accessibilityReduceMotion) private var ambientReduceMotion
     private var ambientHeroHeight: CGFloat { PanelPunkShelfSize.width(ambientHeroSize, base: 390) }
+    @AppStorage("ppResumeStyle") private var ambientResumeStyle = "Storyboard"
+    @Environment(\.colorScheme) private var ambientScheme
     private var ambientResumeHeight: CGFloat {
-        let item = homeLayout[.rows].first { $0.id == "Resume" } ?? PanelPunkLayoutItem(id: "Resume")
-        return PanelPunkShelfSize.width(homeLayout.size(item, in: .rows), base: 235) * 0.8 + 90
+        guard let item = homeLayout[.rows].first(where: { $0.id == "Resume" && $0.visible }) else { return 0 }
+        let size = homeLayout.size(item, in: .rows)
+        return ambientResumeStyle == "Circles"
+            ? PanelPunkShelfSize.width(size, base: 130) + 56
+            : PanelPunkShelfSize.width(size, base: 235) * 0.8 + 83
+    }
+    private var ambientNextHeight: CGFloat {
+        let rows = homeLayout[.rows].filter(\.visible)
+        let next = rows.first { $0.id != "Resume" }
+        guard let next else { return 200 }
+        let size = homeLayout.size(next, in: .rows)
+        if ["Discover", "My Library"].contains(next.id) {
+            return PanelPunkShelfSize.width(size, base: 105) + 14
+        }
+        return PanelPunkShelfSize.width(size, base: 135) * 1.5 + 32
     }
     private var integratedAmbient: some View {
         let hero = ambientHeroHeight
-        let sharpHeight = hero + ambientResumeHeight
-        let total = sharpHeight + 850
+        let sharpHeight = hero + ambientResumeHeight * 0.82
+        let resumeEnd = hero + ambientResumeHeight
+        let neutralAt = resumeEnd + max(65, ambientNextHeight * 0.55)
+        let total = resumeEnd + max(240, ambientNextHeight * 1.65)
         return GeometryReader { geo in
             ZStack(alignment: .topTrailing) {
                 if let image = spotlightAmbient {
@@ -38,8 +55,8 @@ struct LibraryView: View {
                             .clipped()
                             .mask(LinearGradient(stops: [
                                 .init(color: .white, location: 0),
-                                .init(color: .white, location: 0.48),
-                                .init(color: .white.opacity(0.75), location: 0.72),
+                                .init(color: .white, location: min(0.82, hero / sharpHeight * 0.82)),
+                                .init(color: .white.opacity(0.45), location: 0.88),
                                 .init(color: .clear, location: 1)
                             ], startPoint: .top, endPoint: .bottom))
                             .mask(LinearGradient(stops: [
@@ -57,9 +74,9 @@ struct LibraryView: View {
                     .clipped()
                     .mask(LinearGradient(stops: [
                         .init(color: .white, location: 0),
-                        .init(color: .white, location: min(0.65, (sharpHeight + 40) / total)),
-                        .init(color: .white.opacity(0.72), location: 0.68),
-                        .init(color: .white.opacity(0.28), location: 0.88),
+                        .init(color: .white, location: min(0.80, (hero + ambientResumeHeight * 0.65) / total)),
+                        .init(color: .white.opacity(ambientScheme == .light ? 0.22 : 0.48), location: neutralAt / total),
+                        .init(color: .white.opacity(0.10), location: 0.92),
                         .init(color: .clear, location: 1)
                     ], startPoint: .top, endPoint: .bottom))
                     .id(ObjectIdentifier(image))
