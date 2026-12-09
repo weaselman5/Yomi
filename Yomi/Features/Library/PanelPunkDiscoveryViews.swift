@@ -497,18 +497,25 @@ struct PanelPunkExternalShelf: View {
                 ForEach((title == "Popular" || title == "Top Rated") ? Array(comics.prefix(30)) : (title == "New Releases" ? Array(comics.prefix(40)) : comics)) { comic in
                     PanelPunkDiscoveryPoster(comic: comic, width: width)
                 }
-                if title == "New Releases", !comics.isEmpty {
+                if !comics.isEmpty && ["New Releases", "Popular", "Top Rated"].contains(title) {
                     NavigationLink {
-                    if pullboxEnabled { PanelPunkPullboxCalendar(initialMode: "New Releases", seed: comics) }
-                    else { PanelPunkReleaseCatalog(comics: comics, needsRefresh: !loaded) }
-                } label: {
+                        if title == "New Releases" {
+                            if pullboxEnabled { PanelPunkPullboxCalendar(initialMode: "New Releases", seed: comics) }
+                            else { PanelPunkReleaseCatalog(comics: comics, needsRefresh: !loaded) }
+                        } else {
+                            PanelPunkPopularCatalog(seed: comics, topRated: title == "Top Rated")
+                        }
+                    } label: {
                         VStack(spacing: 8) {
                             Image(systemName: "arrow.right.circle").font(.title2)
                             Text("Browse All").font(.caption.bold())
                         }
-                        .frame(width: width * 0.75, height: width * 1.5)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.plain)
+                        .foregroundStyle(Color.white)
+                        .frame(width: width, height: width * 1.5)
+                        .background(Color.red, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Browse All " + title)
                 }
                 if comics.isEmpty && arcs.isEmpty && creator == nil {
                     if loaded {

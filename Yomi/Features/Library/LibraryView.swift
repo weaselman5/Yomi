@@ -9,6 +9,7 @@ struct LibraryView: View {
     @State private var settings = AppSettings.shared
     @Environment(\.yomiCanvas) private var canvas
     @AppStorage("panelPunkHiddenRecent") private var hiddenRecent = ""
+    @AppStorage("panelPunkHiddenResume") private var hiddenResume = ""
     @AppStorage(PanelPunkHomeLayout.key) private var homeLayout = PanelPunkHomeLayout()
     @State private var favorites: [Manga] = []
     @AppStorage("ppResumeBackground") private var resumeBackground = "Shelf Band"
@@ -103,7 +104,7 @@ struct LibraryView: View {
         let dates = viewModel.libraryAddedDates.count
         let unread = viewModel.unreadCounts.values.reduce(0, +)
         let categories = favorites.map(\.id).joined(separator: ",")
-        return ids + "|\(dates)|\(unread)|" + categories + "|" + hiddenRecent
+        return ids + "|\(dates)|\(unread)|" + categories + "|" + hiddenRecent + "|" + hiddenResume
     }
     private func refreshSpotlight() {
         let pool = shownManga.filter { PanelPunkArtwork.seriesCover($0) != nil || $0.coverURL != nil }
@@ -111,10 +112,10 @@ struct LibraryView: View {
         func rank(_ manga: Manga) -> UInt64 {
             ("\(day):" + manga.id).utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 }
         }
-        let daily = pool.sorted { rank($0) < rank($1) }
-        let resume = pool.filter { $0.lastReadAt != nil && $0.readingStatus != .completed && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }.sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
+        let daily = pool.filter { !PanelPunkReadingShelf.isHidden($0, in: hiddenResume) }.sorted { rank($0) < rank($1) }
+        let resume = pool.filter { !PanelPunkReadingShelf.isHidden($0, in: hiddenResume) && $0.lastReadAt != nil && $0.readingStatus != .completed && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }.sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
         let hidden = Set(hiddenRecent.split(separator: ",").map(String.init))
-        let recent = pool.filter { viewModel.libraryAddedDates[$0.id] != nil && !hidden.contains(Data($0.id.utf8).base64EncodedString()) }.sorted { (viewModel.libraryAddedDates[$0.id] ?? 0) > (viewModel.libraryAddedDates[$1.id] ?? 0) }
+        let recent = pool.filter { !PanelPunkReadingShelf.isHidden($0, in: hiddenResume) && viewModel.libraryAddedDates[$0.id] != nil && !hidden.contains(Data($0.id.utf8).base64EncodedString()) }.sorted { (viewModel.libraryAddedDates[$0.id] ?? 0) > (viewModel.libraryAddedDates[$1.id] ?? 0) }
         let favoriteIDs = Set(favorites.map(\.id))
         let favorites = daily.filter { favoriteIDs.contains($0.id) }
         let unread = daily.filter { $0.lastReadAt == nil && $0.readingStatus != .completed && $0.readingStatus != .reading && (viewModel.unreadCounts[$0.id] ?? 0) > 0 }
