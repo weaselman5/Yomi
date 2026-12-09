@@ -581,8 +581,12 @@ struct MangaDetailView: View {
                 Image(systemName: "chevron.left")
                     .accessibilityLabel("Back")
                     .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.black.opacity(0.55), in: Circle())
+                    .contentShape(Rectangle())
             }
-            .padding(12).foregroundStyle(.white).background(Color.black.opacity(0.55), in: Circle()).buttonStyle(.plain)
+            .buttonStyle(.plain)
 
             Spacer()
             if scrolledPastHeader {
@@ -599,9 +603,12 @@ struct MangaDetailView: View {
             } label: {
                 Image(systemName: manga.inLibrary ? "books.vertical.fill" : "plus")
                     .accessibilityLabel(manga.inLibrary ? Text("Remove from Library") : Text("Add to Library"))
-                    .foregroundStyle(manga.inLibrary ? Color.accentColor : .primary)
+                    .foregroundStyle(manga.inLibrary ? Color.accentColor : .white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.black.opacity(0.55), in: Circle())
+                    .contentShape(Rectangle())
             }
-            .padding(12).foregroundStyle(.white).background(Color.black.opacity(0.55), in: Circle()).buttonStyle(.plain)
+            .buttonStyle(.plain)
             .accessibilityLabel(manga.inLibrary ? "Remove from library" : "Add to library")
 
             Button { showPanelPunkActions = true } label: {
