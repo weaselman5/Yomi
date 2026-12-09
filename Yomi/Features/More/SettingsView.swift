@@ -5,6 +5,7 @@ import LocalAuthentication
 import AVFAudio
 import PhotosUI
 import UniformTypeIdentifiers
+import Vision
 
 // MARK: - ConnectionTestStatus
 
@@ -1692,6 +1693,8 @@ struct PanelPunkLogoSettings: View {
     var comicID: String? = nil
     var comicTitle: String = ""
     var comicYear: String? = nil
+    var coverURL: String? = nil
+    @State private var showLogoLab = false
     @AppStorage("ppLogoRevision") private var revision = 0
     private var overrideKey: String {
         if let comicID { return "comic:" + comicID }
@@ -1739,6 +1742,7 @@ struct PanelPunkLogoSettings: View {
     }
     private var importControls: some View {
         Section("Custom logo") {
+            if coverURL != nil { Button("Extract from Cover") { showLogoLab = true } }
             PhotosPicker(selection: $photo, matching: .images) { Label("Import from Photos", systemImage: "photo") }
             Button("Import from Files") { importing = true }
             TextField("HTTPS image URL", text: $customURL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -1834,6 +1838,16 @@ struct PanelPunkLogoSettings: View {
                 }
             }
         }.navigationTitle(comicID == nil ? "Logo Comics" : "Edit Title Logo")
+            .sheet(isPresented: $showLogoLab) {
+                if let coverURL {
+                    NavigationStack {
+                        PanelPunkLogoLab(coverURL: coverURL, title: comicTitle) { image in
+                            if let data = image.pngData() { prepareImport(data) }
+                            showLogoLab = false
+                        }
+                    }
+                }
+            }
             .onChange(of: photo) { _, item in
                 guard let item else { return }
                 Task {
@@ -2038,6 +2052,116 @@ private struct PanelPunkDuplicateCleanupView: View {
             message = "Removed \(count) duplicate library copies. Reading history and downloads were retained."
         } catch {
             message = error.localizedDescription
+        }
+    }
+}
+
+ 
+// MARK: - Experimental cover logo extraction
+private struct PanelPunkLogoLab: View {
+    let coverURL: String
+    let title: String
+    let onUse: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var cover: UIImage?
+    @State private var output: UIImage?
+    @State private var left = 0.05
+    @State private var top = 0.02
+    @State private var width = 0.90
+    @State private var height = 0.28
+    @State private var tolerance = 0.20
+    @State private var mode = "Light lettering"
+    @State private var message = "Loading cover…"
+    private var crop: CGRect {
+        CGRect(x: left, y: top, width: min(width, 1-left), height: min(height, 1-top))
+    }
+    private var coverPreview: some View {
+        GeometryReader { proxy in
+            if let cover {
+                let scale = min(proxy.size.width / cover.size.width, proxy.size.height / cover.size.height)
+                let w = cover.size.width * scale
+                let h = cover.size.height * scale
+                ZStack(alignment: .topLeading) {
+                    Image(uiImage: cover).resizable().frame(width: w, height: h)
+                    Rectangle().strokeBorder(Color.red, lineWidth: 2)
+                        .frame(width: w * crop.width, height: h * crop.height)
+                        .offset(x: w * crop.minX, y: h * crop.minY)
+                }.frame(width: proxy.size.width, height: proxy.size.height)
+            }
+        }.frame(height: 300)
+    }
+    private func detectTitle() {
+        guard let cg = cover?.cgImage else { return }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        do {
+            try VNImageRequestHandler(cgImage: cg).perform([request])
+            let words = Set(title.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 2 })
+            let hits = (request.results ?? []).filter { observation in
+                guard let text = observation.topCandidates(1).first?.string.lowercased() else { return false }
+                let tokens = Set(text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+                return !words.isDisjoint(with: tokens)
+            }
+            guard let first = hits.first else { message = "Title not detected. Adjust the crop manually."; return }
+            let bounds = hits.dropFirst().reduce(first.boundingBox) { $0.union($1.boundingBox) }
+            left = max(0, bounds.minX - 0.03)
+            top = max(0, 1 - bounds.maxY - 0.03)
+            width = min(1-left, bounds.width + 0.06)
+            height = min(1-top, bounds.height + 0.06)
+            message = "Suggested title region. Adjust if needed."
+            extract()
+        } catch { message = error.localizedDescription }
+    }
+    private func extract() {
+        guard let cg = cover?.cgImage else { return }
+        let rect = CGRect(x: crop.minX * CGFloat(cg.width), y: crop.minY * CGFloat(cg.height), width: crop.width * CGFloat(cg.width), height: crop.height * CGFloat(cg.height)).integral
+        guard let region = cg.cropping(to: rect) else { return }
+        let scale = min(1.0, 1200.0 / Double(max(region.width, region.height)))
+        let w = max(1, Int(Double(region.width) * scale))
+        let h = max(1, Int(Double(region.height) * scale))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w*4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return }
+        ctx.draw(region, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return }
+        for i in stride(from: 0, to: w*h*4, by: 4) {
+            let r = Double(pixels[i])/255, g = Double(pixels[i+1])/255, b = Double(pixels[i+2])/255
+            let luminance = 0.2126*r + 0.7152*g + 0.0722*b
+            let signal: Double
+            switch mode {
+            case "Dark lettering": signal = 1-luminance
+            case "Saturated colors": signal = max(r,g,b)-min(r,g,b)
+            default: signal = luminance
+            }
+            let alpha = max(0, min(1, (signal-tolerance)/0.18))
+            for channel in 0..<4 { pixels[i+channel] = UInt8(Double(pixels[i+channel])*alpha) }
+        }
+        if let result = ctx.makeImage() { output = UIImage(cgImage: result); message = "Preview the mask before saving." }
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                coverPreview
+                Button("Detect title region", action: detectTitle).disabled(cover == nil)
+                Text("Adjust title crop").font(.headline)
+                Text("Left"); Slider(value: $left, in: 0...0.95)
+                Text("Top"); Slider(value: $top, in: 0...0.95)
+                Text("Width"); Slider(value: $width, in: 0.05...1)
+                Text("Height"); Slider(value: $height, in: 0.05...1)
+                Picker("Lettering", selection: $mode) {
+                    ForEach(["Light lettering", "Dark lettering", "Saturated colors"], id: \.self) { Text($0) }
+                }
+                Text("Background removal"); Slider(value: $tolerance, in: 0...0.95)
+                Button("Update transparent preview", action: extract).buttonStyle(.borderedProminent).tint(.red)
+                if let output {
+                    Image(uiImage: output).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 160).padding().background(Color(white: 0.15))
+                    Button("Use extracted logo") { onUse(output) }.buttonStyle(.borderedProminent).tint(.red)
+                }
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }.padding()
+        }.navigationTitle("Logo Lab").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        .task {
+            cover = await PanelPunkArtwork.image(coverURL)
+            message = cover == nil ? "Cover unavailable" : "Select the title region."
+            if cover != nil { extract() }
         }
     }
 }

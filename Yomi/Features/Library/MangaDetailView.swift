@@ -689,7 +689,7 @@ struct MangaDetailView: View {
                 }.padding(20).frame(minWidth: 260).buttonStyle(.plain)
             }
             .sheet(isPresented: $showTitleLogoEditor) {
-                NavigationStack { PanelPunkLogoSettings(comicID: manga.id, comicTitle: PanelPunkMetron.displayTitle(manga), comicYear: PanelPunkMetron.publicationYear(manga)) }
+                NavigationStack { PanelPunkLogoSettings(comicID: manga.id, comicTitle: PanelPunkMetron.displayTitle(manga), comicYear: PanelPunkMetron.publicationYear(manga), coverURL: PanelPunkArtwork.seriesCover(manga) ?? manga.coverURL) }
             }
             .sheet(isPresented: $showPanelPunkLinks) {
                 NavigationStack { PanelPunkWebLinksView(storageKey: "panelpunk.webLinks." + manga.id) }
