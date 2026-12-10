@@ -80,6 +80,48 @@ enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
 }
 
 @MainActor enum PanelPunkDiscovery {
+    private static var artworkInFlight = Set<String>()
+    static func cachedArtwork(_ comic: PanelPunkExternalComic) -> URL? {
+        let key = "ppCatalogArtwork.v1:" + comic.id + ":" + (comic.cover?.absoluteString ?? "")
+        return UserDefaults.standard.string(forKey: key).flatMap(URL.init(string:))
+    }
+    static func upgradedArtwork(_ comic: PanelPunkExternalComic) async -> URL? {
+        let key = "ppCatalogArtwork.v1:" + comic.id + ":" + (comic.cover?.absoluteString ?? "")
+        if let saved = UserDefaults.standard.string(forKey: key), let url = URL(string: saved) { return url }
+        guard artworkInFlight.insert(key).inserted else { return nil }
+        defer { artworkInFlight.remove(key) }
+        var candidate: URL?
+        if let id = comic.pullbox?.comicVineIssueID, !PanelPunkArtwork.apiKey().isEmpty {
+            let record = try? await cvDetail("issue/4000-\(id)", fields: "id,image")
+            candidate = (record?.image?.super_url ?? record?.image?.medium_url).flatMap(URL.init(string:))
+        }
+        if candidate == nil, let id = comic.pullbox?.metronIssueID, !PanelPunkMetron.token().isEmpty {
+            let issue: Issue? = try? await metron("issue/\(id)")
+            candidate = issue?.comic.cover
+        }
+        if candidate == nil, let year = comic.year, let number = comic.issue,
+           let series = try? await searchSeries(comic.searchTitle, year: year),
+           series.year == year, PanelPunkMetron.normalized(series.title) == PanelPunkMetron.normalized(comic.searchTitle),
+           let id = series.id.split(separator: ":").last {
+            if series.id.hasPrefix("metron:") {
+                let page: Page<Issue>? = try? await metron("issue", [.init(name: "series_id", value: String(id)), .init(name: "number", value: number)])
+                let matches = page?.results.filter { PanelPunkArtwork.number($0.number) == PanelPunkArtwork.number(number) } ?? []
+                if matches.count == 1 { candidate = matches.first?.comic.cover }
+            } else if series.id.hasPrefix("cv:") {
+                let records = try? await cvList("issues", [.init(name: "filter", value: "volume:\(id),issue_number:\(number)"), .init(name: "field_list", value: "id,issue_number,image"), .init(name: "limit", value: "10")])
+                let matches = records?.filter { PanelPunkArtwork.number($0.issue_number ?? "") == PanelPunkArtwork.number(number) } ?? []
+                if matches.count == 1 { candidate = (matches.first?.image?.super_url ?? matches.first?.image?.medium_url).flatMap(URL.init(string:)) }
+            }
+        }
+        guard !Task.isCancelled, let candidate, candidate.scheme == "https",
+              let image = await PanelPunkArtwork.image(candidate.absoluteString) else { return nil }
+        let pixels = image.size.width * image.scale
+        if let original = comic.cover, let old = await PanelPunkArtwork.image(original.absoluteString),
+           pixels <= old.size.width * old.scale { return nil }
+        guard pixels >= 500 else { return nil }
+        UserDefaults.standard.set(candidate.absoluteString, forKey: key)
+        return candidate
+    }
     static func rankedPopular(_ ranking: PanelPunkPopularRanking = .issues, fresh: Bool = false, expanded: Bool = false) async throws -> [PanelPunkExternalComic] {
         switch ranking {
         case .rated: return try await topRated(fresh: fresh, expanded: expanded)

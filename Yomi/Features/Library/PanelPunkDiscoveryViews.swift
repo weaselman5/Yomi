@@ -496,6 +496,13 @@ struct PanelPunkExternalShelf: View {
                 }
                 ForEach((title == "Popular" || title == "Top Rated") ? Array(comics.prefix(30)) : (title == "New Releases" ? Array(comics.prefix(40)) : comics)) { comic in
                     PanelPunkDiscoveryPoster(comic: comic, width: width)
+                        .task(id: comic.id) {
+                            guard title == "Popular" || title == "New Releases",
+                                  let url = await PanelPunkDiscovery.upgradedArtwork(comic),
+                                  !Task.isCancelled,
+                                  let index = comics.firstIndex(where: { $0.id == comic.id }) else { return }
+                            comics[index].cover = url
+                        }
                 }
                 if !comics.isEmpty && ["New Releases", "Popular", "Top Rated"].contains(title) {
                     NavigationLink {
