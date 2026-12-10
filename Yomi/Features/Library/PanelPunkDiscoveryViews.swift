@@ -6,6 +6,7 @@ struct PanelPunkExternalDetail: View {
     @State private var enriched: PanelPunkExternalComic?
     @State private var showArtworkInspector = false
     @State private var selectedArtwork: URL?
+    @AppStorage("ppArtworkRevision") private var artworkRevision = 0
     @State private var metadataError: String?
     @State private var streamPunkUnavailable = false
     @State private var readingSourceComic: PanelPunkExternalComic?
@@ -92,7 +93,7 @@ struct PanelPunkExternalDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Menu { Button { showArtworkInspector = true } label: { Label("Inspect Artwork", systemImage: "photo") } } label: { Image(systemName: "ellipsis.circle") } } }
         .sheet(isPresented: $showArtworkInspector) {
-            NavigationStack { PanelPunkArtworkInspector(comic: comic, current: selectedArtwork ?? displayed.cover) { selectedArtwork = $0 } }
+            NavigationStack { PanelPunkArtworkInspector(comic: comic, current: selectedArtwork ?? PanelPunkDiscovery.cachedArtwork(comic) ?? displayed.cover) { selectedArtwork = $0 } }
         }
         .alert("StreamPunk could not open", isPresented: $streamPunkUnavailable) {
             Button("OK", role: .cancel) {}
@@ -368,6 +369,7 @@ struct PanelPunkDiscoveryPoster: View {
     let comic: PanelPunkExternalComic
     let width: CGFloat
     @AppStorage("ppReleaseRatingOverlay") private var showRating = false
+    @AppStorage("ppArtworkRevision") private var artworkRevision = 0
 
     private var metadata: String? {
         if let rating = comic.averageRating { return "★ " + rating.formatted(.number.precision(.fractionLength(1))) }
@@ -386,7 +388,7 @@ struct PanelPunkDiscoveryPoster: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 5) {
-                if let cover = comic.cover {
+                if let cover = PanelPunkDiscovery.cachedArtwork(comic) ?? comic.cover {
                     CoverImage(url: cover)
                         .frame(width: width, height: width * 1.5).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -508,7 +510,7 @@ struct PanelPunkExternalShelf: View {
                                   let url = await PanelPunkDiscovery.upgradedArtwork(comic),
                                   !Task.isCancelled,
                                   let index = comics.firstIndex(where: { $0.id == comic.id }) else { return }
-                            comics[index].cover = url
+                            if PanelPunkDiscovery.manualArtwork(comic.id) == nil { comics[index].cover = url }
                         }
                 }
                 if !comics.isEmpty && ["New Releases", "Popular", "Top Rated"].contains(title) {
@@ -1111,6 +1113,7 @@ struct PanelPunkArtworkInspector: View {
     @Environment(\.dismiss) private var dismiss
     @State private var originalImage: UIImage?
     @State private var currentImage: UIImage?
+    @State private var appliedURL: URL?
     @State private var alternativeImage: UIImage?
     @State private var alternative: URL?
     @State private var searching = false
@@ -1138,7 +1141,7 @@ struct PanelPunkArtworkInspector: View {
                     card("Original", url: comic.cover, image: originalImage)
                     card("Alternative", url: alternative, image: alternativeImage)
                 }
-                card("Current preferred artwork", url: current, image: currentImage)
+                card("Current preferred artwork", url: appliedURL ?? current, image: currentImage)
                 Text(report).font(.footnote).textSelection(.enabled)
                 Button {
                     searching = true
@@ -1147,7 +1150,7 @@ struct PanelPunkArtworkInspector: View {
                         alternative = await PanelPunkDiscovery.upgradedArtwork(comic, retry: true)
                         if let alternative {
                             alternativeImage = await PanelPunkArtwork.image(alternative.absoluteString)
-                            report = "Higher-resolution match accepted."
+                            report = "Higher-resolution match found. Apply it to change the preferred cover."
                         } else {
                             alternativeImage = nil
                             report = "No higher-resolution exact match returned. Provider availability, matching or request limits may be responsible."
@@ -1157,7 +1160,23 @@ struct PanelPunkArtworkInspector: View {
                     if searching { ProgressView() } else { Label("Find Better Artwork", systemImage: "magnifyingglass") }
                 }.buttonStyle(.borderedProminent).disabled(searching)
                 if let alternative, alternativeImage != nil {
-                    Button("Use This Cover") { onUse(alternative); dismiss() }.buttonStyle(.bordered)
+                    Button("Apply Alternative Artwork") {
+                        PanelPunkDiscovery.applyArtwork(alternative, to: comic.id)
+                        appliedURL = alternative
+                        currentImage = alternativeImage
+                        onUse(alternative)
+                        report = "Alternative artwork applied and saved."
+                    }.buttonStyle(.borderedProminent)
+                    .disabled((appliedURL ?? current) == alternative)
+                }
+                if let original = comic.cover {
+                    Button("Restore Original Artwork") {
+                        PanelPunkDiscovery.applyArtwork(original, to: comic.id)
+                        appliedURL = original
+                        currentImage = originalImage
+                        onUse(original)
+                        report = "Original artwork restored and saved."
+                    }.buttonStyle(.bordered)
                 }
             }.padding()
         }

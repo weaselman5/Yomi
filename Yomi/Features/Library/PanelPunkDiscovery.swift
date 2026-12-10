@@ -82,12 +82,20 @@ enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
 
 @MainActor enum PanelPunkDiscovery {
     private static var artworkInFlight = Set<String>()
+    static func manualArtwork(_ id: String) -> URL? {
+        UserDefaults.standard.string(forKey: "ppManualArtwork:" + id).flatMap(URL.init(string:))
+    }
+    static func applyArtwork(_ url: URL, to id: String) {
+        UserDefaults.standard.set(url.absoluteString, forKey: "ppManualArtwork:" + id)
+        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "ppArtworkRevision") + 1, forKey: "ppArtworkRevision")
+    }
     static func cachedArtwork(_ comic: PanelPunkExternalComic) -> URL? {
         let key = "ppCatalogArtwork.v1:" + comic.id + ":" + (comic.cover?.absoluteString ?? "")
-        return UserDefaults.standard.string(forKey: key).flatMap(URL.init(string:))
+        return manualArtwork(comic.id) ?? UserDefaults.standard.string(forKey: key).flatMap(URL.init(string:))
     }
     static func upgradedArtwork(_ comic: PanelPunkExternalComic, retry: Bool = false) async -> URL? {
         let key = "ppCatalogArtwork.v1:" + comic.id + ":" + (comic.cover?.absoluteString ?? "")
+        if !retry, let manual = manualArtwork(comic.id) { return manual }
         if !retry, let saved = UserDefaults.standard.string(forKey: key), let url = URL(string: saved) { return url }
         guard artworkInFlight.insert(key).inserted else { return nil }
         defer { artworkInFlight.remove(key) }
@@ -120,7 +128,7 @@ enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
         if let original = comic.cover, let old = await PanelPunkArtwork.image(original.absoluteString),
            pixels <= old.size.width * old.scale { return nil }
         guard pixels >= 500 else { return nil }
-        UserDefaults.standard.set(candidate.absoluteString, forKey: key)
+        if !retry { UserDefaults.standard.set(candidate.absoluteString, forKey: key) }
         return candidate
     }
     static func rankedPopular(_ ranking: PanelPunkPopularRanking = .issues, fresh: Bool = false, expanded: Bool = false) async throws -> [PanelPunkExternalComic] {

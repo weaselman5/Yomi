@@ -779,7 +779,7 @@ struct MangaDetailView: View {
     @ViewBuilder private var headerSection: some View {
         Section {
             PanelPunkDetailHero(title: PanelPunkMetron.displayTitle(manga),
-                                preferred: inspectedArtwork ?? PanelPunkArtwork.heroCover(manga) ?? manga.coverURL,
+                                preferred: inspectedArtwork ?? PanelPunkDiscovery.manualArtwork("library:" + manga.id) ?? PanelPunkArtwork.heroCover(manga) ?? manga.coverURL,
                                 fallback: manga.coverURL, customPath: manga.resolvedCustomCoverPath,
                                 coverWidth: coverWidth, comicID: manga.id, logoYear: PanelPunkMetron.publicationYear(manga)) {
                 let metadata = PanelPunkMetron.heroMetadata(manga)

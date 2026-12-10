@@ -1194,10 +1194,12 @@ struct PanelPunkOutlineNumber: View {
         return errors.isEmpty ? "No unique artwork match found. Check your API credentials and comic title." : errors.joined(separator: "\n")
     }
     static func heroCover(_ manga: Manga) -> URL? {
+        if let manual = PanelPunkDiscovery.manualArtwork("library:" + manga.id) { return manual }
         if let value = metadata[PanelPunkMetron.key(manga)]?.volume?.image?.super_url, value.hasPrefix("https://"), let url = URL(string: value) { return url }
         return seriesCover(manga)
     }
     static func seriesCover(_ manga: Manga) -> URL? {
+        if let manual = PanelPunkDiscovery.manualArtwork("library:" + manga.id) { return manual }
         let key = PanelPunkMetron.key(manga)
         let value = PanelPunkMetron.cache[key]?.series?.image ?? metadata[key]?.volume?.image?.super_url ?? metadata[key]?.volume?.image?.medium_url ?? seriesArtwork[key] ?? covers[key]?["1.0"]
         guard let value, value.hasPrefix("https://") else { return nil }
