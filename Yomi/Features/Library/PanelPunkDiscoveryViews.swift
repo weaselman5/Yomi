@@ -1,8 +1,11 @@
 import SwiftUI
+import UIKit
 
 struct PanelPunkExternalDetail: View {
     let comic: PanelPunkExternalComic
     @State private var enriched: PanelPunkExternalComic?
+    @State private var showArtworkInspector = false
+    @State private var selectedArtwork: URL?
     @State private var metadataError: String?
     @State private var streamPunkUnavailable = false
     @State private var readingSourceComic: PanelPunkExternalComic?
@@ -87,6 +90,10 @@ struct PanelPunkExternalDetail: View {
         }
         .navigationTitle(displayed.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Menu { Button { showArtworkInspector = true } label: { Label("Inspect Artwork", systemImage: "photo") } } label: { Image(systemName: "ellipsis.circle") } } }
+        .sheet(isPresented: $showArtworkInspector) {
+            NavigationStack { PanelPunkArtworkInspector(comic: comic, current: selectedArtwork ?? displayed.cover) { selectedArtwork = $0 } }
+        }
         .alert("StreamPunk could not open", isPresented: $streamPunkUnavailable) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -116,7 +123,7 @@ struct PanelPunkExternalDetail: View {
 
     private var detailHeader: some View {
         PanelPunkDetailHero(title: displayed.displayTitle,
-                            preferred: displayed.cover ?? comic.cover, fallback: comic.cover,
+                            preferred: selectedArtwork ?? PanelPunkDiscovery.cachedArtwork(comic) ?? displayed.cover ?? comic.cover, fallback: comic.cover,
                             coverWidth: coverWidth, topPadding: 28) {
             if let date = displayed.date { Label(date, systemImage: "calendar").font(.subheadline) }
             else if let year = displayed.publicationLabel { Text(year).font(.subheadline) }
@@ -1095,4 +1102,75 @@ struct PanelPunkPopularCatalog: View {
         }
     }
 
+}
+
+struct PanelPunkArtworkInspector: View {
+    let comic: PanelPunkExternalComic
+    let current: URL?
+    var onUse: (URL) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var originalImage: UIImage?
+    @State private var currentImage: UIImage?
+    @State private var alternativeImage: UIImage?
+    @State private var alternative: URL?
+    @State private var searching = false
+    @State private var report = "Not checked yet"
+
+    private func card(_ title: String, url: URL?, image: UIImage?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 280)
+                Text("\(Int(image.size.width * image.scale)) × \(Int(image.size.height * image.scale)) px").font(.caption.monospacedDigit())
+            } else {
+                Text(url == nil ? "No artwork URL" : "Image unavailable or loading").font(.caption)
+            }
+            if let url { Text(url.absoluteString).font(.caption2).textSelection(.enabled) }
+        }.frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(comic.displayTitle).font(.title2.bold())
+                Text("Catalog: " + comic.provider).font(.subheadline)
+                HStack(alignment: .top, spacing: 12) {
+                    card("Original", url: comic.cover, image: originalImage)
+                    card("Alternative", url: alternative, image: alternativeImage)
+                }
+                card("Current preferred artwork", url: current, image: currentImage)
+                Text(report).font(.footnote).textSelection(.enabled)
+                Button {
+                    searching = true
+                    Task {
+                        defer { searching = false }
+                        alternative = await PanelPunkDiscovery.upgradedArtwork(comic, retry: true)
+                        if let alternative {
+                            alternativeImage = await PanelPunkArtwork.image(alternative.absoluteString)
+                            report = "Higher-resolution match accepted."
+                        } else {
+                            alternativeImage = nil
+                            report = "No higher-resolution exact match returned. Provider availability, matching or request limits may be responsible."
+                        }
+                    }
+                } label: {
+                    if searching { ProgressView() } else { Label("Find Better Artwork", systemImage: "magnifyingglass") }
+                }.buttonStyle(.borderedProminent).disabled(searching)
+                if let alternative, alternativeImage != nil {
+                    Button("Use This Cover") { onUse(alternative); dismiss() }.buttonStyle(.bordered)
+                }
+            }.padding()
+        }
+        .navigationTitle("Artwork Inspector")
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        .task {
+            if let url = comic.cover { originalImage = await PanelPunkArtwork.image(url.absoluteString) }
+            if let current { currentImage = await PanelPunkArtwork.image(current.absoluteString) }
+            alternative = PanelPunkDiscovery.cachedArtwork(comic)
+            if let alternative {
+                alternativeImage = await PanelPunkArtwork.image(alternative.absoluteString)
+                report = "Cached higher-resolution match."
+            }
+        }
+    }
 }

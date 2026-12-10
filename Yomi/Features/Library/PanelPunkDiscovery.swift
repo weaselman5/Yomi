@@ -86,9 +86,9 @@ enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
         let key = "ppCatalogArtwork.v1:" + comic.id + ":" + (comic.cover?.absoluteString ?? "")
         return UserDefaults.standard.string(forKey: key).flatMap(URL.init(string:))
     }
-    static func upgradedArtwork(_ comic: PanelPunkExternalComic) async -> URL? {
+    static func upgradedArtwork(_ comic: PanelPunkExternalComic, retry: Bool = false) async -> URL? {
         let key = "ppCatalogArtwork.v1:" + comic.id + ":" + (comic.cover?.absoluteString ?? "")
-        if let saved = UserDefaults.standard.string(forKey: key), let url = URL(string: saved) { return url }
+        if !retry, let saved = UserDefaults.standard.string(forKey: key), let url = URL(string: saved) { return url }
         guard artworkInFlight.insert(key).inserted else { return nil }
         defer { artworkInFlight.remove(key) }
         var candidate: URL?

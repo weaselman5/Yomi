@@ -295,6 +295,8 @@ struct MangaDetailView: View {
 
     @State private var showPanelPunkActions = false
     @State private var showTitleLogoEditor = false
+    @State private var showArtworkInspector = false
+    @State private var inspectedArtwork: URL?
     @State private var showAutoLogo = false
     @State private var showPanelPunkLinks = false
     @State private var confirmLibraryRemoval = false
@@ -695,6 +697,7 @@ struct MangaDetailView: View {
                 Button { showPanelPunkActions = false; showAutoLogo = true } label: {
                     Label("Auto Extract Logo", systemImage: "wand.and.stars")
                 }.disabled(PanelPunkArtwork.seriesCover(manga) == nil && manga.coverURL == nil)
+                Button { showPanelPunkActions = false; showArtworkInspector = true } label: { Label("Inspect Artwork", systemImage: "photo") }
                 Button { showPanelPunkActions = false; showTitleLogoEditor = true } label: {
                     Label("Edit Title Logo", systemImage: "text.viewfinder")
                 }
@@ -717,6 +720,11 @@ struct MangaDetailView: View {
                             } catch { toastMessage = error.localizedDescription; showAutoLogo = false }
                         }
                     }
+                }
+            }
+            .sheet(isPresented: $showArtworkInspector) {
+                NavigationStack {
+                    PanelPunkArtworkInspector(comic: PanelPunkExternalComic(id: "library:" + manga.id, title: PanelPunkMetron.displayTitle(manga), year: PanelPunkMetron.publicationYear(manga).flatMap(Int.init), cover: manga.coverURL), current: inspectedArtwork ?? PanelPunkArtwork.heroCover(manga) ?? manga.coverURL) { inspectedArtwork = $0 }
                 }
             }
             .sheet(isPresented: $showTitleLogoEditor) {
@@ -771,7 +779,7 @@ struct MangaDetailView: View {
     @ViewBuilder private var headerSection: some View {
         Section {
             PanelPunkDetailHero(title: PanelPunkMetron.displayTitle(manga),
-                                preferred: PanelPunkArtwork.heroCover(manga) ?? manga.coverURL,
+                                preferred: inspectedArtwork ?? PanelPunkArtwork.heroCover(manga) ?? manga.coverURL,
                                 fallback: manga.coverURL, customPath: manga.resolvedCustomCoverPath,
                                 coverWidth: coverWidth, comicID: manga.id, logoYear: PanelPunkMetron.publicationYear(manga)) {
                 let metadata = PanelPunkMetron.heroMetadata(manga)
