@@ -1,98 +1,291 @@
 import SwiftUI
+import UIKit
+import ImageIO
 
-/// Standalone tvOS reader foundation. The catalog adapter supplies authorized page URLs
-/// and optional normalized panel rectangles in reading order (top-left origin).
 struct TVComicPage: Codable, Identifiable {
-    var id: String
-    var url: URL
-    var panels: [CGRect] = []
+    let id: String
+    let url: URL
+}
+
+enum TVReadingMode: String, CaseIterable, Identifiable, Codable {
+    case full = "Full Page", guided = "Guided View", width = "Fit to Width", spread = "Double-page Spread"
+    var id: Self { self }
+}
+
+struct TVReadingProgress: Codable {
+    var page = 0
+    var panel = 0
+    var mode: TVReadingMode
+    var completed = false
+    var updated = Date()
+}
+
+private final class TVPageImage {
+    let image: CGImage
+    init(_ image: CGImage) { self.image = image }
+}
+
+@MainActor private final class TVReaderCache {
+    static let shared = TVReaderCache()
+    private let images = NSCache<NSURL, TVPageImage>()
+    private let geometry = NSCache<NSURL, NSArray>()
+
+    private init() {
+        images.totalCostLimit = 80 << 20
+        geometry.countLimit = 250
+    }
+
+    func image(_ page: TVComicPage, source: TVComicSource) async throws -> CGImage {
+        if let cached = images.object(forKey: page.url as NSURL) { return cached.image }
+        let data = try await source.request(page.url)
+        let image = try await Task.detached(priority: .userInitiated) {
+            guard let input = CGImageSourceCreateWithData(data as CFData, nil),
+                  let decoded = CGImageSourceCreateThumbnailAtIndex(input, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 3500,
+                    kCGImageSourceShouldCacheImmediately: true
+                  ] as CFDictionary) else { throw TVSourceError.invalidImage }
+            return decoded
+        }.value
+        try Task.checkCancellation()
+        images.setObject(TVPageImage(image), forKey: page.url as NSURL, cost: image.bytesPerRow * image.height)
+        return image
+    }
+
+    func panels(_ image: CGImage, url: URL) async -> [CGRect] {
+        if let cached = geometry.object(forKey: url as NSURL) as? [NSValue] { return cached.map(\.cgRectValue) }
+        let panels = await Task.detached(priority: .userInitiated) { TVPanelDetection.detect(image) }.value
+        if !Task.isCancelled {
+            geometry.setObject(panels.map { NSValue(cgRect: $0) } as NSArray, forKey: url as NSURL)
+        }
+        return panels
+    }
 }
 
 struct TVComicReader: View {
-    let issueID: String
     let title: String
+    let issue: String
     let pages: [TVComicPage]
-    var onProgress: (Int) -> Void = { _ in }
+    let source: TVComicSource
+    let onProgress: (TVReadingProgress) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var page = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focus: Focus?
+    @State private var progress: TVReadingProgress
     @State private var controls = false
-    @State private var zoom = false
-    private var progressKey: String { "panelpunk.tv.reader." + issueID }
+    @State private var zoom: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var image: CGImage?
+    @State private var loadedPage: Int?
+    @State private var facing: CGImage?
+    @State private var panels: [CGRect] = []
+    @State private var ready = false
+    @State private var error: String?
+    @State private var attempt = 0
+    @State private var backward = false
+
+    private enum Focus: Hashable { case page, overlay }
+    private struct Load: Hashable { let page: Int; let mode: TVReadingMode; let attempt: Int }
+
+    init(title: String, issue: String, pages: [TVComicPage], source: TVComicSource,
+         progress: TVReadingProgress, onProgress: @escaping (TVReadingProgress) -> Void) {
+        self.title = title
+        self.issue = issue
+        self.pages = pages
+        self.source = source
+        self.onProgress = onProgress
+        var initial = progress
+        initial.page = min(max(progress.page, 0), max(0, pages.count - 1))
+        _progress = State(initialValue: initial)
+    }
 
     var body: some View {
         GeometryReader { geometry in
-            ZStack {
-                Color.black.ignoresSafeArea()
-                if pages.indices.contains(page) {
-                    AsyncImage(url: pages[page].url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image.resizable().aspectRatio(contentMode: .fit)
-                                .scaleEffect(zoom ? 1.6 : 1)
-                        case .failure:
-                            Text("Unable to load page").foregroundStyle(.white)
-                        default:
-                            ProgressView()
-                        }
+            ZStack(alignment: .bottom) {
+                Color.black
+                artwork(in: geometry.size).frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                if !controls {
+                    Button { showControls(true) } label: {
+                        Color.clear.frame(width: geometry.size.width, height: geometry.size.height)
+                            .contentShape(Rectangle())
                     }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-                    .id(pages[page].id)
-                    .focusable(!controls)
-                    .onMoveCommand { direction in
-                        switch direction {
-                        case .right, .down: advance(1)
-                        case .left, .up: advance(-1)
-                        @unknown default: break
-                        }
-                    }
-                    .onPlayPauseCommand { controls.toggle() }
-                } else {
-                    Text("No pages available").foregroundStyle(.white)
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .focused($focus, equals: .page)
+                    .accessibilityLabel("Show reader controls")
+                    .onMoveCommand { direction in move(direction, size: geometry.size) }
                 }
-                VStack {
-                    Spacer()
-                    if controls || pages.isEmpty {
-                        VStack(spacing: 18) {
-                            Text(title).font(.headline)
-                            Text(pages.isEmpty ? "No pages" : "Page \(page + 1) of \(pages.count)")
-                            if !pages.isEmpty {
-                                ProgressView(value: Double(page + 1), total: Double(pages.count))
-                                HStack {
-                                    Button("Previous") { advance(-1) }.disabled(page == 0)
-                                    Button(zoom ? "Fit Page" : "Zoom") { zoom.toggle() }
-                                    Button("Next") { advance(1) }.disabled(page + 1 >= pages.count)
-                                    Button("Continue Reading") { controls = false }
-                                }
-                            }
-                            Button("Close") { dismiss() }
-                        }
-                        .padding(32)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
-                        .padding(60)
-                    } else {
-                        Text("\(page + 1) / \(pages.count)")
-                            .font(.caption).padding(12)
-                            .background(.black.opacity(0.75), in: Capsule())
-                            .padding(30)
-                    }
-                }
+                if controls { overlay.padding(55) }
             }
         }
-        .onAppear {
-            page = min(max(0, UserDefaults.standard.integer(forKey: progressKey)), max(0, pages.count - 1))
-        }
-        .onExitCommand {
-            if controls { dismiss() } else { controls = true }
+        .ignoresSafeArea()
+        .onAppear { focus = .page }
+        .onPlayPauseCommand { showControls(!controls) }
+        .onExitCommand { if controls { showControls(false) } else { dismiss() } }
+        .task(id: Load(page: progress.page, mode: progress.mode, attempt: attempt)) { await load() }
+    }
+
+    @ViewBuilder private func artwork(in size: CGSize) -> some View {
+        if let image, loadedPage == progress.page {
+            let cropped = displayed(image)
+            if progress.mode == .spread, let facing {
+                HStack(spacing: 0) {
+                    picture(cropped).frame(width: size.width / 2, height: size.height)
+                    picture(facing).frame(width: size.width / 2, height: size.height)
+                }
+                .scaleEffect(zoom).offset(pan)
+            } else {
+                picture(cropped)
+                    .scaleEffect(effectiveZoom(in: size, image: cropped))
+                    .offset(pan)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: progress.panel)
+            }
+        } else if let error {
+            Text(error).multilineTextAlignment(.center).padding(80)
+        } else {
+            ProgressView()
         }
     }
 
-    private func advance(_ delta: Int) {
-        guard !pages.isEmpty else { return }
-        let next = min(max(page + delta, 0), pages.count - 1)
-        guard next != page else { return }
-        page = next
-        UserDefaults.standard.set(page, forKey: progressKey)
-        onProgress(page)
+    private func picture(_ image: CGImage) -> some View {
+        Image(decorative: image, scale: 1).resizable().scaledToFit()
+    }
+
+    private func displayed(_ image: CGImage) -> CGImage {
+        guard progress.mode == .guided, panels.indices.contains(progress.panel) else { return image }
+        let rect = panels[progress.panel].insetBy(dx: -0.012, dy: -0.012)
+            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        let pixels = CGRect(x: rect.minX * CGFloat(image.width), y: rect.minY * CGFloat(image.height),
+                            width: rect.width * CGFloat(image.width), height: rect.height * CGFloat(image.height))
+        return image.cropping(to: pixels.integral) ?? image
+    }
+
+    private func effectiveZoom(in size: CGSize, image: CGImage) -> CGFloat {
+        guard progress.mode == .width else { return zoom }
+        return zoom * max(1, size.width * CGFloat(image.height) / (max(1, size.height) * CGFloat(image.width)))
+    }
+
+    private var overlay: some View {
+        VStack(spacing: 16) {
+            Text(title).font(.headline)
+            Text("\(issue) · Page \(progress.page + 1) of \(pages.count)")
+            ProgressView(value: Double(progress.page + 1), total: Double(max(1, pages.count)))
+                .tint(Color(red: 1, green: 0.91, blue: 0.75))
+            HStack {
+                Button("Previous") { step(-1) }
+                Button("Next") { step(1) }
+                Menu(progress.mode.rawValue) {
+                    ForEach(TVReadingMode.allCases) { mode in
+                        Button(mode.rawValue) {
+                            progress.mode = mode
+                            progress.panel = 0
+                            zoom = 1
+                            pan = .zero
+                            save()
+                        }
+                    }
+                }
+                Button(zoom > 1 ? "Reset Zoom" : "Zoom In") {
+                    zoom = zoom > 1 ? 1 : 2
+                    pan = .zero
+                    showControls(false)
+                }
+                if error != nil { Button("Retry") { attempt += 1; showControls(false) } }
+                Button("Continue") { showControls(false) }.focused($focus, equals: .overlay)
+                Button("Close") { dismiss() }
+            }
+        }
+        .padding(30)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func showControls(_ shown: Bool) {
+        controls = shown
+        focus = shown ? .overlay : .page
+    }
+
+    private func move(_ direction: MoveCommandDirection, size: CGSize) {
+        if zoom > 1 || progress.mode == .width {
+            let current = image.map { displayed($0) }
+            let scale = current.map { effectiveZoom(in: size, image: $0) } ?? zoom
+            let fittedHeight = current.map { min(size.height, size.width * CGFloat($0.height) / CGFloat($0.width)) } ?? size.height
+            let fittedWidth = current.map { min(size.width, size.height * CGFloat($0.width) / CGFloat($0.height)) } ?? size.width
+            let x = max(0, (fittedWidth * scale - size.width) / 2)
+            let y = max(0, (fittedHeight * scale - size.height) / 2)
+            switch direction {
+            case .up: pan.height = min(y, pan.height + 120)
+            case .down: pan.height = max(-y, pan.height - 120)
+            case .left: if progress.mode == .width && zoom == 1 { step(-1) } else { pan.width = min(x, pan.width + 120) }
+            case .right: if progress.mode == .width && zoom == 1 { step(1) } else { pan.width = max(-x, pan.width - 120) }
+            @unknown default: break
+            }
+        } else if direction == .left { step(-1) }
+        else if direction == .right { step(1) }
+    }
+
+    private func step(_ delta: Int) {
+        guard ready else { return }
+        let nextPanel = progress.panel + delta
+        if progress.mode == .guided && panels.indices.contains(nextPanel) {
+            progress.panel = nextPanel
+        } else {
+            let distance = progress.mode == .spread && (delta < 0 || facing != nil) ? 2 : 1
+            let next = max(0, progress.page + delta * distance)
+            guard next != progress.page else { return }
+            guard pages.indices.contains(next) else {
+                if delta > 0 { progress.completed = true; save(); showControls(true) }
+                return
+            }
+            ready = false
+            backward = delta < 0
+            progress.page = next
+            progress.panel = 0
+            pan = .zero
+        }
+        save()
+    }
+
+    private func save() {
+        progress.updated = Date()
+        onProgress(progress)
+    }
+
+    private func load() async {
+        let page = progress.page
+        let mode = progress.mode
+        guard pages.indices.contains(page) else { return }
+        ready = false
+        error = nil
+        facing = nil
+        panels = []
+        let cache = TVReaderCache.shared
+        do {
+            let loaded = try await cache.image(pages[page], source: source)
+            try Task.checkCancellation()
+            image = loaded
+            loadedPage = page
+            if mode == .guided {
+                let detected = await cache.panels(loaded, url: pages[page].url)
+                try Task.checkCancellation()
+                panels = detected
+                progress.panel = backward ? max(0, detected.count - 1) : min(progress.panel, max(0, detected.count - 1))
+                backward = false
+            } else if mode == .spread, loaded.width < loaded.height, pages.indices.contains(page + 1) {
+                let next = try? await cache.image(pages[page + 1], source: source)
+                try Task.checkCancellation()
+                if let next, next.width < next.height { facing = next }
+            }
+            ready = true
+            save()
+            let nextPage = page + (facing == nil ? 1 : 2)
+            if pages.indices.contains(nextPage) { _ = try? await cache.image(pages[nextPage], source: source) }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+            showControls(true)
+        }
     }
 }

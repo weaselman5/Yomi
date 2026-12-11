@@ -1,0 +1,22 @@
+name: PanelPunkTV
+options:
+  deploymentTarget:
+    tvOS: "17.0"
+targets:
+  PanelPunkTV:
+    type: application
+    platform: tvOS
+    sources:
+      - Sources
+      - Resources
+      - path: ../scripts/panelpunk-logo.png
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.panelpunk.reader.tv
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: PanelPunk
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "3"
