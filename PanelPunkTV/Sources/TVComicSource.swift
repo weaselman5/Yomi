@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import CryptoKit
 
 struct SuwayomiSource: Codable, Identifiable {
     let id: String
@@ -10,14 +11,14 @@ struct SuwayomiSource: Codable, Identifiable {
     let isNsfw: Bool
 }
 
-struct SuwayomiMangaItem: Codable, Identifiable {
+struct SuwayomiMangaItem: Codable, Identifiable, Sendable {
     let id: Int
     let title: String
     let thumbnailUrl: String?
     let url: String?
 }
 
-struct SuwayomiMangaPage: Codable {
+struct SuwayomiMangaPage: Codable, Sendable {
     let mangaList: [SuwayomiMangaItem]
     let hasNextPage: Bool
 }
@@ -105,7 +106,7 @@ final class TVSourceSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable 
     }
 }
 
-struct TVComicSource {
+struct TVComicSource: Sendable {
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default
         config.httpMaximumConnectionsPerHost = 3
@@ -114,8 +115,8 @@ struct TVComicSource {
     }()
 
     let base: URL
-    let authorization: String?
-    var scope: String { base.absoluteString }
+    private let authorization: String?
+    let scope: String
 
     init(address: String, username: String) throws {
         guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -124,6 +125,8 @@ struct TVComicSource {
         base = url
         let password = TVSourceCredentials.password(for: Self.account(base: url, username: username))
         authorization = username.isEmpty ? nil : "Basic " + Data("\(username):\(password)".utf8).base64EncodedString()
+        scope = SHA256.hash(data: Data(Self.account(base: url, username: username).utf8))
+            .map { String(format: "%02x", $0) }.joined()
     }
 
     static func account(base: URL, username: String) -> String {
@@ -170,7 +173,12 @@ struct TVComicSource {
         if !search.isEmpty {
             return try await fetch("source/\(id)/search/\(page)", query: [.init(name: "searchTerm", value: search)])
         }
-        return try await fetch("source/\(id)/\(latest ? "latest" : "popular")/\(page)")
+        let path = "source/\(id)/\(latest ? "latest" : "popular")/\(page)"
+        guard page == 1 else { return try await fetch(path) }
+        let key = "\(scope)-\(id)-\(latest ? "recent" : "popular")"
+        return try await TVCatalogCache.shared.value(key, lifetime: latest ? 3600 : 86400) {
+            try await fetch(path)
+        }
     }
 
     func detail(_ manga: Int) async throws -> SuwayomiMangaDetail { try await fetch("manga/\(manga)") }
@@ -184,5 +192,33 @@ struct TVComicSource {
         let chapter: SuwayomiChapterItem = try await fetch(path, query: [.init(name: "onlineFetch", value: "true")])
         guard let count = chapter.pageCount, (1...5000).contains(count) else { throw TVSourceError.emptyIssue }
         return (0..<count).map { TVComicPage(id: "\(issue.id):\($0)", url: endpoint(path + "/page/\($0)")) }
+    }
+}
+
+private actor TVCatalogCache {
+    static let shared = TVCatalogCache()
+    private var requests: [String: Task<SuwayomiMangaPage, Error>] = [:]
+
+    func value(_ key: String, lifetime: TimeInterval,
+               loader: @escaping @Sendable () async throws -> SuwayomiMangaPage) async throws -> SuwayomiMangaPage {
+        let file = URL.cachesDirectory.appendingPathComponent("PanelPunk-Catalog", isDirectory: true)
+            .appendingPathComponent(key + ".json")
+        if let attributes = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
+           let age = attributes.contentModificationDate.map({ Date().timeIntervalSince($0) }), age < lifetime,
+           let bytes = try? Data(contentsOf: file),
+           let cached = try? JSONDecoder().decode(SuwayomiMangaPage.self, from: bytes) {
+            return cached
+        }
+        if let inFlight = requests[key] { return try await inFlight.value }
+        let request = Task { try await loader() }
+        requests[key] = request
+        defer { requests[key] = nil }
+        let result = try await request.value
+        if let data = try? JSONEncoder().encode(result) {
+            let folder = file.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+        return result
     }
 }

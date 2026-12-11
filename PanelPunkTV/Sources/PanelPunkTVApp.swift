@@ -39,10 +39,13 @@ private struct TVHome: View {
     @AppStorage("tv.source.id") private var selectedSource = ""
     @AppStorage("tv.reader.default") private var readingMode = TVReadingMode.full
     @AppStorage("tv.hero.rotate") private var rotate = true
+    @AppStorage("ppPageTurnSound") private var pageTurnSound = false
     @AppStorage("tv.library") private var libraryData = Data()
     @AppStorage("tv.favorites") private var favoritesData = Data()
     @AppStorage("tv.resume") private var resumeData = Data()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var navigation: [TVComic] = []
+    @State private var sourcePicker = false
     @State private var sources: [SuwayomiSource] = []
     @State private var popular: [TVComic] = []
     @State private var latest: [TVComic] = []
@@ -72,7 +75,7 @@ private struct TVHome: View {
     private var heroComics: [TVComic] { Array(unique(history.filter { !$0.progress.completed }.map(\.comic) + (latest.isEmpty ? popular : latest)).prefix(8)) }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigation) {
             HStack(spacing: 44) {
                 VStack(alignment: .leading, spacing: 18) {
                     if let logo = Bundle.main.url(forResource: "panelpunk-logo", withExtension: "png"),
@@ -106,7 +109,7 @@ private struct TVHome: View {
             .navigationDestination(for: TVComic.self) { comic in
                 if let source {
                     TVComicDetail(comic: comic, source: source,
-                                  saved: library.contains(comic), favorite: favorites.contains(comic),
+                                  saved: library.contains { $0.id == comic.id }, favorite: favorites.contains { $0.id == comic.id },
                                   resume: history.first { $0.comic.id == comic.id && !$0.progress.completed },
                                   toggleSave: { toggle(comic, data: &libraryData) },
                                   toggleFavorite: { toggle(comic, data: &favoritesData) },
@@ -119,9 +122,25 @@ private struct TVHome: View {
             guard rotate && route == .home && !reduceMotion else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(12)) } catch { return }
-                if !interacting, presented == nil, heroComics.count > 1 {
+                if !interacting, navigation.isEmpty, presented == nil, !sourcePicker, heroComics.count > 1 {
                     withAnimation(.easeInOut(duration: 0.7)) { index = (index + 1) % heroComics.count }
                 }
+            }
+        }
+        .sheet(isPresented: $sourcePicker) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Text("Comic Source").font(.largeTitle.bold())
+                    ForEach(sources) { item in
+                        Button {
+                            selectedSource = item.id
+                            sourcePicker = false
+                        } label: {
+                            Label(item.name, systemImage: item.id == selectedSource ? "checkmark.circle.fill" : "circle")
+                        }
+                    }
+                    Button("Close") { sourcePicker = false }
+                }.padding(70)
             }
         }
         .fullScreenCover(item: $presented) { item in
@@ -139,8 +158,8 @@ private struct TVHome: View {
     private var home: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 42) {
-                if heroComics.indices.contains(index), let source {
-                    let comic = heroComics[index]
+                if !heroComics.isEmpty, let source {
+                    let comic = heroComics[index % heroComics.count]
                     TVHero(title: comic.title, cover: comic.cover, source: source) {
                         if let resume = history.first(where: { $0.comic.id == comic.id && !$0.progress.completed }) {
                             Button("Resume") { Task { await open(comic, issue: resume.issue) } }
@@ -148,7 +167,7 @@ private struct TVHome: View {
                         }
                         NavigationLink(value: comic) { Text("View Comic") }
                             .focused($interacting)
-                        Button(library.contains(comic) ? "Remove from Watchlist" : "Watchlist") {
+                        Button(library.contains { $0.id == comic.id } ? "Remove from Watchlist" : "Watchlist") {
                             toggle(comic, data: &libraryData)
                         }
                         .focused($interacting)
@@ -281,14 +300,15 @@ private struct TVHome: View {
                     catalogRefresh += 1
                 }
                 if !sources.isEmpty {
-                    Picker("Comic Source", selection: $selectedSource) {
-                        ForEach(sources) { Text($0.name).tag($0.id) }
+                    Button("Comic Source · " + (sources.first { $0.id == selectedSource }?.name ?? "Choose")) {
+                        sourcePicker = true
                     }
                 }
                 Picker("Default Reading Mode", selection: $readingMode) {
                     ForEach(TVReadingMode.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Toggle("Rotate Spotlight", isOn: $rotate)
+                Toggle("Page Turn Sound", isOn: $pageTurnSound)
                 Text("tvOS build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")")
                     .foregroundStyle(.secondary)
                 if let error { Text(error).foregroundStyle(.secondary) }

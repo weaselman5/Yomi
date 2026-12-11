@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import ImageIO
+import AVFoundation
 
 struct TVComicPage: Codable, Identifiable {
     let id: String
@@ -27,8 +28,8 @@ private final class TVPageImage {
 
 @MainActor private final class TVReaderCache {
     static let shared = TVReaderCache()
-    private let images = NSCache<NSURL, TVPageImage>()
-    private let geometry = NSCache<NSURL, NSArray>()
+    private let images = NSCache<NSString, TVPageImage>()
+    private let geometry = NSCache<NSString, NSArray>()
 
     private init() {
         images.totalCostLimit = 80 << 20
@@ -36,7 +37,8 @@ private final class TVPageImage {
     }
 
     func image(_ page: TVComicPage, source: TVComicSource) async throws -> CGImage {
-        if let cached = images.object(forKey: page.url as NSURL) { return cached.image }
+        let key = (source.scope + page.url.absoluteString) as NSString
+        if let cached = images.object(forKey: key) { return cached.image }
         let data = try await source.request(page.url)
         let image = try await Task.detached(priority: .userInitiated) {
             guard let input = CGImageSourceCreateWithData(data as CFData, nil),
@@ -49,15 +51,16 @@ private final class TVPageImage {
             return decoded
         }.value
         try Task.checkCancellation()
-        images.setObject(TVPageImage(image), forKey: page.url as NSURL, cost: image.bytesPerRow * image.height)
+        images.setObject(TVPageImage(image), forKey: key, cost: image.bytesPerRow * image.height)
         return image
     }
 
-    func panels(_ image: CGImage, url: URL) async -> [CGRect] {
-        if let cached = geometry.object(forKey: url as NSURL) as? [NSValue] { return cached.map(\.cgRectValue) }
+    func panels(_ image: CGImage, url: URL, source: TVComicSource) async -> [CGRect] {
+        let key = (source.scope + url.absoluteString) as NSString
+        if let cached = geometry.object(forKey: key) as? [NSValue] { return cached.map(\.cgRectValue) }
         let panels = await Task.detached(priority: .userInitiated) { TVPanelDetection.detect(image) }.value
         if !Task.isCancelled {
-            geometry.setObject(panels.map { NSValue(cgRect: $0) } as NSArray, forKey: url as NSURL)
+            geometry.setObject(panels.map { NSValue(cgRect: $0) } as NSArray, forKey: key)
         }
         return panels
     }
@@ -84,6 +87,9 @@ struct TVComicReader: View {
     @State private var error: String?
     @State private var attempt = 0
     @State private var backward = false
+    @State private var player: AVAudioPlayer?
+    @State private var previousSpreads: [Int: Int] = [:]
+    @AppStorage("ppPageTurnSound") private var pageTurnSound = false
 
     private enum Focus: Hashable { case page, overlay }
     private struct Load: Hashable { let page: Int; let mode: TVReadingMode; let attempt: Int }
@@ -127,7 +133,9 @@ struct TVComicReader: View {
     }
 
     @ViewBuilder private func artwork(in size: CGSize) -> some View {
-        if let image, loadedPage == progress.page {
+        if let error {
+            Text(error).multilineTextAlignment(.center).padding(80)
+        } else if let image, loadedPage == progress.page {
             let cropped = displayed(image)
             if progress.mode == .spread, let facing {
                 HStack(spacing: 0) {
@@ -139,10 +147,10 @@ struct TVComicReader: View {
                 picture(cropped)
                     .scaleEffect(effectiveZoom(in: size, image: cropped))
                     .offset(pan)
+                    .id(progress.mode == .guided ? progress.panel : 0)
+                    .transition(reduceMotion ? .identity : .opacity)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: progress.panel)
             }
-        } else if let error {
-            Text(error).multilineTextAlignment(.center).padding(80)
         } else {
             ProgressView()
         }
@@ -182,6 +190,7 @@ struct TVComicReader: View {
                             progress.panel = 0
                             zoom = 1
                             pan = .zero
+                            backward = false
                             save()
                         }
                     }
@@ -230,13 +239,19 @@ struct TVComicReader: View {
         if progress.mode == .guided && panels.indices.contains(nextPanel) {
             progress.panel = nextPanel
         } else {
-            let distance = progress.mode == .spread && (delta < 0 || facing != nil) ? 2 : 1
-            let next = max(0, progress.page + delta * distance)
+            let next: Int
+            if progress.mode == .spread && delta < 0 {
+                next = previousSpreads[progress.page] ?? max(0, progress.page - 1)
+            } else {
+                next = max(0, progress.page + delta * (progress.mode == .spread && facing != nil ? 2 : 1))
+            }
             guard next != progress.page else { return }
             guard pages.indices.contains(next) else {
                 if delta > 0 { progress.completed = true; save(); showControls(true) }
                 return
             }
+            if progress.mode == .spread && delta > 0 { previousSpreads[next] = progress.page }
+            playPageTurn()
             ready = false
             backward = delta < 0
             progress.page = next
@@ -244,6 +259,13 @@ struct TVComicReader: View {
             pan = .zero
         }
         save()
+    }
+
+    private func playPageTurn() {
+        guard pageTurnSound, progress.mode != .guided else { return }
+        if player == nil { player = try? AVAudioPlayer(data: TVPageTurnAudio.pageTurnAudio()) }
+        player?.currentTime = 0
+        player?.play()
     }
 
     private func save() {
@@ -266,7 +288,7 @@ struct TVComicReader: View {
             image = loaded
             loadedPage = page
             if mode == .guided {
-                let detected = await cache.panels(loaded, url: pages[page].url)
+                let detected = await cache.panels(loaded, url: pages[page].url, source: source)
                 try Task.checkCancellation()
                 panels = detected
                 progress.panel = backward ? max(0, detected.count - 1) : min(progress.panel, max(0, detected.count - 1))
