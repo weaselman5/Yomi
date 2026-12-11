@@ -162,7 +162,8 @@ struct TVComicSource {
     }
 
     func sources() async throws -> [SuwayomiSource] {
-        try await fetch("source/list").filter { $0.id.range(of: #"^-?[0-9]+$"#, options: .regularExpression) != nil }
+        let sources: [SuwayomiSource] = try await fetch("source/list")
+        return sources.filter { $0.id.range(of: #"^-?[0-9]+$"#, options: .regularExpression) != nil }
     }
 
     func catalog(_ id: String, page: Int, search: String = "", latest: Bool = false) async throws -> SuwayomiMangaPage {

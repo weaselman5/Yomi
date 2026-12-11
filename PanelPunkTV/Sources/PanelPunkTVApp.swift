@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
-private let accent = Color(red: 0.87, green: 0.13, blue: 0.19)
+private let accent = Color(red: 1, green: 0.12, blue: 0.17)
 private let cream = Color(red: 1, green: 0.91, blue: 0.75)
 
 private struct TVComic: Codable, Identifiable, Hashable {
@@ -48,6 +49,8 @@ private struct TVHome: View {
     @State private var index = 0
     @State private var error: String?
     @State private var password = ""
+    @State private var draftAddress = ""
+    @State private var draftUsername = ""
     @State private var route = Route.home
     @State private var catalogRefresh = 0
     @State private var presented: TVReaderPresentation?
@@ -66,7 +69,7 @@ private struct TVHome: View {
 
     private var library: [TVComic] { scoped(libraryData, as: [TVComic].self) ?? [] }
     private var favorites: [TVComic] { scoped(favoritesData, as: [TVComic].self) ?? [] }
-    private var heroComics: [TVComic] { Array((latest.isEmpty ? popular : latest).prefix(8)) }
+    private var heroComics: [TVComic] { Array(unique(history.filter { !$0.progress.completed }.map(\.comic) + (latest.isEmpty ? popular : latest)).prefix(8)) }
 
     var body: some View {
         NavigationStack {
@@ -139,6 +142,10 @@ private struct TVHome: View {
                 if heroComics.indices.contains(index), let source {
                     let comic = heroComics[index]
                     TVHero(title: comic.title, cover: comic.cover, source: source) {
+                        if let resume = history.first(where: { $0.comic.id == comic.id && !$0.progress.completed }) {
+                            Button("Resume") { Task { await open(comic, issue: resume.issue) } }
+                                .focused($interacting)
+                        }
                         NavigationLink(value: comic) { Text("View Comic") }
                             .focused($interacting)
                         Button(library.contains(comic) ? "Remove from Watchlist" : "Watchlist") {
@@ -146,6 +153,8 @@ private struct TVHome: View {
                         }
                         .focused($interacting)
                     }
+                    .id(comic.id)
+                    .transition(.opacity)
                 } else { empty }
                 resumeShelf
                 if !latest.isEmpty { shelf("Recently Added", comics: latest) }
@@ -253,13 +262,21 @@ private struct TVHome: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 25) {
                 Text("Settings").font(.largeTitle.bold())
-                TextField("Suwayomi HTTPS URL", text: $address)
-                TextField("HTTP Basic username", text: $username)
+                TextField("Suwayomi HTTPS URL", text: $draftAddress)
+                TextField("HTTP Basic username", text: $draftUsername)
                 SecureField("HTTP Basic password", text: $password)
                 Button("Save Source Credentials") {
-                    guard let source else { error = TVSourceError.configuration.localizedDescription; return }
-                    let account = TVSourceCredentials.account(base: source.base, username: username)
-                    error = TVSourceCredentials.save(password, for: account) ? nil : "Could not save the password to Keychain."
+                    guard let source = try? TVComicSource(address: draftAddress, username: draftUsername) else {
+                        error = TVSourceError.configuration.localizedDescription
+                        return
+                    }
+                    let account = TVComicSource.account(base: source.base, username: draftUsername)
+                    if !password.isEmpty, !TVSourceCredentials.save(password, for: account) {
+                        error = "Could not save the password to Keychain."
+                        return
+                    }
+                    address = source.base.absoluteString
+                    username = draftUsername
                     password = ""
                     catalogRefresh += 1
                 }
@@ -279,6 +296,7 @@ private struct TVHome: View {
             .frame(maxWidth: 950, alignment: .leading)
             .padding(60)
         }
+        .onAppear { draftAddress = address; draftUsername = username }
     }
 
     private func refresh() async {
@@ -409,7 +427,16 @@ private struct TVArtwork: View {
             image = nil
             guard let url = source.artwork(path),
                   let bytes = try? await source.request(url), !Task.isCancelled else { return }
-            image = UIImage(data: bytes)
+            let decoded = await Task.detached(priority: .utility) {
+                guard let input = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil as CGImage? }
+                return CGImageSourceCreateThumbnailAtIndex(input, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: fill ? 1400 : 900,
+                    kCGImageSourceShouldCacheImmediately: true
+                ] as CFDictionary)
+            }.value
+            if let decoded, !Task.isCancelled { image = UIImage(cgImage: decoded) }
         }
         .accessibilityHidden(true)
     }
@@ -436,17 +463,25 @@ private struct TVHero<Controls: View>: View {
     let source: TVComicSource
     var synopsis: String? = nil
     @ViewBuilder let controls: () -> Controls
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drift = false
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Color.black
                 TVArtwork(path: cover, source: source, fill: true)
-                    .frame(width: geometry.size.width * 0.63)
+                    .scaleEffect(drift ? 1.07 : 1)
+                    .frame(width: geometry.size.width * 0.68)
+                    .clipped()
+                    .mask(LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black.opacity(0.26), location: 0.22),
+                        .init(color: .black.opacity(0.73), location: 0.47),
+                        .init(color: .black, location: 0.70)
+                    ], startPoint: .leading, endPoint: .trailing))
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                LinearGradient(stops: [.init(color: .black, location: 0.32), .init(color: .clear, location: 0.85)],
-                               startPoint: .leading, endPoint: .trailing)
-                LinearGradient(colors: [.clear, .black], startPoint: .center, endPoint: .bottom)
+                LinearGradient(colors: [.clear, .black.opacity(0.83)], startPoint: .center, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 24) {
                     Text(title).font(.system(size: 60, weight: .bold)).lineLimit(3)
                     if let synopsis { Text(synopsis).font(.body).lineLimit(4) }
@@ -455,7 +490,13 @@ private struct TVHero<Controls: View>: View {
                 .frame(maxWidth: geometry.size.width * 0.68, alignment: .leading)
                 .padding(40)
             }.clipped()
-        }.frame(height: 580)
+        }
+        .frame(height: 580)
+        .onAppear {
+            if !reduceMotion {
+                withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) { drift = true }
+            }
+        }
     }
 }
 
