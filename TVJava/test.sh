@@ -24,7 +24,7 @@ cp -R java_bundle-device/{conf,release} "$fw/lib/"
 javac --release 21 -d . "$GITHUB_WORKSPACE/TVJava/Probe.java"
 jar cf "$app/probe.jar" Probe.class
 xcrun --sdk "$SDK" clang -target "$target" -isysroot "$(xcrun --sdk "$SDK" --show-sdk-path)" \
-  -fobjc-arc -framework UIKit -framework Foundation -I"$GITHUB_WORKSPACE/Yomi/Features/Keiyoushi/JNI" \
+  -fobjc-arc -framework UIKit -framework CoreGraphics -framework Foundation -I"$GITHUB_WORKSPACE/Yomi/Features/Keiyoushi/JNI" \
   "$GITHUB_WORKSPACE/TVJava/main.m" -o "$app/JavaProbe"
 python3 - "$app" "$fw" "$platform" <<'PY'
 import plistlib,sys
