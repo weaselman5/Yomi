@@ -5,6 +5,7 @@
 static NSString *runProbe(void) {
     NSBundle *bundle = NSBundle.mainBundle;
     NSString *file = [bundle.privateFrameworksPath stringByAppendingPathComponent:@"OpenJDKRuntime.framework/OpenJDKRuntime"];
+    fprintf(stderr, "Loading JVM\n");
     void *lib = dlopen(file.UTF8String, RTLD_NOW | RTLD_GLOBAL);
     if (!lib) return [NSString stringWithUTF8String:dlerror()];
     jint (*create)(JavaVM **, void **, void *) = dlsym(lib, "JNI_CreateJavaVM");
@@ -14,8 +15,10 @@ static NSString *runProbe(void) {
     JavaVMInitArgs args = {JNI_VERSION_21, 6, options, JNI_FALSE};
     JavaVM *vm = NULL;
     JNIEnv *env = NULL;
+    fprintf(stderr, "Starting JVM\n");
     jint status = create(&vm, (void **)&env, &args);
     if (status != JNI_OK) return [NSString stringWithFormat:@"JVM startup failed (%d)", status];
+    fprintf(stderr, "Loading probe\n");
     jclass cls = (*env)->FindClass(env, "Probe");
     jmethodID run = cls ? (*env)->GetStaticMethodID(env, cls, "run", "()Ljava/lang/String;") : NULL;
     jstring result = run ? (*env)->CallStaticObjectMethod(env, cls, run) : NULL;
@@ -63,5 +66,6 @@ static NSString *runProbe(void) {
 }
 @end
 int main(int argc, char **argv) {
+    fprintf(stderr, "Starting UIKit\n");
     @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(Delegate.class)); }
 }

@@ -55,10 +55,19 @@ test -n "$id"
 xcrun simctl bootstatus "$id" -b
 xcrun simctl install "$id" "$app"
 bundle=com.panelpunk.test.JavaProbe
-xcrun simctl launch --stderr="$ROOT/stderr.log" "$id" "$bundle"
+xcrun simctl launch --stdout="$ROOT/stdout.log" --stderr="$ROOT/stderr.log" "$id" "$bundle"
 file="$(xcrun simctl get_app_container "$id" "$bundle" data)/tmp/result.txt"
 for i in {1..60}; do [[ -s "$file" ]] && break; sleep 1; done
 sleep 2
 xcrun simctl io "$id" screenshot "$ROOT/probe.png"
+if [[ ! -s "$file" ]]; then
+  cat "$ROOT"/{stdout,stderr}.log || true
+  for f in "$HOME"/Library/Logs/DiagnosticReports/JavaProbe*.ips; do
+    if [[ -f "$f" ]]; then head -c 18000 "$f" | tee "$ROOT/crash.log"; fi
+  done
+  xcrun simctl spawn "$id" log show --last 2m --predicate 'process == "JavaProbe"' > "$ROOT/device.log" || true
+  tail -15 "$ROOT/device.log"
+  exit 1
+fi
 cat "$file"
 grep -q '^PASS' "$file"
