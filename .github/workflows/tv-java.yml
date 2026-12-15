@@ -17,7 +17,6 @@ jobs:
         sdk: [appletvos, appletvsimulator]
     env:
       SDK: ${{ matrix.sdk }}
-      ROOT: ${{ runner.temp }}/probe
     steps:
       - uses: actions/checkout@v5
         with:
@@ -26,7 +25,8 @@ jobs:
         run: |
           xcrun --sdk "$SDK" --show-sdk-version
           xcrun simctl list runtimes
-          mkdir -p "$ROOT"
+          mkdir -p "$RUNNER_TEMP/probe"
+          echo "ROOT=$RUNNER_TEMP/probe" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -34,7 +34,7 @@ jobs:
       - uses: actions/cache/restore@v4
         id: cache
         with:
-          path: ${{ env.ROOT }}/vm
+          path: ${{ runner.temp }}/probe/vm
           key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh') }}
       - name: Cross-compile Zero and libffi
         if: steps.cache.outputs.cache-hit != 'true'
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/cache/save@v4
         if: steps.cache.outputs.cache-hit != 'true'
         with:
-          path: ${{ env.ROOT }}/vm
+          path: ${{ runner.temp }}/probe/vm
           key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh') }}
       - name: Package and test
         run: bash TVJava/test.sh
@@ -51,6 +51,6 @@ jobs:
         with:
           name: JavaProbe-${{ matrix.sdk }}
           path: |
-            ${{ env.ROOT }}/*.ipa
-            ${{ env.ROOT }}/*.log
-            ${{ env.ROOT }}/*.png
+            ${{ runner.temp }}/probe/*.ipa
+            ${{ runner.temp }}/probe/*.log
+            ${{ runner.temp }}/probe/*.png
