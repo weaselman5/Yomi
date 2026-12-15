@@ -27,3 +27,12 @@ source = Path("src/hotspot/os/posix/signals_posix.cpp")
 key = "#if defined(__APPLE__)\n  // lldb (gdb)"
 assert source.read_text().count(key) == 1
 source.write_text(source.read_text().replace(key, "#if defined(__APPLE__) && !defined(__IOS__)\n  // lldb (gdb)"))
+
+# Zero interprets bytecode. Its metadata cache only needs data pages.
+source = Path("src/hotspot/os/bsd/os_bsd.cpp")
+key = "bool os::pd_commit_memory(char* addr, size_t size, bool exec) {"
+assert source.read_text().count(key) == 1
+source.write_text(source.read_text().replace(key, key + """
+#ifdef ZERO
+  exec = false;  // Never request executable writable memory on tvOS.
+#endif"""))
