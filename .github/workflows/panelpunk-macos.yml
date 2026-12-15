@@ -23,7 +23,14 @@ jobs:
         run: |
           set -eo pipefail
           bash scripts/panelpunk-macos.sh "$RUNNER_TEMP/mac" 2>&1 | tee "$RUNNER_TEMP/mac.log"
-      - uses: actions/upload-artifact@v5
+      - name: Report launch failures
+        if: failure()
+        run: |
+          sleep 3
+          for f in "$HOME"/Library/Logs/DiagnosticReports/Yomi*.ips; do
+            if [[ -f "$f" ]]; then head -c 10000 "$f"; fi
+          done
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: PanelPunk-Mac
