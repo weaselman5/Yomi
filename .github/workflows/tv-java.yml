@@ -35,7 +35,7 @@ jobs:
         id: cache
         with:
           path: ${{ runner.temp }}/probe/vm
-          key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh') }}
+          key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh', 'TVJava/no-subprocess.py') }}
       - name: Cross-compile Zero and libffi
         if: steps.cache.outputs.cache-hit != 'true'
         run: bash TVJava/runtime.sh
@@ -43,7 +43,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/probe/vm
-          key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh') }}
+          key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh', 'TVJava/no-subprocess.py') }}
       - name: Package and test
         run: bash TVJava/test.sh
       - uses: actions/upload-artifact@v6

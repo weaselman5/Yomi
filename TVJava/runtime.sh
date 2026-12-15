@@ -32,6 +32,7 @@ for name in 8378080-zero-jni-env-lifetime ios-libjava-global-symbols ios-zero-ru
 done
 cp tools/openjdk-ext/src/hotspot/symbol_keeper.cpp mobile/src/hotspot/os/bsd/
 cd mobile
+python3 "$GITHUB_WORKSPACE/TVJava/no-subprocess.py"
 # Select the upstream mobile Zero configuration and use Clang's explicit tvOS triple.
 bash configure --with-conf-name=tv --disable-warnings-as-errors \
   --openjdk-target=aarch64-macos-ios --with-sysroot="$sdk" \

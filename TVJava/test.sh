@@ -7,8 +7,8 @@ fw="$app/Frameworks/OpenJDKRuntime.framework"
 mkdir -p "$fw/lib/lib"
 cp vm/OpenJDKRuntime "$fw/"
 target=arm64-apple-tvos17.0
-platform=AppleTVOS
-if [[ "$SDK" == appletvsimulator ]]; then target+=-simulator; platform=AppleTVSimulator; fi
+platform=AppleTVOS; macho=TVOS
+if [[ "$SDK" == appletvsimulator ]]; then target+=-simulator; platform=AppleTVSimulator; macho=TVOSSIMULATOR; fi
 curl -fsSL https://github.com/1Selxo/Mangatan/releases/download/embedded-openjdk-ios13-v16/java_bundle-device.zip -o data.zip
 echo '15369b9bb9dfdd400c18c56b30e2f6cf316b81d4e0bae5ddd6b1fe72355c4b0b  data.zip' | shasum -a 256 -c -
 unzip -q data.zip
@@ -31,7 +31,7 @@ for folder,name,kind in [(app,'JavaProbe','APPL'),(fw,'OpenJDKRuntime','FMWK')]:
     with open(folder+'/Info.plist','wb') as f: plistlib.dump(info,f)
 PY
 for bin in "$app/JavaProbe" "$fw/OpenJDKRuntime"; do
-  xcrun vtool -show-build "$bin" | grep -i "platform $(echo "${platform#Apple}" | sed s/TVSimulator/TVOSSIMULATOR/)"
+  xcrun vtool -show-build "$bin" | grep -E "platform +${macho}$"
 done
 if [[ "$SDK" == appletvos ]]; then
   zip -qry JavaProbe.ipa Payload
