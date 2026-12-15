@@ -40,11 +40,10 @@ bash configure --with-conf-name=tv --disable-warnings-as-errors \
   --with-cups-include="$(xcrun --sdk macosx --show-sdk-path)/usr/include" \
   --with-extra-cflags="-target $target" --with-extra-cxxflags="-target $target" \
   --with-extra-ldflags="-target $target"
-make CONF=tv static-libs-image
+# Only java.base and HotSpot are embedded. Exclude desktop tools such as JDWP.
+make CONF=tv hotspot-static-libs java.base-static-libs
 mkdir -p "$ROOT/vm"
-lib=build/tv/images/static-libs/lib
-xcrun --sdk "$SDK" clang++ -target "$target" -isysroot "$sdk" -dynamiclib \
-  -Wl,-all_load "$lib/zero/libjvm.a" "$ROOT/support/lib/libffi.a" \
-  "$lib"/lib{java,zip,net,nio,jimage,verify}.a -lz -framework Foundation \
-  -framework CoreFoundation -framework Security \
-  -Wl,-install_name,@rpath/OpenJDKRuntime.framework/OpenJDKRuntime -o "$ROOT/vm/OpenJDKRuntime"
+cp build/tv/hotspot/variant-zero/libjvm/objs/static/libjvm.a "$ROOT/support/lib/libffi.a" "$ROOT/vm/"
+for name in java zip net nio jimage verify; do
+  cp "build/tv/support/native/java.base/lib$name/static/lib$name.a" "$ROOT/vm/"
+done
