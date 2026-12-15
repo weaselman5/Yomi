@@ -13,3 +13,17 @@ process = "src/java.base/unix/native/libjava/ProcessImpl_md.c"
 disable(process, "\nforkChild(ChildStuff *c) {")
 disable(process, "spawnChild(JNIEnv *env, jobject process, ChildStuff *c, const char *helperpath) {")
 disable("src/hotspot/os/posix/os_posix.cpp", "int os::fork_and_exec(const char* cmd) {")
+
+# The unused Unix child helper and launcher still compile into static archives.
+import re
+for path,count in [('libjava/childproc.c',4), ('libjli/java_md.c',3)]:
+    source = Path('src/java.base/unix/native') / path
+    text,n = re.subn(r'(?m)^( +)execv[ep]?\(.*\);$', r'\1errno = ENOSYS;', source.read_text())
+    assert n == count, (path,n)
+    source.write_text(text)
+
+# Keep the OS-provided exception handling. tvOS has no API for replacing it.
+source = Path("src/hotspot/os/posix/signals_posix.cpp")
+key = "#if defined(__APPLE__)\n  // lldb (gdb)"
+assert source.read_text().count(key) == 1
+source.write_text(source.read_text().replace(key, "#if defined(__APPLE__) && !defined(__IOS__)\n  // lldb (gdb)"))
