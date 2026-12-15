@@ -15,8 +15,12 @@ APKS=(
   "https://github.com/keiyoushi/extensions/releases/download/4217666-0/tachiyomi-all.mangafire-v1.6.34.apk"
 )
 
-[ -x "$JDK/bin/java" ] || brew install openjdk@21   # formula, not the temurin cask (the cask needs sudo)
-export JAVA_HOME="$JDK/libexec/openjdk.jdk/Contents/Home" PATH="$JDK/bin:$PATH"
+if [[ "${PANELPUNK_MAC:-0}" == 1 && -x "${JAVA_HOME_21_ARM64:-/nonexistent}/bin/jlink" ]]; then
+  export JAVA_HOME="$JAVA_HOME_21_ARM64" PATH="$JAVA_HOME_21_ARM64/bin:$PATH"
+else
+  [ -x "$JDK/bin/java" ] || brew install openjdk@21
+  export JAVA_HOME="$JDK/libexec/openjdk.jdk/Contents/Home" PATH="$JDK/bin:$PATH"
+fi
 mkdir -p "$WORK"/{apks,harness,openjdk-ios,tmp,appdir}
 cd "$WORK"
 
@@ -48,7 +52,7 @@ fi
 SERVER_JAR=$(ls M-Extension-Server/server/build/MExtensionServer-*.jar | head -1)
 
 # 2. OpenJDK Mobile for iOS (Zero interpreter, java.base only). Device-only: there is no simulator slice.
-if [ ! -d openjdk-ios/OpenJDK.xcframework ]; then
+if [[ "${PANELPUNK_MAC:-0}" != 1 && ! -d openjdk-ios/OpenJDK.xcframework ]]; then
   (cd openjdk-ios && gh release download "$OPENJDK_TAG" -R 1Selxo/Mangatan --clobber && \
    echo "$OPENJDK_XCF_SHA  OpenJDK.xcframework.zip" | shasum -a 256 -c - && \
    echo "$JAVA_BUNDLE_SHA  java_bundle-device.zip" | shasum -a 256 -c - && \
@@ -67,6 +71,8 @@ javac --release 21 -proc:none -cp "$SERVER_JAR" -d harness "$HERE/Launcher.java"
 
 # 5. A java.base-only JRE that mimics the phone's runtime (+ jdk.crypto.ec, which JDK 22+ folds into java.base).
 [ -d jre-base ] || jlink --add-modules java.base,jdk.crypto.ec --output jre-base --strip-debug --no-header-files --no-man-pages
+
+[[ "${PANELPUNK_MAC:-0}" != 1 ]] || exit 0
 
 # 6. Test extensions (Keiyoushi index: https://github.com/keiyoushi/extensions/raw/repo/index.pb).
 for u in "${APKS[@]}"; do [ -f "apks/$(basename "$u")" ] || curl -sL -o "apks/$(basename "$u")" "$u"; done

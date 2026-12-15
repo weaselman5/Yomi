@@ -1,5 +1,6 @@
 #import "KeiyoushiJVMHost.h"
 #include "JNI/jni.h"
+#include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <atomic>
 #include <os/lock.h>
@@ -11,9 +12,19 @@ static const NSUInteger kJVMThreadStack = 16 * 1024 * 1024;
 
 typedef jint (*CreateJavaVMFn)(JavaVM **, void **, void *);
 
+#if TARGET_OS_MACCATALYST
+static NSString *macPayload(void) {
+    return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Keiyoushi"];
+}
+#endif
+
 static NSString *runtimeBinaryPath(void) {
+#if TARGET_OS_MACCATALYST
+    return [macPayload() stringByAppendingPathComponent:@"runtime/lib/server/libjvm.dylib"];
+#else
     return [[NSBundle mainBundle].privateFrameworksPath
         stringByAppendingPathComponent:@"OpenJDKRuntime.framework/OpenJDKRuntime"];
+#endif
 }
 
 static NSString *ensureDir(NSString *path) {
@@ -181,11 +192,16 @@ static NSData *errorBody(NSString *message) {
         _createError = [NSString stringWithFormat:@"Keiyoushi runtime not loadable: %s", dlerror() ?: "missing"];
         return nullptr;
     }
+#if TARGET_OS_MACCATALYST
+    NSString *payload = macPayload();
+    NSString *javaHome = [payload stringByAppendingPathComponent:@"runtime"];
+#else
     // On iOS, HotSpot ignores -Djava.home and uses "<directory of the JVM binary>/lib" — the framework ships its
     // Java home there (scripts/keiyoushi-poc/build-runtime-framework.sh).
     NSString *javaHome = [[NSBundle mainBundle].privateFrameworksPath
         stringByAppendingPathComponent:@"OpenJDKRuntime.framework/lib"];
     NSString *payload = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"Keiyoushi"];
+#endif
     NSString *tmp = ensureDir([NSTemporaryDirectory() stringByAppendingPathComponent:@"MihonExtensions"]);
 
     std::vector<std::string> opts = {
@@ -198,6 +214,10 @@ static NSData *errorBody(NSString *message) {
         "-Dfile.encoding=UTF-8",
         "-Djava.net.preferIPv4Stack=true",
         "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn",
+#if TARGET_OS_MACCATALYST
+        "-Xint",
+        "-Xrs",
+#endif
         "-XX:+UseSerialGC",
         "-Xms128m",
         "-Xmx512m",

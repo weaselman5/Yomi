@@ -12,19 +12,22 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Build and verify Apple Silicon app
+        env:
+          PANELPUNK_SMOKE: "1"
+          PANELPUNK_MAC_RUNTIME: "1"
         shell: bash
         run: |
           set -eo pipefail
           bash scripts/panelpunk-macos.sh "$RUNNER_TEMP/mac" 2>&1 | tee "$RUNNER_TEMP/mac.log"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: PanelPunk-Mac
           path: |
             ${{ runner.temp }}/mac.log
-            ${{ runner.temp }}/mac/PanelPunk-Mac.zip
+            ${{ runner.temp }}/mac/PanelPunk-*.zip
           retention-days: 5

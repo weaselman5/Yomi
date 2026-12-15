@@ -81,12 +81,16 @@ struct PageTextSheet: View {
                         dismiss()
                     } label: { Label("Copy All", systemImage: "doc.on.doc") }
                     .disabled(allText.isEmpty)
+                    #if !targetEnvironment(macCatalyst)
                     Spacer()
                     Button { translating = true } label: { Label("Translate", systemImage: "translate") }
                         .disabled(allText.isEmpty)
+                    #endif
                 }
             }
+            #if !targetEnvironment(macCatalyst)
             .translationPresentation(isPresented: $translating, text: allText)
+            #endif
             .task(id: settings.pageTextLanguage) { await run() }
         }
     }

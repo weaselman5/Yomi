@@ -265,6 +265,18 @@ struct YomiApp: App {
                     }
                 }
             }
+                #if targetEnvironment(macCatalyst)
+                .task {
+                    guard databaseOpen, ProcessInfo.processInfo.arguments.contains("-panelpunk-smoke") else { return }
+                    FileHandle.standardError.write(Data("PANELPUNK_DATABASE_READY\n".utf8))
+                    if KeiyoushiJVMHost.isAvailable {
+                        KeiyoushiJVMHost.shared.startEngine(withAPKDirectory: KeiyoushiRepository.apkDirectory.path) { error in
+                            let result = error.map { "JVM failed: \($0)" } ?? "PANELPUNK_ENGINE_READY"
+                            FileHandle.standardError.write(Data((result + "\n").utf8))
+                        }
+                    }
+                }
+                #endif
                 .task(id: databaseOpen) { if databaseOpen { PanelPunkMetronQueue.shared.resume(); PanelPunkCVQueue.shared.resume() } }
                 .preferredColorScheme(settings.colorScheme)
                 .tint(Color(hex: settings.accentColor))
