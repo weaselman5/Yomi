@@ -1,0 +1,56 @@
+name: Apple TV Java probe
+on:
+  push:
+    branches: [experiment/panelpunk-tv-java]
+permissions:
+  contents: read
+concurrency:
+  group: tv-java-experiment
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [appletvos, appletvsimulator]
+    env:
+      SDK: ${{ matrix.sdk }}
+      ROOT: ${{ runner.temp }}/probe
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check Apple SDK and installed simulators
+        run: |
+          xcrun --sdk "$SDK" --show-sdk-version
+          xcrun simctl list runtimes
+          mkdir -p "$ROOT"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: ${{ env.ROOT }}/vm
+          key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh') }}
+      - name: Cross-compile Zero and libffi
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash TVJava/runtime.sh
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ env.ROOT }}/vm
+          key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh') }}
+      - name: Package and test
+        run: bash TVJava/test.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: JavaProbe-${{ matrix.sdk }}
+          path: |
+            ${{ env.ROOT }}/*.ipa
+            ${{ env.ROOT }}/*.log
+            ${{ env.ROOT }}/*.png
