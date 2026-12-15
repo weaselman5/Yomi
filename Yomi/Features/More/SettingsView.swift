@@ -159,8 +159,10 @@ struct SettingsView: View {
             } header: { CalmSectionHeader("Privacy") }
 
             Section {
+    #if !targetEnvironment(macCatalyst)
                 toggle("Rotate with device", isOn: $settings.rotationFollowDevice, note: "Off keeps Yomi in portrait.")
                     .onChange(of: settings.rotationFollowDevice) { _, _ in applyRotationSetting() }
+    #endif
                 Picker("Time", selection: $settings.use24HourClock) {
                     Text("Like iPhone").tag(Bool?.none)
                     Text("14:20").tag(Bool?.some(true))
@@ -224,6 +226,7 @@ struct SettingsView: View {
         })
     }
 
+    #if !targetEnvironment(macCatalyst)
     /// The orientation mask is only read on rotation — ask iOS to re-read it now, and snap back to portrait.
     private func applyRotationSetting() {
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
@@ -232,7 +235,7 @@ struct SettingsView: View {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
         }
     }
-
+    #endif
     private var repositoryCount: Int {
         settings.pluginCatalogURLs.count + settings.mihonRepoURLs.count
     }

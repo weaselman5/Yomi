@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         if AppSettings.shared.cloudSyncEnabled {
             application.registerForRemoteNotifications()
         }
+    #if !targetEnvironment(macCatalyst)
         application.shortcutItems = [
             UIApplicationShortcutItem(
                 type: "com.yomi.continueReading",
@@ -78,9 +79,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 icon: UIApplicationShortcutIcon(systemImageName: "safari.fill")
             )
         ]
+    #endif
         return true
     }
 
+    #if !targetEnvironment(macCatalyst)
     func application(_ application: UIApplication,
                      performActionFor shortcutItem: UIApplicationShortcutItem,
                      completionHandler: @escaping (Bool) -> Void) {
@@ -94,7 +97,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         AppSettings.shared.rotationFollowDevice ? .allButUpsideDown : .portrait
     }
-
+    #endif
     // MARK: - CloudKit sync push (S102)
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {}
@@ -137,6 +140,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         completionHandler([.banner, .sound])
     }
 
+    #if !targetEnvironment(macCatalyst)
     private func handleShortcut(_ item: UIApplicationShortcutItem) {
         DispatchQueue.main.async {
             switch item.type {
@@ -149,6 +153,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             }
         }
     }
+    #endif
+
 }
 
 // MARK: - YomiApp
@@ -288,6 +294,18 @@ struct YomiApp: App {
                     }
                 }
         }
+        #if targetEnvironment(macCatalyst)
+        .defaultSize(width: 1180, height: 820)
+        .commands {
+            CommandGroup(replacing: .newItem) { }
+            CommandMenu("Navigate") {
+                Button("Library") { appRouter.selectedTab = AppRouter.tabLibrary }
+                    .keyboardShortcut("1", modifiers: .command)
+                Button("Browse") { appRouter.selectedTab = AppRouter.tabBrowse }
+                    .keyboardShortcut("2", modifiers: .command)
+            }
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in
             guard databaseOpen else { return }
             if phase == .active {
