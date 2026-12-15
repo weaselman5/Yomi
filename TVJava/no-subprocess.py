@@ -36,3 +36,11 @@ source.write_text(source.read_text().replace(key, key + """
 #ifdef ZERO
   exec = false;  // Never request executable writable memory on tvOS.
 #endif"""))
+
+# Use the mobile port's late-loaded framework symbol lookup on tvOS as well.
+for path in ("hotspot/os/posix/os_posix.cpp", "hotspot/share/prims/nativeLookup.cpp",
+             "java.base/unix/native/libjava/jni_util_md.c"):
+    source = Path("src") / path
+    key = "defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)"
+    assert source.read_text().count(key) == 1
+    source.write_text(source.read_text().replace(key, "defined(__IOS__)"))
