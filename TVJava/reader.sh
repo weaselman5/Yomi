@@ -51,7 +51,7 @@ xcrun simctl install "$id" "$app"
 bundle=com.panelpunk.reader.tv
 if [[ "${BATCAVE_CHECK:-0}" == 1 ]]; then
   data="$(xcrun simctl get_app_container "$id" "$bundle" data)"
-  for mode in full guided homeCheck appearance classic rows cinematic; do
+  for mode in full guided homeCheck appearance classic rows cinematic heroReturn; do
     case "$mode" in
       full|guided) check=-readerCheck ;;
       *) check=-homeCheck; : > "$data/tmp/layout.txt" ;;
@@ -70,6 +70,7 @@ if [[ "${BATCAVE_CHECK:-0}" == 1 ]]; then
   grep -qx 'classic: Classic' layout.log
   grep -qx 'rows: Restored' layout.log
   grep -qx 'cinematic: Cinematic' layout.log
+  grep -qx 'heroReturn: Focused' layout.log
   xcrun simctl launch --stderr="$ROOT/batcheck.log" "$id" "$bundle" -batCheck
   file="$(xcrun simctl get_app_container "$id" "$bundle" data)/tmp/batcheck.txt"
   for i in {1..180}; do [[ -s "$file" ]] && break; sleep 1; done

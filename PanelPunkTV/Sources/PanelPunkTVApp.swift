@@ -77,6 +77,8 @@ private struct TVCardFocus: Hashable {
 private struct TVHome: View {
     @AppStorage("tv.home.layout") private var layout = TVHomeLayout.cinematic
     @State private var browsing: TVRow?
+    @State private var returningToHero = false
+    @State private var layoutNotice: TVHomeLayout?
     @State private var remembered: [TVRow: String] = [:]
     @FocusState private var cardFocus: TVCardFocus?
     @FocusState private var heroFocus: HeroAction?
@@ -185,12 +187,18 @@ private struct TVHome: View {
             #endif
             await refresh()
         }
-        .onChange(of: layout) { _, _ in browsing = nil }
+        .onChange(of: layout) { _, _ in
+            browsing = nil
+            returningToHero = false
+        }
         .onChange(of: tag) { _, _ in
             browsing = nil
             remembered.removeAll()
         }
-        .onChange(of: route) { _, _ in browsing = nil }
+        .onChange(of: route) { _, _ in
+            browsing = nil
+            layoutNotice = nil
+        }
         .task(id: rotating) {
             guard rotating else { return }
             while !Task.isCancelled {
@@ -248,6 +256,14 @@ private struct TVHome: View {
             route = .settings
             layout = .classic
             report(layout.rawValue)
+        } else if args.contains("-heroReturn") {
+            try? await Task.sleep(for: .seconds(1))
+            cardFocus = TVCardFocus(row: .resume, id: samples[2].id)
+            try? await Task.sleep(for: .seconds(1))
+            guard browsing == .resume else { report("Cannot enter Resume"); return }
+            moveShelf(.up, rows: homeShelves, selected: 0)
+            try? await Task.sleep(for: .seconds(1))
+            report(browsing == nil && heroFocus == .details && cardFocus == nil ? "Focused" : "Lost hero focus")
         } else if args.contains("-rows") {
             layout = .cinematic
             popular = Array(latest.reversed())
@@ -284,7 +300,10 @@ private struct TVHome: View {
             Spacer()
             ForEach([Route.discover, .library, .settings], id: \.self) { item in
                 if item == .settings, route == .home {
-                    Button { layout = layout.alternate } label: {
+                    Button {
+                        layout = layout.alternate
+                        layoutNotice = layout
+                    } label: {
                         Image(systemName: layout.alternate.symbol)
                             .font(.system(size: 26, weight: .semibold))
                             .frame(width: 64, height: 54)
@@ -340,8 +359,16 @@ private struct TVHome: View {
                     homeHero(spotlight, rows: rows, current: current, source: source)
                         .disabled(current != nil)
                     cinematicRows(rows, selected: current ?? 0, source: source)
+                        .disabled(returningToHero)
                 }
                 .padding(.top, 46).padding(.horizontal, 76)
+                .task(id: returningToHero) {
+                    guard returningToHero else { return }
+                    // Re-enable the spotlight and mount its buttons before requesting focus.
+                    do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
+                    heroFocus = .details
+                    returningToHero = false
+                }
                 .onChange(of: rows.map(\.id)) { _, available in
                     if let browsing, !available.contains(browsing) { self.browsing = nil }
                 }
@@ -366,6 +393,19 @@ private struct TVHome: View {
             }
         }
         .background(ambient)
+        .overlay(alignment: .topTrailing) {
+            if let layoutNotice {
+                Label(layoutNotice.rawValue, systemImage: layoutNotice.symbol)
+                    .font(.caption.bold()).padding(.horizontal, 24).padding(.vertical, 12)
+                    .background(Color.black.opacity(0.90), in: Capsule())
+                    .padding(.top, 142).padding(.trailing, 108)
+                    .allowsHitTesting(false)
+                    .task(id: layoutNotice) {
+                        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                        self.layoutNotice = nil
+                    }
+            }
+        }
         .ignoresSafeArea()
         .onPreferenceChange(CoverTones.self) { tones = $0 }
     }
@@ -433,7 +473,7 @@ private struct TVHome: View {
         let next = selected + (direction == .up ? -1 : 1)
         if next < 0 {
             browsing = nil
-            heroFocus = .details
+            returningToHero = true
         } else if rows.indices.contains(next) {
             browsing = rows[next].id
         }
@@ -771,6 +811,9 @@ private struct TVCardBody<Label: View>: View {
     var body: some View {
         label.padding(8)
             .background(focused || selected ? accent.opacity(0.34) : .clear, in: RoundedRectangle(cornerRadius: 13))
+            .overlay {
+                if focused { RoundedRectangle(cornerRadius: 13).strokeBorder(cream, lineWidth: 3) }
+            }
             .scaleEffect(pressed ? 0.97 : focused && !reduceMotion ? 1.045 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: focused)
     }
