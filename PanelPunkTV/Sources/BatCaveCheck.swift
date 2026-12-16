@@ -52,7 +52,7 @@ struct BatCaveCheck: View {
                         }
                     }
                     Button("Close") { dismiss() }
-                }.font(.callout).tint(.red)
+                }.buttonStyle(TVActionStyle())
             }.frame(maxWidth: 950, alignment: .leading)
             VStack(spacing: 23) {
                 if baseline != nil {

@@ -570,7 +570,7 @@ private struct TVPoster: View {
     }
 }
 
-private struct TVActionStyle: ButtonStyle {
+struct TVActionStyle: ButtonStyle {
     @Environment(\.isFocused) private var focused
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
