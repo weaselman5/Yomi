@@ -9,7 +9,7 @@ project="$GITHUB_WORKSPACE/PanelPunkTV"
 xcodegen generate --spec "$project/project.yml"
 xcodebuild -project "$project/PanelPunkTV.xcodeproj" -scheme PanelPunkTV -sdk "$SDK" \
   -configuration Release -derivedDataPath "$ROOT/derived" -arch arm64 \
-  SWIFT_OPTIMIZATION_LEVEL=-Onone CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" build
+  ENABLE_DEBUG_DYLIB=NO SWIFT_OPTIMIZATION_LEVEL=-Onone CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" build
 mkdir -p Payload
 ditto "$ROOT/derived/Build/Products/Release-$SDK/PanelPunkTV.app" "$app"
 mkdir -p "$fw/lib/lib" "$app/Keiyoushi" "$app/Extensions"

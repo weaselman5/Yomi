@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 export KEIYOUSHI_POC_WORK="$RUNNER_TEMP/java-build"
-KEIYOUSHI_JARS_ONLY=1 bash scripts/keiyoushi-poc/setup.sh
+KEIYOUSHI_TV_MODELS=1 KEIYOUSHI_JARS_ONLY=1 bash scripts/keiyoushi-poc/setup.sh
 out="$RUNNER_TEMP/engine"
 mkdir -p "$out"
 cp "$KEIYOUSHI_POC_WORK"/M-Extension-Server/server/build/MExtensionServer-*.jar "$out/MExtensionServer.jar"

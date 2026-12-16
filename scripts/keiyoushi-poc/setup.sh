@@ -26,6 +26,9 @@ if [ ! -d M-Extension-Server ]; then
   git clone -q https://github.com/1Selxo/M-Extension-Server.git
   git -C M-Extension-Server checkout -q "$MES_COMMIT"
   git -C M-Extension-Server apply "$HERE/patches/m-extension-server-yomi.patch"
+  if [[ "${KEIYOUSHI_TV_MODELS:-0}" == 1 ]]; then
+    git -C M-Extension-Server apply "$HERE/patches/tv-models.patch"
+  fi
 fi
 if ! ls M-Extension-Server/server/build/MExtensionServer-*.jar >/dev/null 2>&1; then
   (
