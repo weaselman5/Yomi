@@ -62,7 +62,7 @@ if [[ "${BATCAVE_CHECK:-0}" == 1 ]]; then
   echo
   xcrun simctl terminate "$id" "$bundle"
   grep -q '^PASS' "$data/tmp/parity.txt"
-  for mode in full guided homeCheck appearance classic rows cinematic heroReturn; do
+  for mode in full guided homeCheck appearance classic rows cinematic heroReturn edge wall; do
     case "$mode" in
       full|guided) check=-readerCheck ;;
       *) check=-homeCheck; : > "$data/tmp/layout.txt" ;;

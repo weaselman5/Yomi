@@ -1,0 +1,225 @@
+import SwiftUI
+import ImageIO
+import UIKit
+
+private let punkRed = Color(red: 1, green: 0.09, blue: 0.14)
+private let paper = Color(red: 245/255, green: 230/255, blue: 200/255)
+
+extension TVResume {
+    var fraction: CGFloat {
+        if progress.completed { return 1 }
+        if let count = issue.pageCount, count > 0 {
+            return min(1, max(0, (CGFloat(progress.page) + 1) / CGFloat(count)))
+        }
+        return CGFloat(min(1, max(0, importedFraction ?? 0)))
+    }
+}
+
+extension SuwayomiChapterItem {
+    var issueLabel: String {
+        if let range = name.range(of: #"(?i)(?:issue\s*#?\s*|#)\s*(\d+(?:\.\d+)?[a-z]?)"#, options: .regularExpression) {
+            let digits = name[range].drop(while: { !$0.isNumber })
+            return "#" + digits
+        }
+        if chapterNumber.isFinite, chapterNumber >= 0 {
+            return "#" + String(chapterNumber).replacingOccurrences(of: #"\.0$"#, with: "", options: .regularExpression)
+        }
+        return name
+    }
+}
+
+struct TVRoundCard: View {
+    let comic: TVComic
+    let source: TVComicSource
+    var resume: TVResume? = nil
+    var covers: [TVComic] = []
+    @Environment(\.isFocused) private var focused
+
+    private var badge: String {
+        guard let resume else { return "" }
+        let label = resume.issue.issueLabel
+        let page = "Pg \(resume.progress.page + 1)"
+        return label.hasPrefix("#") ? "\(label) · \(page)" : page
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                if comic.hub != nil {
+                    collage
+                } else {
+                    TVArtwork(path: comic.cover, source: source, fill: true, comicID: comic.id)
+                }
+                Circle().strokeBorder(punkRed, lineWidth: resume == nil ? 5 : 7)
+                if let resume {
+                    Circle().strokeBorder(.black.opacity(0.38), lineWidth: 7).padding(7)
+                    Circle().trim(from: 0, to: resume.fraction)
+                        .stroke(paper, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                        .rotationEffect(.degrees(-90)).padding(10)
+                    Image(systemName: "play.fill").font(.system(size: 25, weight: .semibold))
+                        .frame(width: 58, height: 58).background(.black.opacity(0.66), in: Circle())
+                    Text(badge).font(.system(size: 21, weight: .bold)).lineLimit(1).minimumScaleFactor(0.75)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.black.opacity(0.8), in: Capsule()).frame(maxWidth: 154).offset(y: 53)
+                }
+            }
+            .frame(width: 204, height: 204).clipShape(Circle())
+            .overlay { if focused { Circle().strokeBorder(paper, lineWidth: 4).padding(-7) } }
+            .shadow(color: focused ? punkRed.opacity(0.7) : .black.opacity(0.42), radius: focused ? 13 : 6)
+            Text(comic.title).font(.system(size: 24, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.82).frame(width: 215, height: 32)
+                .foregroundStyle(focused ? paper : .white).shadow(color: .black, radius: 4)
+        }
+        .foregroundStyle(.white).accessibilityElement(children: .combine)
+    }
+
+    private var collage: some View {
+        let colors = [Color.indigo, .teal, .purple, .orange, .pink, .blue]
+        let tint = colors[comic.remoteID % colors.count]
+        return ZStack {
+            LinearGradient(colors: [tint, tint.opacity(0.45), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if covers.isEmpty {
+                Image(systemName: "books.vertical.fill").font(.largeTitle)
+            } else {
+                ForEach(Array(covers.prefix(3).enumerated()), id: \.offset) { i, cover in
+                    let shift = CGFloat(i) - CGFloat(min(3, covers.count) - 1) / 2
+                    TVArtwork(path: cover.cover, source: source, fill: true, comicID: cover.id)
+                        .frame(width: 86, height: 129)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .shadow(color: .black.opacity(0.7), radius: 5, y: 3)
+                        .rotationEffect(.degrees(Double(shift) * 13))
+                        .offset(x: shift * 41)
+                }
+            }
+        }
+    }
+}
+
+// Each strip repeats its covers in the same order beyond the viewport.
+// SwiftUI animates only the vertical offset, keeping image requests out of the animation loop.
+struct TVPosterWall: View {
+    let comics: [TVComic]
+    let source: TVComicSource
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width / 5.5
+            if !comics.isEmpty {
+                HStack(spacing: 14) {
+                    ForEach(0..<7, id: \.self) { column in
+                        TVWallColumn(comics: comics, source: source, column: column, width: width,
+                                     animated: !reduceMotion && phase == .active)
+                    }
+                }
+                .rotationEffect(.degrees(-11))
+                .frame(width: proxy.size.width, height: proxy.size.height).clipped()
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+private struct TVWallColumn: View {
+    let comics: [TVComic]
+    let source: TVComicSource
+    let column: Int
+    let width: CGFloat
+    let animated: Bool
+    @State private var moving = false
+
+    var body: some View {
+        let pitch = width * 1.5 + 14
+        let up = column.isMultiple(of: 2)
+        let step = comics.count >= 21 ? 7 : max(1, (comics.count - 1) / 2)
+        VStack(spacing: 14) {
+            ForEach(0..<8, id: \.self) { row in
+                let comic = comics[(column + (row % 4) * step) % comics.count]
+                TVArtwork(path: comic.cover, source: source, fill: true, featured: column == 4 && row == 3, comicID: comic.id)
+                    .frame(width: width, height: width * 1.5)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .offset(y: (up ? 1 : -1) * pitch * ((moving ? -2 : 2) + (up ? 0.2 : 0.3)))
+        .task(id: animated) {
+            moving = false
+            guard animated else { return }
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            withAnimation(.linear(duration: Double(4 * pitch) / 12).repeatForever(autoreverses: false)) {
+                moving = true
+            }
+        }
+    }
+}
+
+struct TVCaption: View {
+    let title: String
+    var symbol: String
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title.uppercased()).font(.system(size: 21, weight: .black)).italic().tracking(1)
+            Image(systemName: symbol).font(.system(size: 19, weight: .semibold))
+        }
+        .fixedSize().foregroundStyle(.black).padding(.horizontal, 13).padding(.vertical, 7)
+        .background(paper).border(.black, width: 2).rotationEffect(.degrees(-2))
+    }
+}
+
+@MainActor final class TVCoverCache {
+    static let shared = TVCoverCache()
+    private let images = NSCache<NSString, UIImage>()
+    private var requests: [String: Task<UIImage?,Never>] = [:]
+    private init() { images.totalCostLimit = 64 << 20 }
+
+    func image(source: TVComicSource, path: String?, comicID: String?, revision: Int, pixels: Int) async -> UIImage? {
+        let key = [source.scope, path ?? "", comicID ?? "", String(revision), String(pixels)].joined(separator: "\n")
+        if let ready = images.object(forKey: key as NSString) { return ready }
+        if let request = requests[key] { return await request.value }
+        let request = Task<UIImage?,Never> {
+            #if targetEnvironment(simulator)
+            if let path, path.hasPrefix("test-cover-"), ProcessInfo.processInfo.arguments.contains("-homeCheck") {
+                let n = Int(path.dropFirst(11)) ?? 1
+                let size = CGSize(width: 360, height: 540)
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                return UIGraphicsImageRenderer(size: size, format: format).image { context in
+                    let canvas = context.cgContext
+                    UIColor(hue: CGFloat(n % 13) / 13, saturation: 0.78, brightness: 0.68, alpha: 1).setFill()
+                    canvas.fill(CGRect(origin: .zero, size: size))
+                    UIColor.black.withAlphaComponent(0.48).setFill()
+                    canvas.fillEllipse(in: CGRect(x: -30, y: 60, width: 420, height: 420))
+                    let number = String(format: "%02d", n) as NSString
+                    number.draw(at: CGPoint(x: 47, y: 157), withAttributes: [.font: UIFont.systemFont(ofSize: 186, weight: .black), .foregroundColor: UIColor.white])
+                }
+            }
+            #endif
+            let file = comicID.map { TVFiles.file("cover-" + $0) }
+            let local = file.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+            let bytes: Data
+            if let local { bytes = local }
+            else if let url = source.artwork(path), let data = try? await source.request(url) { bytes = data }
+            else { return nil }
+            return await Self.thumbnail(bytes, pixels: pixels)
+        }
+        requests[key] = request
+        let result = await request.value
+        requests[key] = nil
+        if let result, let cg = result.cgImage {
+            images.setObject(result, forKey: key as NSString, cost: cg.bytesPerRow * cg.height)
+        }
+        return result
+    }
+
+    static func thumbnail(_ bytes: Data, pixels: Int) async -> UIImage? {
+        let decoded = await Task.detached(priority: .utility) {
+            guard let input = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil as CGImage? }
+            return CGImageSourceCreateThumbnailAtIndex(input, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: pixels,
+                kCGImageSourceShouldCacheImmediately: true
+            ] as CFDictionary)
+        }.value
+        return decoded.map { UIImage(cgImage: $0) }
+    }
+}

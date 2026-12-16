@@ -167,7 +167,7 @@ struct TVBackup: Decodable {
                     let date = (state.readAt ?? book.lastReadAt).flatMap { dates.date(from: $0) } ?? .distantPast
                     let mark = TVReadingProgress(page: max(0,min(4999,state.lastPageRead ?? 0)), mode: mode,
                                                  completed: state.isRead, updated: date)
-                    let entry = TVResume(comic: comic, issue: issue, progress: mark)
+                    let entry = TVResume(comic: comic, issue: issue, progress: mark, importedFraction: state.progress)
                     // A series timestamp is not proof of a newer per-issue bookmark.
                     if progress[entry.id] == nil { progress[entry.id] = entry; positions += 1 }
                 }
