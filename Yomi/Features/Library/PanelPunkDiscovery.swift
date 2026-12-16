@@ -21,9 +21,11 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
     var credits: [String] = []
     var creditScope: String? = nil
     var issueCount: Int? = nil
+#if !os(tvOS)
     var sources: [Manga] = []
     var screenAdaptations: [PanelPunkScreenAdaptation]? = nil
     var eisnerAwards: [PanelPunkEisnerAward]? = nil
+#endif
     var pullbox: PanelPunkPullboxInfo? = nil
     var averageRating: Double? = nil
 
@@ -54,9 +56,11 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         if genres.isEmpty { result.genres = fallback.genres }
         if credits.isEmpty { result.credits = fallback.credits; result.creditScope = fallback.creditScope }
         result.issueCount = issueCount ?? fallback.issueCount
+#if !os(tvOS)
         if sources.isEmpty { result.sources = fallback.sources }
         result.screenAdaptations = screenAdaptations ?? fallback.screenAdaptations
         result.eisnerAwards = eisnerAwards ?? fallback.eisnerAwards
+#endif
         result.pullbox = pullbox ?? fallback.pullbox
         return result
     }
@@ -67,7 +71,11 @@ struct PanelPunkExternalComic: Codable, Identifiable, Sendable {
         if id.hasPrefix("cv:") { return "Comic Vine" }
         if id.hasPrefix("metron:") { return "Metron" }
         if id.hasPrefix("adaptation:wikidata:") { return "Wikidata" }
+        #if os(tvOS)
+        return "Curated selection"
+        #else
         return sources.isEmpty ? "Curated selection" : "Reading sources"
+        #endif
     }
 }
 
@@ -131,6 +139,7 @@ enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
         if !retry { UserDefaults.standard.set(candidate.absoluteString, forKey: key) }
         return candidate
     }
+#if !os(tvOS)
     static func rankedPopular(_ ranking: PanelPunkPopularRanking = .issues, fresh: Bool = false, expanded: Bool = false) async throws -> [PanelPunkExternalComic] {
         switch ranking {
         case .rated: return try await topRated(fresh: fresh, expanded: expanded)
@@ -149,6 +158,7 @@ enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
             throw NSError(domain: "Popular", code: 1, userInfo: [NSLocalizedDescriptionKey: "This ranking provider is not connected yet."])
         }
     }
+#endif
 
     static func topRated(fresh: Bool = false, expanded: Bool = false) async throws -> [PanelPunkExternalComic] {
         guard !SafeMode.filter.isOn else { throw Failure.missingRelationship }
@@ -772,6 +782,7 @@ enum PanelPunkPopularRanking: String, CaseIterable, Identifiable {
 }
 
 extension PanelPunkDiscovery {
+#if !os(tvOS)
     private enum SourceBackend { case plugin, keiyoushi(String), suwayomi(String) }
     private struct ReadingSource {
         let id: String
@@ -1024,6 +1035,7 @@ extension PanelPunkDiscovery {
         return matches
     }
 
+#endif
     // Cover references point to matching editions in Open Library's Covers API.
     private static let essentialTitles: [(title: String, year: Int, publisher: String, cover: String)] = [
         ("Watchmen", 1986, "DC Comics", "isbn/9781401245252"),
@@ -1093,6 +1105,7 @@ extension PanelPunkDiscovery {
         return scoped[index]
     }
 
+#if !os(tvOS)
     static func recommended(_ manga: Manga, fresh: Bool = false,
                             update: ([PanelPunkExternalComic]) -> Void = { _ in }) async throws -> [PanelPunkExternalComic] {
         let title = ComicMigrationMatch(manga.title)
@@ -1215,6 +1228,7 @@ extension PanelPunkDiscovery {
             return seen.insert(PanelPunkMetron.normalized(match.title)).inserted
         }.prefix(16))
     }
+#endif
 }
 
 extension PanelPunkDiscovery {
@@ -1452,6 +1466,7 @@ nonisolated struct PanelPunkPullboxInfo: Codable, Sendable {
         if a != b { return a > b }
         return lhs.displayTitle.localizedStandardCompare(rhs.displayTitle) == .orderedAscending
     }
+#if !os(tvOS)
     static func libraryMatches(_ comics: [PanelPunkExternalComic], library: [Manga]) -> Set<String> {
         func key(_ title: String) -> String {
             let folded = ComicMigrationMatch(title).title.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
@@ -1482,6 +1497,7 @@ nonisolated struct PanelPunkPullboxInfo: Codable, Sendable {
             return compatible.count == 1 ? comic.id : nil
         })
     }
+#endif
 }
 
 
@@ -1717,8 +1733,12 @@ nonisolated enum PanelPunkGCD {
         (try? database().read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'dump_date'") }) ?? "Unknown"
     }
     static var file: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PanelPunkGCD", isDirectory: true).appendingPathComponent("gcd.sqlite")
+        #if os(tvOS)
+        let root = URL.cachesDirectory
+        #else
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #endif
+        return root.appendingPathComponent("PanelPunkGCD", isDirectory: true).appendingPathComponent("gcd.sqlite")
     }
     static var installed: Bool { FileManager.default.fileExists(atPath: file.path) }
     static func error(_ message: String) -> NSError {
@@ -1833,6 +1853,7 @@ nonisolated enum PanelPunkGCD {
     static func match(_ title: String, year: Int?) throws -> PanelPunkGCDSeries? {
         try database().read { db in try match(title, year: year, in: db) }
     }
+#if !os(tvOS)
     static func duplicateKeys(_ titles: [Manga]) throws -> [String: Int] {
         guard installed else { return [:] }
         return try database().read { db in
@@ -1845,6 +1866,7 @@ nonisolated enum PanelPunkGCD {
             return result
         }
     }
+#endif
     nonisolated struct Online: Codable, Sendable {
         let id: Int
         let number: String?

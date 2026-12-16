@@ -24,6 +24,9 @@ source "$GITHUB_WORKSPACE/TVJava/framework.sh"
 python3 - "$app" "$fw" "$platform" <<'PY'
 import plistlib,sys
 app,fw,platform=sys.argv[1:]
+with open(app+'/Info.plist','rb') as f: settings=plistlib.load(f)
+settings["NSBonjourServices"]=["_ppbooks._tcp"]
+with open(app+'/Info.plist','wb') as f: plistlib.dump(settings,f)
 for folder,name,kind in [(fw,'OpenJDKRuntime','FMWK')]:
     info=dict(CFBundleExecutable=name,CFBundleName=name,CFBundlePackageType=kind,
               CFBundleIdentifier='com.panelpunk.test.'+name,CFBundleVersion='1',

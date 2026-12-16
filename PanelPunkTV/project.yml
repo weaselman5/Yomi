@@ -2,12 +2,22 @@ name: PanelPunkTV
 options:
   deploymentTarget:
     tvOS: "17.0"
+packages:
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    exactVersion: 7.11.0
 targets:
   PanelPunkTV:
     type: application
     platform: tvOS
+    dependencies:
+      - package: GRDB
     sources:
       - Sources
+      - ../Yomi/Core/ZipArchive.swift
+      - ../Yomi/Features/Library/ComicMigrationMatch.swift
+      - ../Yomi/Features/Library/PanelPunkDiscovery.swift
+      - ../Yomi/Features/More/PanelPunkLink.swift
       - path: ../Yomi/Features/Keiyoushi/KeiyoushiJVMHost.mm
       - Resources
       - path: ../scripts/panelpunk-logo.png
@@ -17,6 +27,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.panelpunk.reader.tv
         ASSETCATALOG_COMPILER_APPICON_NAME: TVBrand
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to PanelPunk on your network to transfer your library.
         INFOPLIST_KEY_CFBundleDisplayName: PanelPunk
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
