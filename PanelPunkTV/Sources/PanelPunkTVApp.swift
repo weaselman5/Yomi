@@ -47,7 +47,43 @@ private struct TVResume: Codable, Identifiable {
     }
 }
 
+private enum TVHomeLayout: String, CaseIterable {
+    case cinematic = "Cinematic"
+    case classic = "Classic"
+
+    var alternate: Self { self == .cinematic ? .classic : .cinematic }
+    var symbol: String { self == .classic ? "rectangle.grid.1x2" : "rectangle.bottomthird.inset.filled" }
+}
+
+private enum TVRow: String, Hashable {
+    case resume = "Resume", latest = "Recently Added", popular = "Popular", daily = "Daily Picks", watchlist = "Watchlist"
+    case favorites = "Favorites", history = "Reading History"
+}
+
+private struct TVShelf: Identifiable {
+    let id: TVRow
+    let comics: [TVComic]
+    var reading: [TVResume] = []
+
+    var ids: [String] { id == .resume ? reading.map(\.id) : comics.map(\.id) }
+    var advance: CGFloat { id == .resume ? 306 : 384 }
+}
+
+private struct TVCardFocus: Hashable {
+    let row: TVRow
+    let id: String
+}
+
 private struct TVHome: View {
+    @AppStorage("tv.home.layout") private var layout = TVHomeLayout.cinematic
+    @State private var browsing: TVRow?
+    @State private var remembered: [TVRow: String] = [:]
+    @FocusState private var cardFocus: TVCardFocus?
+    @FocusState private var heroFocus: HeroAction?
+    private enum HeroAction { case resume, details, watchlist, favorite }
+    private var pinned: Bool { layout == .cinematic && route == .home }
+    private var rotating: Bool { rotate && route == .home && !reduceMotion && browsing == nil }
+
     @AppStorage("tv.source.address") private var address = ""
     @AppStorage("tv.source.username") private var username = ""
     @AppStorage("tv.source.id") private var serverSource = ""
@@ -80,7 +116,6 @@ private struct TVHome: View {
     @State private var presented: TVReaderPresentation?
     @State private var isOpening = false
     @State private var openError: String?
-    @FocusState private var interacting: Bool
 
     private enum Route: String, CaseIterable { case home = "Home", discover = "Discover", library = "My Library", settings = "Settings" }
     @AppStorage("tv.source.mode") private var mode = ""
@@ -140,6 +175,7 @@ private struct TVHome: View {
                 latest = (1...10).map { TVComic(.init(id: $0, title: "Volume \($0)", thumbnailUrl: "test-cover", url: nil), sourceID: selectedSource) }
                 let samples = latest.prefix(6).map { TVResume(comic: $0, issue: .init(id: 1, index: 0, name: "Issue 1", chapterNumber: 1, pageCount: 24, uploadDate: nil, scanlator: nil, read: false), progress: .init(page: $0.remoteID * 3, mode: .full)) }
                 save(samples, into: &resumeData)
+                await checkHomeLayout(samples)
                 return
             }
             if ProcessInfo.processInfo.arguments.contains("-checkExtensions") {
@@ -149,11 +185,17 @@ private struct TVHome: View {
             #endif
             await refresh()
         }
-        .task(id: rotate && route == .home && !reduceMotion) {
-            guard rotate && route == .home && !reduceMotion else { return }
+        .onChange(of: layout) { _, _ in browsing = nil }
+        .onChange(of: tag) { _, _ in
+            browsing = nil
+            remembered.removeAll()
+        }
+        .onChange(of: route) { _, _ in browsing = nil }
+        .task(id: rotating) {
+            guard rotating else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(12)) } catch { return }
-                if !interacting, navigation.isEmpty, presented == nil, !sourcePicker, heroComics.count > 1 {
+                if heroFocus == nil, navigation.isEmpty, presented == nil, !sourcePicker, heroComics.count > 1 {
                     withAnimation(.easeInOut(duration: 0.7)) { index = (index + 1) % heroComics.count }
                 }
             }
@@ -193,6 +235,40 @@ private struct TVHome: View {
         .overlay { if isOpening { ProgressView("Opening issue").padding(45).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24)) } }
     }
 
+    #if targetEnvironment(simulator)
+    // The simulator relaunches between preference checks. Exercise the same
+    // focus bindings and vertical move handler as the remote, using local covers.
+    private func checkHomeLayout(_ samples: [TVResume]) async {
+        let args = ProcessInfo.processInfo.arguments
+        let result = FileManager.default.temporaryDirectory.appendingPathComponent("layout.txt")
+        func report(_ value: String) {
+            try? value.write(to: result, atomically: true, encoding: .utf8)
+        }
+        if args.contains("-appearance") {
+            route = .settings
+            layout = .classic
+            report(layout.rawValue)
+        } else if args.contains("-rows") {
+            layout = .cinematic
+            popular = Array(latest.reversed())
+            try? await Task.sleep(for: .seconds(1))
+            let target = TVCardFocus(row: .resume, id: samples[2].id)
+            cardFocus = target
+            try? await Task.sleep(for: .seconds(1))
+            guard browsing == .resume else { report("Cannot enter Resume"); return }
+            moveShelf(.down, rows: homeShelves, selected: 0)
+            try? await Task.sleep(for: .seconds(1))
+            guard cardFocus?.row == .latest else { report("Cannot enter Latest"); return }
+            moveShelf(.up, rows: homeShelves, selected: 1)
+            try? await Task.sleep(for: .seconds(1))
+            guard cardFocus == target else { report("Lost Resume focus"); return }
+            report("Restored")
+        } else {
+            report(layout.rawValue)
+        }
+    }
+    #endif
+
     private var topBar: some View {
         HStack(spacing: 20) {
             Button { route = .home } label: {
@@ -207,6 +283,16 @@ private struct TVHome: View {
             }.buttonStyle(TVCardStyle()).accessibilityLabel("PanelPunk Home")
             Spacer()
             ForEach([Route.discover, .library, .settings], id: \.self) { item in
+                if item == .settings, route == .home {
+                    Button { layout = layout.alternate } label: {
+                        Image(systemName: layout.alternate.symbol)
+                            .font(.system(size: 26, weight: .semibold))
+                            .frame(width: 64, height: 54)
+                            .background(Color.white.opacity(0.15), in: Capsule())
+                    }
+                    .buttonStyle(TVCardStyle())
+                    .accessibilityLabel("Switch to " + layout.alternate.rawValue + " Home")
+                }
                 Button { route = item } label: {
                     Label(item == .discover ? "Search" : item.rawValue,
                           systemImage: item == .discover ? "magnifyingglass" : item == .library ? "books.vertical" : "gearshape")
@@ -232,50 +318,125 @@ private struct TVHome: View {
         }.ignoresSafeArea().animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: tones)
     }
 
+    private var readingShelf: TVShelf {
+        let entries = history.filter { !$0.progress.completed }
+        return TVShelf(id: .resume, comics: entries.map(\.comic), reading: entries)
+    }
+
+    private var homeShelves: [TVShelf] {
+        [readingShelf, TVShelf(id: .latest, comics: latest), TVShelf(id: .popular, comics: popular),
+         TVShelf(id: .daily, comics: dailyPicks), TVShelf(id: .watchlist, comics: library)]
+            .filter { !$0.comics.isEmpty }
+    }
+
     private var home: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                topBar.zIndex(2)
-                if !heroComics.isEmpty, let source {
-                    let comic = heroComics[index % heroComics.count]
-                    let resume = history.first { $0.comic.id == comic.id && !$0.progress.completed }
-                    let saved = library.contains { $0.id == comic.id }
-                    let liked = favorites.contains { $0.id == comic.id }
-                    TVHero(title: comic.title, cover: comic.cover, source: source,
-                           eyebrow: resume.map { "RESUME   /   PAGE " + String($0.progress.page + 1) } ?? "FEATURED",
-                           position: index % heroComics.count, total: heroComics.count) {
-                        if let resume {
-                            Button { Task { await open(comic, issue: resume.issue) } } label: {
-                                Label("Resume", systemImage: "play.fill")
-                            }.focused($interacting)
-                        }
-                        NavigationLink(value: comic) { Label("View Comic", systemImage: "book") }
-                            .focused($interacting)
-                        Button { toggle(comic, data: &libraryData) } label: {
-                            Image(systemName: saved ? "bookmark.fill" : "bookmark")
-                        }.accessibilityLabel(saved ? "Remove from Watchlist" : "Watchlist").focused($interacting)
-                        Button { toggle(comic, data: &favoritesData) } label: {
-                            Image(systemName: liked ? "heart.fill" : "heart")
-                        }.accessibilityLabel(liked ? "Remove from Favorites" : "Favorite").focused($interacting)
-                    }
-                    .id(comic.id)
-                    .transition(.opacity)
-                } else { empty }
-                resumeShelf
-                if !latest.isEmpty { shelf("Recently Added", comics: latest) }
-                if !popular.isEmpty {
-                    shelf("Popular", comics: popular)
-                    shelf("Daily Picks", comics: dailyPicks)
+        let rows = homeShelves
+        let spotlight = heroComics
+        let current = rows.firstIndex { $0.id == browsing }
+        return Group {
+            if pinned, !rows.isEmpty, let source {
+                VStack(alignment: .leading, spacing: 20) {
+                    topBar.disabled(current != nil).zIndex(2)
+                    homeHero(spotlight, rows: rows, current: current, source: source)
+                        .disabled(current != nil)
+                    cinematicRows(rows, selected: current ?? 0, source: source)
                 }
-                if !library.isEmpty { shelf("Watchlist", comics: library) }
+                .padding(.top, 46).padding(.horizontal, 76)
+                .onChange(of: rows.map(\.id)) { _, available in
+                    if let browsing, !available.contains(browsing) { self.browsing = nil }
+                }
+                .onChange(of: cardFocus) { _, focus in
+                    guard let focus else { return }
+                    remembered[focus.row] = focus.id
+                    browsing = focus.row
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        topBar.zIndex(2)
+                        if let source, !spotlight.isEmpty {
+                            homeHero(spotlight, rows: rows, current: nil, source: source)
+                        } else { empty }
+                        if let source {
+                            ForEach(rows) { row in shelf(row, source: source) }
+                        }
+                    }
+                    .padding(.bottom, 70).padding(.top, 46).padding(.horizontal, 76)
+                }
             }
-            .padding(.bottom, 70)
-            .padding(.top, 46)
-            .padding(.horizontal, 76)
         }
         .background(ambient)
         .ignoresSafeArea()
         .onPreferenceChange(CoverTones.self) { tones = $0 }
+    }
+
+    private func homeHero(_ spotlight: [TVComic], rows: [TVShelf], current: Int?, source: TVComicSource) -> some View {
+        let row = current.map { rows[$0] }
+        let selected = row.flatMap { shelf in shelf.ids.firstIndex { $0 == remembered[shelf.id] } } ?? 0
+        let comic = row?.comics[selected] ?? (spotlight.isEmpty ? rows[0].comics[0] : spotlight[index % spotlight.count])
+        let resume = row?.reading.first(where: { $0.id == remembered[.resume] })
+            ?? history.first { $0.comic.id == comic.id && !$0.progress.completed }
+        let eyebrow = row?.id.rawValue.uppercased() ?? (resume == nil ? "FEATURED" : "RESUME")
+        let position = current ?? index % max(1, spotlight.count)
+        let total = current == nil ? spotlight.count : rows.count
+        let saved = library.contains { $0.id == comic.id }
+        let liked = favorites.contains { $0.id == comic.id }
+        return TVHero(title: comic.title, cover: comic.cover, source: source,
+               eyebrow: eyebrow + (resume.map { "   /   PAGE " + String($0.progress.page + 1) } ?? ""),
+               position: position, total: total) {
+            if let resume {
+                Button { Task { await open(comic, issue: resume.issue) } } label: {
+                    Label("Resume", systemImage: "play.fill")
+                }.focused($heroFocus, equals: .resume)
+            }
+            NavigationLink(value: comic) { Label("View Comic", systemImage: "book") }
+                .focused($heroFocus, equals: .details)
+            Button { toggle(comic, data: &libraryData) } label: {
+                Image(systemName: saved ? "bookmark.fill" : "bookmark")
+            }.accessibilityLabel(saved ? "Remove from Watchlist" : "Watchlist").focused($heroFocus, equals: .watchlist)
+            Button { toggle(comic, data: &favoritesData) } label: {
+                Image(systemName: liked ? "heart.fill" : "heart")
+            }.accessibilityLabel(liked ? "Remove from Favorites" : "Favorite").focused($heroFocus, equals: .favorite)
+        }
+        .id(comic.id)
+        .transition(.opacity)
+    }
+
+    // The next row peeks through below the active one. Only the active row
+    // participates in focus so Up cannot skip a row and jump to the toolbar.
+    private func cinematicRows(_ rows: [TVShelf], selected: Int, source: TVComicSource) -> some View {
+        let active = rows[selected]
+        return GeometryReader { geometry in
+            ZStack(alignment: .topLeading) {
+                ForEach(rows) { row in
+                    let i = rows.firstIndex { $0.id == row.id } ?? 0
+                    if abs(i - selected) <= 1 {
+                        let enabled = i == selected
+                        shelf(row, source: source)
+                            .frame(width: geometry.size.width)
+                            .disabled(!enabled)
+                            .accessibilityHidden(!enabled)
+                            .onMoveCommand(perform: enabled ? { direction in
+                                moveShelf(direction, rows: rows, selected: selected)
+                            } : nil)
+                            .offset(y: i < selected ? -row.advance : (enabled ? 0 : active.advance))
+                    }
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: active.id)
+        }
+        .clipped()
+    }
+
+    private func moveShelf(_ direction: MoveCommandDirection, rows: [TVShelf], selected: Int) {
+        guard direction == .up || direction == .down else { return }
+        let next = selected + (direction == .up ? -1 : 1)
+        if next < 0 {
+            browsing = nil
+            heroFocus = .details
+        } else if rows.indices.contains(next) {
+            browsing = rows[next].id
+        }
     }
 
     private var dailyPicks: [TVComic] {
@@ -318,10 +479,12 @@ private struct TVHome: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("My Library").font(.largeTitle.bold())
-                resumeShelf
-                shelf("Watchlist", comics: library)
-                shelf("Favorites", comics: favorites)
-                shelf("Reading History", comics: unique(history.map(\.comic)))
+                if let source {
+                    shelf(readingShelf, source: source)
+                    shelf(TVShelf(id: .watchlist, comics: library), source: source)
+                    shelf(TVShelf(id: .favorites, comics: favorites), source: source)
+                    shelf(TVShelf(id: .history, comics: unique(history.map(\.comic))), source: source)
+                }
             }
             .padding(.vertical, 64)
         }
@@ -333,61 +496,99 @@ private struct TVHome: View {
             .rotationEffect(.degrees(-90)).frame(width: 55, height: 245)
     }
 
-    @ViewBuilder private var resumeShelf: some View {
-        let active = history.filter { !$0.progress.completed }
-        if !active.isEmpty, let source {
+    private func resumeCard(_ item: TVResume, source: TVComicSource) -> some View {
+        Button {
+            Task { await open(item.comic, issue: item.issue) }
+        } label: {
+            VStack {
+                ZStack {
+                    TVArtwork(path: item.comic.cover, source: source, fill: true)
+                        .frame(width: 204, height: 204).clipShape(Circle())
+                    Circle().strokeBorder(cream, lineWidth: 3)
+                    if let count = item.issue.pageCount, count > 0 {
+                        Circle().trim(from: 0, to: min(1, CGFloat(item.progress.page + 1) / CGFloat(count)))
+                            .stroke(accent, lineWidth: 5).rotationEffect(.degrees(-90)).padding(9)
+                    }
+                    Text("Page \(item.progress.page + 1)").font(.caption.bold())
+                        .padding(9).background(.black.opacity(0.8), in: Capsule())
+                }.frame(width: 204, height: 204)
+                Text(item.comic.title).font(.caption).lineLimit(1).frame(width: 210)
+            }
+        }
+        .buttonStyle(TVCardStyle())
+        .contextMenu {
+            Button("Remove from Resume", role: .destructive) {
+                save(history.filter { $0.id != item.id }, into: &resumeData)
+            }
+            Button("Mark as Read") {
+                var progress = item.progress
+                progress.completed = true
+                progress.updated = .now
+                record(item.comic, issue: item.issue, progress: progress)
+            }
+        }
+    }
+
+    @ViewBuilder private func shelf(_ row: TVShelf, source: TVComicSource) -> some View {
+        if !row.comics.isEmpty {
             HStack(spacing: 10) {
-                railTitle("Resume")
-                ScrollView(.horizontal) {
-                    HStack(spacing: 28) {
-                        ForEach(active) { item in
-                            Button {
-                                Task { await open(item.comic, issue: item.issue) }
-                            } label: {
-                                VStack {
-                                    ZStack {
-                                        TVArtwork(path: item.comic.cover, source: source, fill: true)
-                                            .frame(width: 204, height: 204).clipShape(Circle())
-                                        Circle().strokeBorder(cream, lineWidth: 3)
-                                        if let count = item.issue.pageCount, count > 0 {
-                                            Circle().trim(from: 0, to: min(1, CGFloat(item.progress.page + 1) / CGFloat(count)))
-                                                .stroke(accent, lineWidth: 5).rotationEffect(.degrees(-90)).padding(9)
-                                        }
-                                        Text("Page \(item.progress.page + 1)").font(.caption.bold())
-                                            .padding(9).background(.black.opacity(0.8), in: Capsule())
-                                    }.frame(width: 204, height: 204)
-                                    Text(item.comic.title).font(.caption).lineLimit(1).frame(width: 210)
+                railTitle(row.id.rawValue)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(alignment: .top, spacing: 28) {
+                            if row.id == .resume {
+                                ForEach(row.reading) { item in
+                                    resumeCard(item, source: source)
+                                        .focused($cardFocus, equals: TVCardFocus(row: row.id, id: item.id))
+                                        .id(item.id)
+                                }
+                            } else {
+                                ForEach(row.comics) { comic in
+                                    TVPoster(comic: comic, source: source)
+                                        .focused($cardFocus, equals: TVCardFocus(row: row.id, id: comic.id))
+                                        .id(comic.id)
                                 }
                             }
-                            .buttonStyle(TVCardStyle())
-                            .contextMenu {
-                                Button("Remove from Resume", role: .destructive) {
-                                    save(history.filter { $0.id != item.id }, into: &resumeData)
-                                }
-                                Button("Mark as Read") {
-                                    var progress = item.progress
-                                    progress.completed = true
-                                    progress.updated = .now
-                                    record(item.comic, issue: item.issue, progress: progress)
-                                }
-                            }
-                        }
-                    }.padding(10)
+                        }.padding(10)
+                    }
+                    .task(id: pinned && browsing == row.id) {
+                        guard pinned, browsing == row.id, cardFocus?.row != row.id,
+                              let first = row.ids.first else { return }
+                        let target = remembered[row.id].flatMap { row.ids.contains($0) ? $0 : nil } ?? first
+                        proxy.scrollTo(target, anchor: target == first ? .leading : .center)
+                        do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                        guard browsing == row.id else { return }
+                        cardFocus = TVCardFocus(row: row.id, id: target)
+                    }
                 }
             }
         }
     }
 
-    @ViewBuilder private func shelf(_ title: String, comics: [TVComic]) -> some View {
-        if let source, !comics.isEmpty {
-            HStack(spacing: 10) {
-                railTitle(title)
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 28) {
-                        ForEach(comics) { comic in TVPoster(comic: comic, source: source) }
-                    }.padding(10)
+    private var appearance: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Appearance").font(.title2.bold())
+            Text("Home Layout").font(.headline).foregroundStyle(cream)
+            HStack(spacing: 24) {
+                ForEach(TVHomeLayout.allCases, id: \.self) { choice in
+                    Button { layout = choice } label: {
+                        HStack {
+                            Label(choice.rawValue, systemImage: choice.symbol)
+                            Spacer()
+                            Image(systemName: layout == choice ? "checkmark.circle.fill" : "circle")
+                        }
+                        .font(.headline)
+                        .frame(width: 365).padding(.horizontal, 26).padding(.vertical, 18)
+                        .background(layout == choice ? accent.opacity(0.5) : Color.white.opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(TVCardStyle())
+                    .accessibilityAddTraits(layout == choice ? .isSelected : [])
                 }
             }
+            Text(layout == .cinematic ? "Keep the hero in view. Move up or down one row at a time." :
+                 "Scroll the whole page with all rows stacked below the hero.")
+                .font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -395,6 +596,7 @@ private struct TVHome: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 25) {
                 Text("Settings").font(.largeTitle.bold())
+                appearance
                 if TVExtension.available {
                     Button("Test BatCave with iPhone") { showBatCheck = true }
                         .buttonStyle(TVCardStyle())
