@@ -263,4 +263,3 @@ struct PanelPunkEisnerAward: Codable, Hashable, Sendable {
         }
     }
 }
-

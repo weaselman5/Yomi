@@ -11,6 +11,15 @@ struct TVComic: Codable, Identifiable, Hashable {
     let path: String?
     let title: String
     let cover: String?
+    var hub: String? = nil
+    init(hub name: String, cover: String?) {
+        self.hub = name
+        sourceID = "directory"
+        remoteID = TVExtension.key(name)
+        title = name
+        self.cover = cover
+        path = nil
+    }
     private var metadata: Data?
     var external: PanelPunkExternalComic? {
         metadata.flatMap { try? JSONDecoder().decode(PanelPunkExternalComic.self, from: $0) }
@@ -45,7 +54,9 @@ struct TVResume: Codable, Identifiable {
     var body: some Scene {
         WindowGroup {
             #if targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("-readerCheck") {
+            if ProcessInfo.processInfo.arguments.contains("-parityCheck") {
+                TVParityCheck()
+            } else if ProcessInfo.processInfo.arguments.contains("-readerCheck") {
                 ReaderCheck()
             } else if ProcessInfo.processInfo.arguments.contains("-batCheck") {
                 BatCaveCheck {}
@@ -68,7 +79,7 @@ private enum TVHomeLayout: String, CaseIterable {
 }
 
 enum TVRow: String, Hashable, CaseIterable {
-    case books = "My Library", releases = "New Releases", soon = "Coming Soon", anticipated = "Most Anticipated"
+    case discover = "Discover", books = "My Library", releases = "New Releases", soon = "Coming Soon", anticipated = "Most Anticipated"
     case newSeries = "New Series", rated = "Top Rated", essentials = "Essentials", arcs = "Story Arcs", creator = "Today's Creator"
     case resume = "Resume", latest = "Recently Added", popular = "Popular", daily = "Daily Picks", watchlist = "Watchlist"
     case favorites = "Favorites", history = "Reading History"
@@ -109,13 +120,16 @@ struct TVHome: View {
     }
     @AppStorage("tv.reader.default") private var readingMode = TVReadingMode.full
     @AppStorage("tv.hero.rotate") private var rotate = true
+    @AppStorage("tv.storyboard") private var storyboard = false
+    @AppStorage("tv.read.rtl") private var rtl = false
+    @AppStorage("tv.read.private") private var incognito = false
+    @AppStorage("tv.read.indicator") private var pageNumbers = false
     @AppStorage("ppPageTurnSound") private var pageTurnSound = false
     @StateObject private var store = TVCollections()
     @State private var importing = false
     @StateObject private var feeds = TVFeeds()
     @AppStorage("tv.home.rows") private var rowSettings = TVRowOrder()
     @AppStorage("tv.provider.generation") private var generation = 0
-    @AppStorage("tv.coverRevision") private var coverRevision = 0
     private var collection: TVCollection { store.entries[namespace] ?? TVCollection() }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navigation: [TVComic] = []
@@ -170,7 +184,7 @@ struct TVHome: View {
                     case .library: myLibrary
                     case .discover:
                         if let source, !selectedSource.isEmpty {
-                            TVCatalog(source: source, sourceID: selectedSource, title: "Discover", feeds: feeds)
+                            TVCatalog(source: source, sourceID: selectedSource, title: "Discover", feeds: feeds, collection: collection)
                                 .id(tag)
                         } else { empty }
                     }
@@ -180,7 +194,13 @@ struct TVHome: View {
             .background(Color.black.ignoresSafeArea())
             .navigationDestination(for: TVComic.self) { comic in
                 if let source {
-                    if let external = comic.external {
+                    if let hub = comic.hub {
+                        if TVIndex.groups.contains(hub) {
+                            TVIndex(title: hub, collection: collection, source: source)
+                        } else if hub == "All Discovery" {
+                            TVDiscover(source: source, feeds: feeds, collection: collection)
+                        } else { TVListings(title: hub, source: source) }
+                    } else if let external = comic.external {
                         TVMetadataDetail(item: external, source: source, sourceID: selectedSource)
                     } else {
                         TVComicDetail(comic: comic, source: source, store: store, namespace: namespace,
@@ -325,6 +345,9 @@ struct TVHome: View {
                 }
             }.buttonStyle(TVCardStyle()).accessibilityLabel("PanelPunk Home")
             Spacer()
+            if route == .home, needsVerification, local == .batcave {
+                Button("Verify BatCave") { showBatCheck = true }.buttonStyle(TVCardStyle())
+            }
             ForEach([Route.discover, .library, .settings], id: \.self) { item in
                 if item == .settings, route == .home {
                     Button {
@@ -380,6 +403,12 @@ struct TVHome: View {
             case .daily: comics = dailyPicks
             case .watchlist: comics = library
             case .books: comics = collection.all
+            case .discover:
+                let labels = ["All Discovery","Release Calendar","Essentials","From Page to Screen","Eisner Awards","Key Issues","Historical Comics"] + TVIndex.groups
+                let covers = (collection.all + latest + popular).compactMap(\.cover)
+                comics = labels.enumerated().map { i, name in
+                    TVComic(hub: name, cover: covers.isEmpty ? nil : covers[i % covers.count])
+                }
             case .favorites: comics = favorites
             case .history: comics = unique(history.map(\.comic))
             default: comics = feeds.shelves[row] ?? []
@@ -469,14 +498,16 @@ struct TVHome: View {
                     Label("Resume", systemImage: "play.fill")
                 }.focused($heroFocus, equals: .resume)
             }
-            NavigationLink(value: comic) { Label("View Comic", systemImage: "book") }
+            NavigationLink(value: comic) { Label(comic.hub == nil ? "View Comic" : "Browse", systemImage: "book") }
                 .focused($heroFocus, equals: .details)
+            if comic.hub == nil {
             Button { store.toggle(comic, in: namespace, \.saved) } label: {
                 Image(systemName: saved ? "bookmark.fill" : "bookmark")
             }.accessibilityLabel(saved ? "Remove from Watchlist" : "Watchlist").focused($heroFocus, equals: .watchlist)
             Button { store.toggle(comic, in: namespace, \.favorites) } label: {
                 Image(systemName: liked ? "heart.fill" : "heart")
             }.accessibilityLabel(liked ? "Remove from Favorites" : "Favorite").focused($heroFocus, equals: .favorite)
+            }
         }
         .id(comic.id)
         .transition(.opacity)
@@ -561,7 +592,7 @@ struct TVHome: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("My Library").font(.largeTitle.bold())
                 if let source {
-                    TVLibraryMenu(collection: collection, source: source)
+                    TVLibraryMenu(collection: collection, source: source, releases: feeds.releases, upcoming: feeds.upcoming)
                     shelf(readingShelf, source: source)
                     shelf(TVShelf(id: .books, comics: collection.all), source: source)
                     shelf(TVShelf(id: .watchlist, comics: library), source: source)
@@ -583,6 +614,16 @@ struct TVHome: View {
         Button {
             Task { await open(item.comic, issue: item.issue) }
         } label: {
+            if storyboard {
+                VStack(alignment: .leading, spacing: 10) {
+                    ZStack(alignment: .bottomLeading) {
+                        TVArtwork(path: item.comic.cover, source: source, fill: true, comicID: item.comic.id)
+                        LinearGradient(colors: [.clear, .black.opacity(0.92)], startPoint: .center, endPoint: .bottom)
+                        Text("Page " + String(item.progress.page + 1)).font(.caption.bold()).padding(15)
+                    }.frame(width: 346, height: 200).clipShape(RoundedRectangle(cornerRadius: 15))
+                    Text(item.comic.title).font(.caption).lineLimit(1).frame(width: 346, alignment: .leading)
+                }
+            } else {
             VStack {
                 ZStack {
                     TVArtwork(path: item.comic.cover, source: source, fill: true, comicID: item.comic.id)
@@ -596,6 +637,7 @@ struct TVHome: View {
                         .padding(9).background(.black.opacity(0.8), in: Capsule())
                 }.frame(width: 204, height: 204)
                 Text(item.comic.title).font(.caption).lineLimit(1).frame(width: 210)
+            }
             }
         }
         .buttonStyle(TVCardStyle())
@@ -618,7 +660,7 @@ struct TVHome: View {
                 railTitle(row.id.rawValue)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: 28) {
+                        LazyHStack(alignment: .top, spacing: 28) {
                             if row.id == .resume {
                                 ForEach(row.reading) { item in
                                     resumeCard(item, source: source)
@@ -634,6 +676,7 @@ struct TVHome: View {
                             }
                         }.padding(10)
                     }
+                    .frame(height: row.advance - 20)
                     .task(id: pinned && browsing == row.id) {
                         guard pinned, browsing == row.id, cardFocus?.row != row.id,
                               let first = row.ids.first else { return }
@@ -680,6 +723,7 @@ struct TVHome: View {
             VStack(alignment: .leading, spacing: 25) {
                 Text("Settings").font(.largeTitle.bold())
                 appearance
+                Toggle("Storyboard Resume Cards", isOn: $storyboard)
                 HStack {
                     NavigationLink("Home Rows") { TVRowsEditor() }
                     NavigationLink("Metadata Providers") { TVProviderSettings(feeds: feeds) }
@@ -737,6 +781,9 @@ struct TVHome: View {
                 }
                 Toggle("Rotate Spotlight", isOn: $rotate)
                 Toggle("Page Turn Sound", isOn: $pageTurnSound)
+                Toggle("Right-to-Left Navigation", isOn: $rtl)
+                Toggle("Show Page Numbers", isOn: $pageNumbers)
+                Toggle("Private Reading · Do not save progress", isOn: $incognito)
                 Text("tvOS build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")")
                     .foregroundStyle(.secondary)
                 if let error { Text(error).foregroundStyle(.secondary) }
@@ -942,7 +989,15 @@ struct TVPoster: View {
         NavigationLink(value: comic) {
             VStack(alignment: .leading, spacing: 8) {
                 TVArtwork(path: comic.cover, source: source, fill: true, comicID: comic.id)
-                    .frame(width: 188, height: 282).clipShape(RoundedRectangle(cornerRadius: 10))
+                    .frame(width: 188, height: 282)
+                    .overlay {
+                        if let hub = comic.hub {
+                            ZStack {
+                                LinearGradient(colors: [.black.opacity(0.25),.black.opacity(0.88)], startPoint: .top, endPoint: .bottom)
+                                Text(hub).multilineTextAlignment(.center).font(.headline.bold()).minimumScaleFactor(0.65).padding(10)
+                            }
+                        }
+                    }.clipShape(RoundedRectangle(cornerRadius: 10))
                 Text(comic.title).font(.caption).lineLimit(1).frame(width: 188, alignment: .leading)
             }
         }
@@ -1046,7 +1101,6 @@ private struct TVComicDetail: View {
     private func toggleSave() { store.toggle(comic, in: namespace, \.saved) }
     private func toggleFavorite() { store.toggle(comic, in: namespace, \.favorites) }
     @State private var info: PanelPunkExternalComic?
-    @AppStorage("tv.coverRevision") private var coverRevision = 0
     let open: (SuwayomiChapterItem) async -> Void
     @State private var detail: SuwayomiMangaDetail?
     @State private var issues: [SuwayomiChapterItem] = []
@@ -1105,6 +1159,15 @@ private struct TVComicDetail: View {
         .background(Color.black.ignoresSafeArea())
         .task { info = await TVFeeds.enrich(comic.title) }
         .task { detail = try? await source.detail(comic.remoteID, path: comic.path) }
+        .onChange(of: info?.id) { _, _ in
+            guard let info else { return }
+            store.update(namespace) { value in
+                if value.profiles == nil { value.profiles = [:] }
+                let old = value.profiles?[comic.id]
+                value.profiles?[comic.id] = TVProfile(writer: old?.writer ?? detail?.author, artist: old?.artist,
+                    publisher: info.publisher ?? old?.publisher, genres: info.genres.isEmpty ? old?.genres ?? detail?.genre ?? [] : info.genres)
+            }
+        }
         .task(id: retry) {
             if let data = try? Data(contentsOf: TVFiles.file(key)),
                let cached = try? JSONDecoder().decode([SuwayomiChapterItem].self, from: data) { issues = cached }
@@ -1127,6 +1190,7 @@ private struct TVCatalog: View {
     let sourceID: String
     let title: String
     let feeds: TVFeeds
+    let collection: TVCollection
     @State private var comics: [TVComic] = []
     @State private var input = ""
     @State private var query = ""
@@ -1152,7 +1216,7 @@ private struct TVCatalog: View {
             }
             VStack(alignment: .leading, spacing: 25) {
                 Text(title).font(.title2.bold())
-                NavigationLink("Discover Comics") { TVDiscover(source: source, feeds: feeds) }.buttonStyle(TVActionStyle())
+                NavigationLink("Discover Comics") { TVDiscover(source: source, feeds: feeds, collection: collection) }.buttonStyle(TVActionStyle())
                 TextField("Comic title", text: $input).onSubmit { search(input) }
                 Button("Search") { search(input) }
                 Toggle("Sort Loaded Titles A–Z", isOn: $alphabetical)

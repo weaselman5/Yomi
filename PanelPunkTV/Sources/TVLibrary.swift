@@ -1,7 +1,13 @@
 import SwiftUI
 import CryptoKit
 
+struct TVProfile: Codable {
+    let writer, artist, publisher: String?
+    let genres: [String]
+}
+
 struct TVCollection: Codable {
+    var profiles: [String:TVProfile]?
     var saved: [TVComic] = []
     var favorites: [TVComic] = []
     var progress: [TVResume] = []
@@ -76,6 +82,8 @@ struct TVBackup: Decodable {
         let id, sourceId, path, title: String
         let inLibrary: Bool
         let coverURL, lastReadAt, readingStatus: String?
+        let author, artist: String?
+        let genres: [String]?
     }
     struct Position: Decodable {
         let mangaId, name, path: String
@@ -126,6 +134,10 @@ struct TVBackup: Decodable {
                                           thumbnailUrl: book.coverURL, url: book.path), sourceID: source.sourceID)
                 titles += 1
                 if book.inLibrary && known.insert(comic.id).inserted { collection.books.append(comic) }
+                if collection.profiles == nil { collection.profiles = [:] }
+                if collection.profiles?[comic.id] == nil {
+                    collection.profiles?[comic.id] = TVProfile(writer: book.author, artist: book.artist, publisher: nil, genres: book.genres ?? [])
+                }
                 if let status = book.readingStatus, collection.status[comic.id] == nil { collection.status[comic.id] = status }
                 for link in memberships[book.id] ?? [] {
                     if let label = labels[link.categoryId], !label.isEmpty { collection.categories[label,default: []].insert(comic.id) }
@@ -159,7 +171,13 @@ enum TVFiles {
 struct TVLibraryMenu: View {
     let collection: TVCollection
     let source: TVComicSource
+    var releases: [TVComic] = []
+    var upcoming: [TVComic] = []
     @State private var pick: TVComic?
+    private func matching(_ items: [TVComic]) -> [TVComic] {
+        let names = Set(collection.all.map { PanelPunkMetron.normalized(PanelPunkMetron.base($0.title)) })
+        return items.filter { names.contains(PanelPunkMetron.normalized($0.external?.searchTitle ?? $0.title)) }
+    }
     private var reading: [TVComic] {
         var shown = Set<String>()
         return (collection.progress.filter { !$0.progress.completed }.map(\.comic) +
@@ -188,7 +206,10 @@ struct TVLibraryMenu: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 390))], spacing: 18) {
             link("All Comics", collection.all)
             link("Reading", reading)
+            link("Completed", collection.all.filter { collection.status[$0.id] == "completed" })
             link("Read Issues", completed)
+            link("New Issues", matching(releases))
+            link("My Upcoming Issues", matching(upcoming))
             link("Favorites", collection.favorites)
             forEachCategory
             if !collection.all.isEmpty {
@@ -231,6 +252,16 @@ struct TVBookSettings: View {
                 let added = collection.books.contains { $0.id == comic.id }
                 Button(added ? "Remove from Library" : "Add to Library") {
                     store.toggle(comic, in: namespace, \.books)
+                }
+                Menu("Reading Status · " + (collection.status[comic.id] ?? "Not set")) {
+                    ForEach(["reading","planToRead","completed","onHold","dropped","none"], id: \.self) { choice in
+                        Button(choice) {
+                            store.update(namespace) { value in
+                                value.status[comic.id] = choice
+                                if !value.books.contains(where: { $0.id == comic.id }) { value.books.append(comic) }
+                            }
+                        }
+                    }
                 }
                 Text("Categories").font(.title2.bold())
                 TextField("Category name", text: $category)

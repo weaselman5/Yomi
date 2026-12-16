@@ -19,7 +19,7 @@ send.onclick = async () => {
       const data = JSON.parse(await file.text());
       if (data.version !== 3 || !Array.isArray(data.mangas) || !Array.isArray(data.chapters)) throw Error('Choose a PanelPunk Yomi Backup JSON file.');
       const sources = ['keiyoushi_7422099479605463706','keiyoushi_2385956107618754468'];
-      const mangas = data.mangas.filter(m => sources.includes(m.sourceId)).map(({id,sourceId,path,title,inLibrary,coverURL,lastReadAt,readingStatus}) => ({id,sourceId,path,title,inLibrary,coverURL,lastReadAt,readingStatus}));
+      const mangas = data.mangas.filter(m => sources.includes(m.sourceId)).map(({id,sourceId,path,title,inLibrary,coverURL,lastReadAt,readingStatus,author,artist,genres}) => ({id,sourceId,path,title,inLibrary,coverURL,lastReadAt,readingStatus,author,artist,genres}));
       const ids = new Set(mangas.map(m => m.id));
       const chapters = data.chapters.filter(c => ids.has(c.mangaId) && (c.progress || c.lastPageRead || c.isRead)).map(({mangaId,path,name,chapterNumber,isRead,lastPageRead,readAt})=>({mangaId,path,name,chapterNumber,isRead,lastPageRead,readAt}));
       const links = (data.mangaCategories||[]).filter(x=>ids.has(x.mangaId));

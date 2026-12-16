@@ -51,6 +51,17 @@ xcrun simctl install "$id" "$app"
 bundle=com.panelpunk.reader.tv
 if [[ "${BATCAVE_CHECK:-0}" == 1 ]]; then
   data="$(xcrun simctl get_app_container "$id" "$bundle" data)"
+  mkdir -p "$data/tmp"
+  : > "$data/tmp/parity.txt"
+  node "$GITHUB_WORKSPACE/TVJava/transfer/check.cjs" > "$data/tmp/fixture.json"
+  xcrun simctl launch "$id" "$bundle" -parityCheck
+  for i in {1..30}; do [[ -s "$data/tmp/parity.txt" ]] && break; sleep 1; done
+  sleep 2
+  xcrun simctl io "$id" screenshot "$ROOT/providers.png"
+  cat "$data/tmp/parity.txt"
+  echo
+  xcrun simctl terminate "$id" "$bundle"
+  grep -q '^PASS' "$data/tmp/parity.txt"
   for mode in full guided homeCheck appearance classic rows cinematic heroReturn; do
     case "$mode" in
       full|guided) check=-readerCheck ;;

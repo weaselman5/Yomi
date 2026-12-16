@@ -188,6 +188,6 @@ struct TVImportView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black.ignoresSafeArea())
         .onAppear { receiver.start(cover: cover) }.onDisappear { receiver.stop() }
-        .onChange(of: phase) { _, phase in if phase != .active { receiver.stop() } }
+        .onChange(of: phase) { _, phase in if phase == .background { receiver.stop() } }
     }
 }

@@ -108,6 +108,7 @@ struct TVMetadataDetail: View {
 struct TVDiscover: View {
     let source: TVComicSource
     let feeds: TVFeeds
+    let collection: TVCollection
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -116,6 +117,12 @@ struct TVDiscover: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 405))], spacing: 22) {
                     ForEach(["Release Calendar","Essentials","Key Issues","Historical Comics","From Page to Screen","Eisner Awards","VerseDB Issues"], id: \.self) { title in
                         NavigationLink(title) { TVListings(title: title, source: source) }
+                    }
+                }
+                Text("In your library").font(.title2.bold())
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 405))], spacing: 22) {
+                    ForEach(TVIndex.groups, id: \.self) { group in
+                        NavigationLink(group) { TVIndex(title: group, collection: collection, source: source) }
                     }
                 }
                 Text("Creators and worlds").font(.title2.bold())
@@ -259,5 +266,53 @@ struct TVListings: View {
             return try await Task.detached { try PanelPunkGCD.search(search, page: number).map(\.comic) }.value
         default: return try await PanelPunkVerse.issues(query: query, page: page, keyOnly: title == "Key Issues")
         }
+    }
+}
+
+struct TVIndex: View {
+    static let groups = ["Collections", "Decades", "Publishers", "Writers", "Artists", "Genres"]
+    let title: String
+    let collection: TVCollection
+    let source: TVComicSource
+    private var groupsByTitle: [String:[TVComic]] {
+        var result: [String:[TVComic]] = [:]
+        for comic in collection.all {
+            let profile = collection.profiles?[comic.id]
+            let labels: [String]
+            switch title {
+            case "Collections": labels = collection.categories.compactMap { $0.value.contains(comic.id) ? $0.key : nil }
+            case "Decades": labels = PanelPunkMetron.year(comic.title).map { ["\($0 / 10 * 10)s"] } ?? []
+            case "Publishers": labels = [profile?.publisher].compactMap { $0 }
+            case "Genres": labels = profile?.genres ?? []
+            default:
+                let names = title == "Writers" ? profile?.writer : profile?.artist
+                labels = names?.components(separatedBy: ",") ?? []
+            }
+            for name in Set(labels.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !name.isEmpty {
+                result[name,default: []].append(comic)
+            }
+        }
+        return result
+    }
+    var body: some View {
+        let groups = groupsByTitle
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Text(title).font(.largeTitle.bold())
+                if groups.isEmpty { Text("No matches in your library yet. Import a backup or open comics with metadata enabled.") }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 460))], spacing: 24) {
+                    ForEach(groups.keys.sorted(), id: \.self) { name in
+                        NavigationLink {
+                            ScrollView {
+                                Text(name).font(.title2.bold())
+                                TVGrid(items: groups[name] ?? [], source: source)
+                            }.padding(60).background(Color.black.ignoresSafeArea())
+                        } label: {
+                            Text(name).font(.callout.bold()).lineLimit(2).frame(width: 355,height: 85)
+                        }.buttonStyle(TVActionStyle())
+                    }
+                }
+            }.padding(60)
+        }.background(Color.black.ignoresSafeArea())
     }
 }

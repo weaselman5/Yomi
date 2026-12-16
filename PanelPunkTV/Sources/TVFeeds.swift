@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct TVRowOrder: RawRepresentable {
-    static let defaults: [TVRow] = [.resume,.latest,.daily,.books,.watchlist,.releases,.soon,.anticipated,.newSeries,.popular,.rated,.essentials,.arcs,.creator,.favorites,.history]
+    static let defaults: [TVRow] = [.resume,.latest,.daily,.books,.discover,.watchlist,.releases,.soon,.anticipated,.newSeries,.popular,.rated,.essentials,.arcs,.creator,.favorites,.history]
     var rows = defaults
     var hidden = Set<TVRow>()
     var visible: [TVRow] { rows.filter { !hidden.contains($0) } }
@@ -56,6 +56,8 @@ struct TVRowsEditor: View {
 @MainActor final class TVFeeds: ObservableObject {
     @Published var shelves: [TVRow:[TVComic]] = [:]
     @Published var diagnostics: [String:String] = [:]
+    @Published var releases: [TVComic] = []
+    @Published var upcoming: [TVComic] = []
     private func put(_ row: TVRow, _ values: [PanelPunkExternalComic]) {
         guard !Task.isCancelled else { return }
         let entries = Array(PanelPunkDiscovery.unique(values).prefix(24))
@@ -69,11 +71,15 @@ struct TVRowsEditor: View {
     func load(rows: [TVRow]) async {
         shelves = [:]
         diagnostics = [:]
+        releases = []
+        upcoming = []
         if rows.contains(.essentials) { put(.essentials, PanelPunkDiscovery.essentials) }
         let metron = !PanelPunkMetron.token().isEmpty
         if (rows.contains(.releases) || rows.contains(.newSeries)), PanelPunkPullbox.enabled || metron {
             do {
                 let current = try await PanelPunkDiscovery.releases()
+                if Task.isCancelled { return }
+                releases = current.map { TVComic($0) }
                 put(.releases, current)
                 put(.newSeries, current.filter { Double($0.issue ?? "") == 1 })
             } catch { failed("New Releases", error) }
@@ -81,6 +87,8 @@ struct TVRowsEditor: View {
         if !Task.isCancelled, PanelPunkPullbox.enabled, rows.contains(.soon) || rows.contains(.anticipated) {
             do {
                 let upcoming = try await PanelPunkPullbox.upcoming().flatMap { PanelPunkPullbox.comics($0) }
+                if Task.isCancelled { return }
+                self.upcoming = PanelPunkDiscovery.unique(upcoming).map { TVComic($0) }
                 put(.soon, upcoming.sorted { ($0.date ?? "") < ($1.date ?? "") })
                 put(.anticipated, upcoming.sorted(by: PanelPunkPullbox.popularityOrder))
             } catch { failed("Coming Soon", error) }

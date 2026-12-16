@@ -1,0 +1,55 @@
+#if targetEnvironment(simulator)
+import SwiftUI
+import CryptoKit
+
+// The fixture is produced by exercising the actual bundled browser importer.
+struct TVParityCheck: View {
+    @StateObject private var feeds = TVFeeds()
+    @State private var result = "Checking…"
+    var body: some View {
+        TVProviderSettings(feeds: feeds)
+            .overlay(alignment: .bottom) { Text(result).padding().background(.black) }
+            .preferredColorScheme(.dark)
+            .task {
+                do { try await verify(); result = "PASS transfer, library, providers and rows" }
+                catch { result = "FAIL " + String(describing: error) }
+                try? result.write(to: URL.temporaryDirectory.appendingPathComponent("parity.txt"), atomically: true, encoding: .utf8)
+            }
+    }
+
+    @MainActor private func verify() async throws {
+        let file = URL.temporaryDirectory.appendingPathComponent("fixture.json")
+        let input = try Data(contentsOf: file)
+        let backup = try JSONDecoder().decode(TVBackup.self, from: input)
+        var library: [String: TVCollection] = [:]
+        let a = backup.merge(into: &library, mode: .guided)
+        let key = "local-batcave"
+        guard a.0 == 2, a.1 == 1, let first = library[key]?.progress.first,
+              first.issue.path == "/story/1", first.progress.page == 5, first.progress.mode == .guided,
+              library[key]?.categories["Drama"]?.contains(first.comic.id) == true,
+              library["local-xoxocomics"]?.books.count == 1 else { throw Check.mapping }
+        library[key]?.progress[0].progress.page = 10
+        library[key]?.favorites = [first.comic]
+        let b = backup.merge(into: &library, mode: .full)
+        let stored = try JSONEncoder().encode(library)
+        let roundTrip = try JSONDecoder().decode([String: TVCollection].self, from: stored)
+        guard b.1 == 0, roundTrip[key]?.progress.first?.progress.page == 10,
+              roundTrip[key]?.favorites.count == 1, roundTrip[key]?.all.count == 1 else { throw Check.merge }
+        guard Bundle.main.url(forResource: "transfer", withExtension: "txt") != nil,
+              TVReceiver.makeQR("http://192.168.1.2:52000/library#" + String(repeating: "a", count: 64)) != nil else { throw Check.resources }
+        var test = TVRowOrder()
+        test.hidden.insert(.latest)
+        test.rows.swapAt(0,2)
+        guard TVRowOrder(rawValue: test.rawValue)?.visible.first == .daily,
+              TVRowOrder(rawValue: test.rawValue)?.visible.contains(.latest) == false else { throw Check.rows }
+        let fixture = Data(#"{"store_date":"2026-12-01","count":1,"issues":[{"locg_issue_id":12,"title":"Sample #1","publisher":{"name":"Example"},"issue_number":"1","series":{"title":"Sample"}}]}"#.utf8)
+        let week = try JSONDecoder().decode(PanelPunkPullbox.Week.self, from: fixture)
+        guard let item = PanelPunkPullbox.comics(week).first,
+              TVComic(item).external?.id == item.id, !PanelPunkEisners.comics.isEmpty,
+              !PanelPunkAdaptations.curated.isEmpty else { throw Check.catalog }
+        let verse = try JSONDecoder().decode(PanelPunkVerse.Issue.self, from: Data(#"{"id":111,"series":{"id":12,"name":"Sample"},"issue_number":"1"}"#.utf8))
+        guard verse.comic.title == "Sample" else { throw Check.verse }
+    }
+    enum Check: Error { case mapping, merge, resources, rows, catalog, verse }
+}
+#endif

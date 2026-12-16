@@ -98,6 +98,9 @@ struct TVComicReader: View {
     @State private var backward = false
     @State private var player: AVAudioPlayer?
     @State private var previousSpreads: [Int: Int] = [:]
+    @AppStorage("tv.read.rtl") private var rtl = false
+    @AppStorage("tv.read.private") private var incognito = false
+    @AppStorage("tv.read.indicator") private var pageNumbers = false
     @AppStorage("ppPageTurnSound") private var pageTurnSound = false
 
     private enum Focus: Hashable { case page, overlay }
@@ -132,6 +135,12 @@ struct TVComicReader: View {
                 .accessibilityLabel("Show reader controls")
                 .onMoveCommand { direction in move(direction, size: geometry.size) }
                 if controls { overlay.padding(55) }
+                else if pageNumbers && ready {
+                    Text("\(progress.page + 1) / \(pages.count)")
+                        .font(.caption.monospacedDigit()).padding(12)
+                        .background(.black.opacity(0.8), in: Capsule())
+                        .frame(maxWidth: .infinity, alignment: .trailing).padding(60)
+                }
             }
         }
         .ignoresSafeArea()
@@ -156,8 +165,8 @@ struct TVComicReader: View {
             let cropped = displayed(image)
             if progress.mode == .spread, let facing {
                 HStack(spacing: 0) {
-                    picture(cropped).frame(width: size.width / 2, height: size.height)
-                    picture(facing).frame(width: size.width / 2, height: size.height)
+                    picture(rtl ? facing : cropped).frame(width: size.width / 2, height: size.height)
+                    picture(rtl ? cropped : facing).frame(width: size.width / 2, height: size.height)
                 }
                 .scaleEffect(zoom).offset(pan)
             } else {
@@ -209,6 +218,20 @@ struct TVComicReader: View {
                 }
             } else {
             HStack {
+                Menu("Go to Page") {
+                    ForEach(pages.indices, id: \.self) { number in
+                        Button("Page " + String(number + 1)) {
+                            showControls(false)
+                            guard number != progress.page else { return }
+                            ready = false
+                            backward = false
+                            zoom = 1
+                            pan = .zero
+                            progress.page = number
+                            progress.panel = 0
+                        }
+                    }
+                }
                 Button("Previous") { step(-1) }
                 Button("Next") { step(1) }
                 Menu(progress.mode.rawValue) {
@@ -216,6 +239,8 @@ struct TVComicReader: View {
                         Button(mode.rawValue) { changeMode(mode) }
                     }
                 }
+            }
+            HStack {
                 Button(zoom > 1 ? "Reset Zoom" : "Zoom In") {
                     zoom = zoom > 1 ? 1 : 2
                     pan = .zero
@@ -249,8 +274,8 @@ struct TVComicReader: View {
 
     private func move(_ direction: MoveCommandDirection, size: CGSize) {
         if error != nil {
-            if direction == .left { step(-1) }
-            if direction == .right { step(1) }
+            if direction == .left { step(rtl ? 1 : -1) }
+            if direction == .right { step(rtl ? -1 : 1) }
             return
         }
         if zoom > 1 || progress.mode == .width {
@@ -263,12 +288,12 @@ struct TVComicReader: View {
             switch direction {
             case .up: pan.height = min(y, pan.height + 120)
             case .down: pan.height = max(-y, pan.height - 120)
-            case .left: if progress.mode == .width && zoom == 1 { step(-1) } else { pan.width = min(x, pan.width + 120) }
-            case .right: if progress.mode == .width && zoom == 1 { step(1) } else { pan.width = max(-x, pan.width - 120) }
+            case .left: if progress.mode == .width && zoom == 1 { step(rtl ? 1 : -1) } else { pan.width = min(x, pan.width + 120) }
+            case .right: if progress.mode == .width && zoom == 1 { step(rtl ? -1 : 1) } else { pan.width = max(-x, pan.width - 120) }
             @unknown default: break
             }
-        } else if direction == .left { step(-1) }
-        else if direction == .right { step(1) }
+        } else if direction == .left { step(rtl ? 1 : -1) }
+        else if direction == .right { step(rtl ? -1 : 1) }
     }
 
     private func step(_ delta: Int) {
@@ -320,6 +345,7 @@ struct TVComicReader: View {
     }
 
     private func save() {
+        guard !incognito else { return }
         progress.updated = Date()
         onProgress(progress)
     }
