@@ -161,11 +161,11 @@ struct TVImportView: View {
     var body: some View {
         HStack(spacing: 90) {
             VStack(alignment: .leading, spacing: 28) {
-                Text(cover ? "Custom " + artworkName : "Import from iPhone").font(.largeTitle.bold())
+                Text(cover ? "Custom " + artworkName : "Import from iPhone").font(TVType.heading)
                 if !cover {
                     Text("Use Backup → Export Backup → Yomi Backup on your phone and save the JSON to Files.")
                     Text("Merge BatCave and XOXO comics, categories and progress. Existing TV entries are kept. Your phone stays unchanged.")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(TVType.metadata).foregroundStyle(.secondary)
                 }
                 Text(result ?? receiver.message).foregroundStyle(.primary)
                 HStack {

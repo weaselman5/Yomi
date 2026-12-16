@@ -203,9 +203,9 @@ struct TVHome: View {
                             TVDiscover(source: source, feeds: feeds, collection: collection)
                         } else { TVListings(title: hub, source: source) }
                     } else if let external = comic.external {
-                        TVMetadataDetail(item: external, source: source, sourceID: selectedSource)
+                        TVMetadataDetail(item: external, source: source, sourceID: selectedSource, collection: collection, catalog: popular + latest)
                     } else {
-                        TVComicDetail(comic: comic, source: source, store: store, namespace: namespace,
+                        TVComicDetail(comic: comic, source: source, store: store, namespace: namespace, catalog: popular + latest,
                                       open: { issue in await open(comic, issue: issue) })
                     }
                 }
@@ -225,7 +225,13 @@ struct TVHome: View {
             if ProcessInfo.processInfo.arguments.contains("-homeCheck") {
                 latest = (1...16).map { TVComic(.init(id: $0, title: "Volume \($0)", thumbnailUrl: "test-cover-\($0)", url: nil), sourceID: selectedSource) }
                 let samples = latest.prefix(12).map { TVResume(comic: $0, issue: .init(id: 1, index: 0, name: "Issue 1", chapterNumber: 1, pageCount: 24, uploadDate: nil, scanlator: nil, read: false), progress: .init(page: ($0.remoteID * 3) % 24, mode: .full)) }
-                store.update(namespace) { $0.progress = samples; $0.books = latest }
+                store.update(namespace) { value in
+                    value.progress = samples
+                    value.books = latest
+                    value.profiles = Dictionary(uniqueKeysWithValues: latest.map {
+                        ($0.id, TVProfile(writer: "Sample author", artist: nil, publisher: "PanelPunk", genres: [$0.remoteID.isMultiple(of: 2) ? "Horror" : "Mystery"]))
+                    })
+                }
                 await checkHomeLayout(samples)
                 return
             }
@@ -267,7 +273,7 @@ struct TVHome: View {
         .sheet(isPresented: $sourcePicker) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text("Comic Source").font(.largeTitle.bold())
+                    Text("Comic Source").font(TVType.heading)
                     ForEach(sources) { item in
                         Button {
                             selectedSource = item.id
@@ -301,7 +307,15 @@ struct TVHome: View {
         func report(_ value: String) {
             try? value.write(to: result, atomically: true, encoding: .utf8)
         }
-        if args.contains("-wall") || args.contains("-edge") {
+        if args.contains("-filters") {
+            try? await Task.sleep(for: .milliseconds(500))
+            navigation.append(TVComic(hub: "Genres", cover: nil))
+            report("Filters")
+        } else if args.contains("-detail") {
+            try? await Task.sleep(for: .milliseconds(500))
+            navigation.append(latest[0])
+            report("Detail")
+        } else if args.contains("-wall") || args.contains("-edge") {
             layout = .cinematic
             try? await Task.sleep(for: .seconds(1))
             let wall = args.contains("-wall")
@@ -347,14 +361,15 @@ struct TVHome: View {
     private var topBar: some View {
         HStack(spacing: 20) {
             Button { route = .home } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     if let path = Bundle.main.path(forResource: "panelpunk-logo", ofType: "png"),
                        let logo = UIImage(contentsOfFile: path) {
-                        Image(uiImage: logo).resizable().scaledToFit().frame(width: 64, height: 64)
+                        Image(uiImage: logo).resizable().scaledToFit().frame(width: 46, height: 46)
                     }
                     (Text("PANEL").foregroundColor(.white) + Text("PUNK").foregroundColor(accent))
-                        .font(.system(size: 29, weight: .black, design: .rounded))
+                        .font(TVType.brand).tracking(0.4).lineLimit(1).minimumScaleFactor(0.7)
                 }
+                .frame(width: 255, height: 62, alignment: .leading)
             }.buttonStyle(TVCardStyle()).accessibilityLabel("PanelPunk Home")
             Spacer()
             if route == .home, needsVerification, local == .batcave {
@@ -367,7 +382,7 @@ struct TVHome: View {
                         layoutNotice = layout
                     } label: {
                         Image(systemName: layout.alternate.symbol)
-                            .font(.system(size: 26, weight: .semibold))
+                            .font(TVType.action)
                             .frame(width: 64, height: 54)
                             .background(Color.white.opacity(0.15), in: Capsule())
                     }
@@ -377,7 +392,7 @@ struct TVHome: View {
                 Button { route = item } label: {
                     Label(item == .discover ? "Search" : item.rawValue,
                           systemImage: item == .discover ? "magnifyingglass" : item == .library ? "books.vertical" : "gearshape")
-                        .font(.system(size: 26, weight: .semibold))
+                        .font(TVType.action)
                         .padding(.horizontal, 20).padding(.vertical, 12)
                         .background(route == item ? accent.opacity(0.65) : Color.white.opacity(0.12), in: Capsule())
                 }.buttonStyle(TVCardStyle())
@@ -385,7 +400,6 @@ struct TVHome: View {
         }.padding(.horizontal, 22).focusSection()
     }
 
-    @State private var shifted = Set<TVRow>()
     @State private var tones: [String: Color] = [:]
 
     private var ambient: some View {
@@ -478,7 +492,7 @@ struct TVHome: View {
         .overlay(alignment: .topTrailing) {
             if let layoutNotice {
                 Label(layoutNotice.rawValue, systemImage: layoutNotice.symbol)
-                    .font(.caption.bold()).padding(.horizontal, 24).padding(.vertical, 12)
+                    .font(TVType.eyebrow).padding(.horizontal, 24).padding(.vertical, 12)
                     .background(Color.black.opacity(0.90), in: Capsule())
                     .padding(.top, 142).padding(.trailing, 108)
                     .allowsHitTesting(false)
@@ -502,18 +516,25 @@ struct TVHome: View {
         let position = current ?? index % max(1, spotlight.count)
         let total = current == nil ? spotlight.count : rows.count
         let wall = row?.id == .discover || row?.id == .books
-        let posters = wall ? wallCovers(for: row?.id) : []
+        let posters = wall ? wallCovers(for: row?.id, hub: comic.hub) : []
         let saved = library.contains { $0.id == comic.id }
         let liked = favorites.contains { $0.id == comic.id }
-        return TVHero(title: comic.title, cover: comic.cover, source: source, comicID: comic.id,
+        let profile = collection.profiles?[comic.id]
+        let facts = [profile?.publisher, PanelPunkMetron.year(comic.title).map { String($0) }, profile?.credits].compactMap { $0 }.joined(separator: "   ·   ")
+        let hubFacts = comic.hub == "Release Calendar" ? "Upcoming releases" : (TVIndex.groups.contains(comic.hub ?? "") ? "\(collection.all.count) comics" : "")
+        return TVHero(title: comic.title, cover: comic.cover, source: source, synopsis: comic.introduction, comicID: comic.id,
                eyebrow: eyebrow + (resume.map { "   /   PAGE " + String($0.progress.page + 1) } ?? ""),
-               position: position, total: total, wall: posters) {
+               position: position, total: total, wall: posters, facts: comic.hub == nil ? facts : hubFacts, hub: comic.hub, profiles: collection.profiles) {
             if let resume {
                 Button { Task { await open(comic, issue: resume.issue) } } label: {
                     Label("Resume", systemImage: "play.fill")
-                }.focused($heroFocus, equals: .resume)
+                }.buttonStyle(TVActionStyle(primary: true)).focused($heroFocus, equals: .resume)
             }
-            NavigationLink(value: comic) { Label(comic.hub == nil ? "View Comic" : "Browse", systemImage: "book") }
+            NavigationLink(value: comic) {
+                if let hub = comic.hub { Label("Open " + hub, systemImage: "arrow.right") }
+                else if resume != nil { Image(systemName: "book").accessibilityLabel("View Comic") }
+                else { Label("View Comic", systemImage: "book") }
+            }.buttonStyle(TVActionStyle(primary: resume == nil))
                 .focused($heroFocus, equals: .details)
             if comic.hub == nil {
             Button { store.toggle(comic, in: namespace, \.saved) } label: {
@@ -579,10 +600,10 @@ struct TVHome: View {
     private var empty: some View {
         VStack(alignment: .leading, spacing: 22) {
             if let local {
-                Label(local.name, systemImage: "appletv").font(.headline).foregroundStyle(cream)
+                Label(local.name, systemImage: "appletv").font(TVType.title).foregroundStyle(cream)
             }
             if needsVerification && local == .batcave {
-                Text("BatCave denied access").font(.title2.bold())
+                Text("BatCave denied access").font(TVType.section)
                 Text("BatCave may need a browser check. Test whether verifying on your iPhone helps this TV.")
                     .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
@@ -606,7 +627,7 @@ struct TVHome: View {
     private var myLibrary: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("My Library").font(.largeTitle.bold())
+                Text("My Library").font(TVType.heading)
                 if let source {
                     TVLibraryMenu(collection: collection, source: source, releases: feeds.releases, upcoming: feeds.upcoming, open: open)
                     shelf(readingShelf, source: source)
@@ -634,9 +655,9 @@ struct TVHome: View {
                     ZStack(alignment: .bottomLeading) {
                         TVArtwork(path: item.comic.cover, source: source, fill: true, comicID: item.comic.id)
                         LinearGradient(colors: [.clear, .black.opacity(0.92)], startPoint: .center, endPoint: .bottom)
-                        Text("Page " + String(item.progress.page + 1)).font(.caption.bold()).padding(15)
+                        Text("Page " + String(item.progress.page + 1)).font(TVType.eyebrow).padding(15)
                     }.frame(width: 346, height: 200).clipShape(RoundedRectangle(cornerRadius: 15))
-                    Text(item.comic.title).font(.caption).lineLimit(1).frame(width: 346, alignment: .leading)
+                    Text(item.comic.title).font(TVType.metadata).lineLimit(1).frame(width: 346, alignment: .leading)
                 }
             } else {
                 TVRoundCard(comic: item.comic, source: source, resume: item)
@@ -656,10 +677,19 @@ struct TVHome: View {
         }
     }
 
-    private func wallCovers(for row: TVRow?) -> [TVComic] {
+    private func wallCovers(for row: TVRow?, hub: String? = nil) -> [TVComic] {
         let library = Array(collection.all.prefix(40))
         let catalog = Array(latest.prefix(24)) + popular.prefix(16)
-        let pool = row == .books ? library + catalog : catalog + library
+        let featured: [TVComic]
+        switch hub {
+        case "Release Calendar": featured = Array((feeds.upcoming + feeds.releases).prefix(28))
+        case "Essentials": featured = feeds.shelves[.essentials] ?? []
+        case "Eisner Awards": featured = PanelPunkEisners.comics.prefix(28).map { TVComic($0) }
+        case "From Page to Screen": featured = PanelPunkAdaptations.curated.prefix(28).map { TVComic($0) }
+        default: featured = []
+        }
+        let useLibrary = row == .books || TVIndex.groups.contains(hub ?? "")
+        let pool = featured + (useLibrary ? library + catalog : catalog + library)
         var seen = Set<String>()
         return Array(pool.filter { item in
             guard let path = item.cover else { return false }
@@ -679,11 +709,7 @@ struct TVHome: View {
         if !row.comics.isEmpty {
             let samples = row.id == .discover ? wallCovers(for: .discover) : []
             let inset: CGFloat = route == .home ? 76 : 0
-            ZStack(alignment: .leading) {
-                railTitle(row.id.rawValue)
-                    .padding(.leading, inset)
-                    .opacity(shifted.contains(row.id) ? 0 : 1)
-                    .allowsHitTesting(false)
+            Group {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         LazyHStack(alignment: .top, spacing: 28) {
@@ -707,11 +733,12 @@ struct TVHome: View {
                                 }
                             }
                         }
-                        .onGeometryChange(for: Bool.self) { geometry in
-                            geometry.frame(in: .scrollView(axis: .horizontal)).minX < inset + 58
-                        } action: { covered in
-                            if covered { shifted.insert(row.id) } else { shifted.remove(row.id) }
+                        .overlay(alignment: .leading) {
+                            railTitle(row.id.rawValue)
+                                .offset(x: -75, y: row.circular ? -14 : -18)
+                                .allowsHitTesting(false)
                         }
+                        .padding(.vertical, 10)
                     }
                     .scrollIndicators(.hidden)
                     .contentMargins(.leading, inset + 75, for: .scrollContent)
@@ -733,8 +760,8 @@ struct TVHome: View {
 
     private var appearance: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Appearance").font(.title2.bold())
-            Text("Home Layout").font(.headline).foregroundStyle(cream)
+            Text("Appearance").font(TVType.section)
+            Text("Home Layout").font(TVType.title).foregroundStyle(cream)
             HStack(spacing: 24) {
                 ForEach(TVHomeLayout.allCases, id: \.self) { choice in
                     Button { layout = choice } label: {
@@ -743,7 +770,7 @@ struct TVHome: View {
                             Spacer()
                             Image(systemName: layout == choice ? "checkmark.circle.fill" : "circle")
                         }
-                        .font(.headline)
+                        .font(TVType.title)
                         .frame(width: 365).padding(.horizontal, 26).padding(.vertical, 18)
                         .background(layout == choice ? accent.opacity(0.5) : Color.white.opacity(0.12),
                                     in: RoundedRectangle(cornerRadius: 12))
@@ -754,14 +781,14 @@ struct TVHome: View {
             }
             Text(layout == .cinematic ? "Keep the hero in view. Move up or down one row at a time." :
                  "Scroll the whole page with all rows stacked below the hero.")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(TVType.metadata).foregroundStyle(.secondary)
         }
     }
 
     private var settings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 25) {
-                Text("Settings").font(.largeTitle.bold())
+                Text("Settings").font(TVType.heading)
                 appearance
                 Toggle("Storyboard Resume Cards", isOn: $storyboard)
                 HStack {
@@ -770,12 +797,12 @@ struct TVHome: View {
                 }.buttonStyle(TVActionStyle())
                 Button("Import from iPhone") { importing = true }.buttonStyle(TVActionStyle())
                 Text("One-way library import. Keep your backup because Apple TV may reclaim cached data.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(TVType.metadata).foregroundStyle(.secondary)
                 if let failure = store.failure { Text(failure) }
                 if TVExtension.available {
                     Button("Test BatCave with iPhone") { showBatCheck = true }
                         .buttonStyle(TVCardStyle())
-                    Text("Read directly on Apple TV").font(.headline)
+                    Text("Read directly on Apple TV").font(TVType.title)
                     ForEach(TVExtension.allCases, id: \.rawValue) { item in
                         Button {
                             mode = item.rawValue
@@ -815,7 +842,7 @@ struct TVHome: View {
                     }
                 }
                 Text("While reading, press Play/Pause for Guided View or Full Page. Use Left and Right to move between panels. Press Select for controls.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(TVType.metadata).foregroundStyle(.secondary)
                 Picker("Default Reading Mode", selection: $readingMode) {
                     ForEach(TVReadingMode.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -1017,11 +1044,11 @@ struct TVPoster: View {
                         if let hub = comic.hub ?? (comic.cover == nil ? comic.title : nil) {
                             ZStack {
                                 LinearGradient(colors: [.black.opacity(0.25),.black.opacity(0.88)], startPoint: .top, endPoint: .bottom)
-                                Text(hub).multilineTextAlignment(.center).font(.headline.bold()).minimumScaleFactor(0.65).padding(10)
+                                Text(hub).multilineTextAlignment(.center).font(TVType.action).minimumScaleFactor(0.65).padding(10)
                             }
                         }
                     }.clipShape(RoundedRectangle(cornerRadius: 10))
-                Text(comic.title).font(.caption).lineLimit(1).frame(width: 188, alignment: .leading)
+                Text(comic.title).font(TVType.poster).lineLimit(1).frame(width: 188, alignment: .leading)
             }
         }
         .buttonStyle(TVCardStyle())
@@ -1029,13 +1056,14 @@ struct TVPoster: View {
 }
 
 struct TVActionStyle: ButtonStyle {
+    var primary = false
     @Environment(\.isFocused) private var focused
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
+            .font(TVType.action)
             .foregroundStyle(focused ? Color.black : Color.white)
             .padding(.horizontal, 26).padding(.vertical, 16)
-            .background(focused ? Color.white : Color(white: 0.20), in: Capsule())
+            .background(focused ? cream : (primary ? accent : Color(white: 0.20)), in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.96 : focused ? 1.06 : 1)
     }
 }
@@ -1050,6 +1078,10 @@ struct TVHero<Controls: View>: View {
     var position = 0
     var total = 0
     var wall: [TVComic] = []
+    var facts: String? = nil
+    var byline: String? = nil
+    var hub: String? = nil
+    var profiles: [String:TVProfile]? = nil
     @ViewBuilder let controls: () -> Controls
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drift = false
@@ -1064,16 +1096,16 @@ struct TVHero<Controls: View>: View {
                             TVArtwork(path: cover, source: source, fill: true, featured: true, comicID: comicID)
                                 .scaleEffect(drift ? 1.07 : 1)
                         } else {
-                            TVPosterWall(comics: wall, source: source)
+                            TVPosterWall(comics: wall, source: source, hub: hub, profiles: profiles)
                         }
                     }
-                        .frame(width: geometry.size.width * 0.76)
+                        .frame(width: geometry.size.width * (wall.isEmpty ? 0.76 : 1.09))
                         .clipped()
                         .mask(LinearGradient(colors: [.clear, .black.opacity(0.4), .black, .black],
                                              startPoint: .leading, endPoint: .trailing))
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     LinearGradient(colors: [.black, .black.opacity(0.74), .clear],
-                                   startPoint: .leading, endPoint: UnitPoint(x: 0.68, y: 0.5))
+                                   startPoint: .leading, endPoint: UnitPoint(x: wall.isEmpty ? 0.68 : 0.57, y: 0.5))
                     LinearGradient(colors: [.black.opacity(0.42), .clear, .clear, .black.opacity(0.54)],
                                    startPoint: .top, endPoint: .bottom)
                 }
@@ -1084,14 +1116,37 @@ struct TVHero<Controls: View>: View {
                 .padding(.top, eyebrow == nil ? 0 : -165)
                 .padding(.bottom, eyebrow == nil ? 0 : -315)
                 .allowsHitTesting(false)
-                VStack(alignment: .leading, spacing: 24) {
+                if eyebrow == nil, cover != nil {
+                    TVArtwork(path: cover, source: source, comicID: comicID)
+                        .frame(width: 236, height: 354)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.28), lineWidth: 2) }
+                        .shadow(color: .black.opacity(0.8), radius: 24, y: 12)
+                        .padding(.trailing, 42)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                VStack(alignment: .leading, spacing: 16) {
                     if let eyebrow {
-                        Text(eyebrow).font(.system(size: 23, weight: .bold)).tracking(3).foregroundStyle(cream)
+                        Text(eyebrow).font(TVType.eyebrow).tracking(2.4)
                     }
-                    TVLogoTitle(title: title, comicID: comicID)
-                        .frame(maxWidth: geometry.size.width * 0.56, alignment: .leading)
-                    if let synopsis {
-                        Text(synopsis).font(.callout).lineLimit(4)
+                    HStack(spacing: 23) {
+                        if eyebrow != nil {
+                            Image(systemName: hub == nil ? "book" : "safari")
+                                .font(.system(size: 52, weight: .semibold)).foregroundStyle(accent)
+                        }
+                        if let hub {
+                            let words = hub.uppercased().split(separator: " ")
+                            (Text(words.dropLast().joined(separator: " ") + (words.count > 1 ? " " : ""))
+                                + Text(String(words.last ?? "")).foregroundColor(words.count > 1 ? accent : .white))
+                                .font(TVType.hero).lineLimit(1).minimumScaleFactor(0.6)
+                        } else {
+                            TVLogoTitle(title: title, comicID: comicID)
+                        }
+                    }.frame(maxWidth: geometry.size.width * 0.55, alignment: .leading)
+                    if let facts, !facts.isEmpty { Text(facts).font(TVType.title).lineLimit(1).minimumScaleFactor(0.75) }
+                    if let byline { Text(byline).font(TVType.metadata).lineLimit(1) }
+                    if let synopsis, !synopsis.isEmpty {
+                        Text(synopsis).font(TVType.synopsis).lineLimit(eyebrow == nil ? 3 : 2)
                             .frame(maxWidth: geometry.size.width * 0.47, alignment: .leading)
                     }
                     HStack(spacing: 18, content: controls)
@@ -1109,7 +1164,7 @@ struct TVHero<Controls: View>: View {
                 .padding(.horizontal, 32)
             }
         }
-        .frame(height: eyebrow == nil ? 540 : 390)
+        .frame(height: eyebrow == nil ? 435 : 390)
         .onAppear {
             if !reduceMotion {
                 withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) { drift = true }
@@ -1123,6 +1178,32 @@ private struct TVComicDetail: View {
     let source: TVComicSource
     @ObservedObject var store: TVCollections
     let namespace: String
+    let catalog: [TVComic]
+    @State private var covers: [String:String] = [:]
+    @State private var ready = false
+    @State private var descending = false
+    @State private var expanded = false
+    private var cover: String? { info?.cover?.absoluteString ?? detail?.thumbnailUrl ?? comic.cover }
+    private var summary: String? {
+        let text = [detail?.description, info?.summary].compactMap { $0 }.max { $0.count < $1.count }
+        return text?.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+    }
+    private var subtitle: String {
+        let sourceName = TVExtension.allCases.first { $0.sourceID == comic.sourceID }?.name ?? "Suwayomi"
+        let year = info?.publicationLabel ?? PanelPunkMetron.year(comic.title).map { String($0) }
+        let count = issues.isEmpty ? nil : "\(issues.count) " + (issues.count == 1 ? "issue" : "issues")
+        return [info?.publisher, year, sourceName, count].compactMap { $0 }.joined(separator: "   ·   ")
+    }
+    private var ordered: [SuwayomiChapterItem] {
+        // The extension order is typically newest first. Keep one-shots and specials stable.
+        let numbers = issues.filter { $0.chapterNumber >= 0 }
+        let reversed = (numbers.first?.chapterNumber ?? 0) > (numbers.last?.chapterNumber ?? 0)
+        return reversed != descending ? Array(issues.reversed()) : issues
+    }
+    private var firstIssue: SuwayomiChapterItem? { descending ? ordered.last : ordered.first }
+    private var profile: TVProfile? { collection.profiles?[comic.id] }
+
     private var collection: TVCollection { store.entries[namespace] ?? TVCollection() }
     private var saved: Bool { collection.saved.contains { $0.id == comic.id } }
     private var favorite: Bool { collection.favorites.contains { $0.id == comic.id } }
@@ -1152,71 +1233,133 @@ private struct TVComicDetail: View {
 
     private var key: String { "tv.issues." + source.scope + "." + comic.id }
 
+    private func tile(_ issue: SuwayomiChapterItem) -> some View {
+        let read = marks.contains { $0.issue.id == issue.id && $0.progress.completed }
+        let mark = TVBookmark(comic: comic, issue: issue)
+        let pinned = collection.bookmarks?[mark.id] != nil
+        let number = PanelPunkArtwork.number(String(issue.issueLabel.dropFirst()))
+        return Button { Task { await open(issue) } } label: {
+            TVIssueTile(issue: issue, comic: comic, source: source, artwork: covers[number],
+                        ready: ready, read: read, pinned: pinned)
+        }
+        .buttonStyle(TVCardStyle())
+        .contextMenu {
+            Button(pinned ? "Remove Bookmark" : "Bookmark Issue") {
+                store.update(namespace) { value in
+                    if pinned { value.bookmarks?[mark.id] = nil }
+                    else { value.addBookmark(mark) }
+                }
+            }
+            Button(read ? "Mark Unread" : "Mark Read") {
+                store.update(namespace) {
+                    $0.progress.removeAll { $0.comic.id == comic.id && $0.issue.id == issue.id }
+                    if !read { $0.progress.insert(TVResume(comic: comic, issue: issue, progress: .init(mode: .full, completed: true)), at: 0) }
+                }
+            }
+        }
+    }
+
+    private var issueShelf: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 20) {
+                TVCaption(title: "Issues", symbol: "book")
+                Text("\(issues.count)").foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    descending.toggle()
+                } label: {
+                    Label(descending ? "Newest first" : "Oldest first", systemImage: descending ? "arrow.down" : "arrow.up")
+                        .font(TVType.metadata)
+                }.buttonStyle(TVCardStyle())
+            }
+            if !issues.isEmpty {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 17) {
+                        ForEach(ordered) { issue in tile(issue) }
+                    }.padding(12)
+                }.frame(height: 352).scrollIndicators(.hidden).focusSection()
+            }
+            if let error {
+                Text(error)
+                Button("Retry Issues") { retry += 1 }.buttonStyle(TVActionStyle())
+            } else if issues.isEmpty { ProgressView("Loading issues") }
+        }
+    }
+
+    private var detailHero: some View {
+        TVHero(title: comic.title, cover: cover, source: source, comicID: comic.id, facts: subtitle,
+               byline: profile?.credits ?? detail?.author) {
+            if let resume {
+                Button { Task { await open(resume.issue) } } label: {
+                    Label("Resume", systemImage: "book")
+                }.buttonStyle(TVActionStyle(primary: true))
+            } else if let first = firstIssue {
+                Button { Task { await open(first) } } label: {
+                    Label("Start", systemImage: "book")
+                }.buttonStyle(TVActionStyle(primary: true))
+            }
+            Button(action: toggleSave) { Image(systemName: saved ? "bookmark.fill" : "bookmark") }
+                .accessibilityLabel(saved ? "Remove from Watchlist" : "Watchlist")
+            Button(action: toggleFavorite) { Image(systemName: favorite ? "heart.fill" : "heart") }
+                .accessibilityLabel(favorite ? "Remove from Favorites" : "Favorite")
+            NavigationLink {
+                TVBookSettings(comic: comic, namespace: namespace, store: store)
+            } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Manage Library & Artwork")
+        }
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 25) {
-                TVHero(title: comic.title, cover: info?.cover?.absoluteString ?? detail?.thumbnailUrl ?? comic.cover,
-                       source: source, synopsis: info?.summary ?? detail?.description, comicID: comic.id) {
-                    if let resume {
-                        Button("Resume") { Task { await open(resume.issue) } }
-                    } else if let first = issues.first {
-                        Button("Read") { Task { await open(first) } }
+            VStack(alignment: .leading, spacing: 24) {
+                detailHero
+                VStack(alignment: .leading, spacing: 20) {
+                    if let summary, !summary.isEmpty {
+                        TVCaption(title: "Synopsis", symbol: "text.bubble")
+                        Button { expanded.toggle() } label: {
+                            Text(summary).font(.system(size: 28)).multilineTextAlignment(.leading)
+                                .lineLimit(expanded ? nil : 3).frame(maxWidth: .infinity, alignment: .leading)
+                        }.buttonStyle(TVCardStyle()).accessibilityHint("Select to expand or collapse")
                     }
-                    Button(saved ? "In Watchlist" : "Watchlist", action: toggleSave)
-                    Button(favorite ? "Favorited" : "Favorite", action: toggleFavorite)
-                }
-                VStack(alignment: .leading, spacing: 18) {
-                    NavigationLink("Manage Library & Artwork") {
-                        TVBookSettings(comic: comic, namespace: namespace, store: store)
-                    }.buttonStyle(TVActionStyle())
+                    if let tags = profile?.genres, !tags.isEmpty {
+                        Text(tags.prefix(6).joined(separator: "   ·   ")).font(TVType.metadata).foregroundStyle(cream).lineLimit(1)
+                    }
+                    issueShelf
+                    TVRelated(title: comic.title, profile: profile, info: info, collection: collection, catalog: catalog, source: source)
                     if let info { TVCredits(info: info) }
-                    if let author = detail?.author { Text(author).foregroundStyle(.secondary) }
-                    if let genre = detail?.genre, !genre.isEmpty {
-                        Text(genre.joined(separator: " · ")).foregroundStyle(.secondary)
-                    }
-                    Text("Issues").font(.title2.bold())
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 325), alignment: .leading)], alignment: .leading, spacing: 20) {
-                        ForEach(issues) { issue in
-                            let read = marks.contains { $0.issue.id == issue.id && $0.progress.completed }
-                            let mark = TVBookmark(comic: comic, issue: issue)
-                            let pinned = collection.bookmarks?[mark.id] != nil
-                            Button((pinned ? "★ " : "") + (read ? "✓ " : "") + issue.name) { Task { await open(issue) } }
-                                .contextMenu {
-                                    Button(pinned ? "Remove Bookmark" : "Bookmark Issue") {
-                                        store.update(namespace) { value in
-                                            if pinned { value.bookmarks?[mark.id] = nil }
-                                            else { value.addBookmark(mark) }
-                                        }
-                                    }
-                                    Button(read ? "Mark Unread" : "Mark Read") {
-                                        store.update(namespace) {
-                                            $0.progress.removeAll { $0.comic.id == comic.id && $0.issue.id == issue.id }
-                                            if !read { $0.progress.insert(TVResume(comic: comic, issue: issue, progress: .init(mode: .full, completed: true)), at: 0) }
-                                        }
-                                    }
-                                }
-                                .buttonStyle(TVActionStyle()).lineLimit(1).minimumScaleFactor(0.7)
-                        }
-                    }
-                    if let error {
-                        Text(error)
-                        Button("Retry Issues") { retry += 1 }
-                    } else if issues.isEmpty {
-                        ProgressView("Loading issues")
-                    }
-                }.padding(.horizontal, 55)
-            }.padding(.bottom, 55)
+                }.padding(.horizontal, 34)
+            }.padding(.bottom, 64)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(TVDetailBackground(cover: cover, source: source, id: comic.id))
         .task {
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-homeCheck") { return }
+            #endif
             detail = try? await source.detail(comic.remoteID, path: comic.path)
             updateProfile()
         }
         .task {
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-homeCheck") { return }
+            #endif
             info = await TVFeeds.enrich(comic.title)
             updateProfile()
+            covers = await PanelPunkDiscovery.issueImages(info)
+            ready = true
         }
         .task(id: retry) {
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-homeCheck") {
+                detail = SuwayomiMangaDetail(id: 1, title: comic.title, thumbnailUrl: comic.cover, author: "Sample author",
+                    description: "A limited series in twelve issues.", genre: ["Mystery", "Adventure"], status: nil)
+                issues = (1...12).map { n in
+                    SuwayomiChapterItem(id: n, index: n, name: "Issue #\(n)", chapterNumber: Float(n), pageCount: 24, uploadDate: nil, scanlator: nil, read: false)
+                }
+                covers = Dictionary(uniqueKeysWithValues: (1...12).map { (String($0) + ".0", "test-cover-\($0)") })
+                ready = true
+                updateProfile()
+                return
+            }
+            #endif
             if let data = try? Data(contentsOf: TVFiles.file(key)),
                let cached = try? JSONDecoder().decode([SuwayomiChapterItem].self, from: data) { issues = cached }
             error = nil
@@ -1263,7 +1406,7 @@ private struct TVCatalog: View {
                 else if comics.isEmpty, !loading { Text("No comics found").padding() }
             }
             VStack(alignment: .leading, spacing: 25) {
-                Text(title).font(.title2.bold())
+                Text(title).font(TVType.section)
                 NavigationLink("Discover Comics") { TVDiscover(source: source, feeds: feeds, collection: collection) }.buttonStyle(TVActionStyle())
                 TextField("Comic title", text: $input).onSubmit { search(input) }
                 Button("Search") { search(input) }

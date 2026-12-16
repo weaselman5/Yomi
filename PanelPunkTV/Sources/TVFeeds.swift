@@ -23,8 +23,8 @@ struct TVRowsEditor: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text("Home Rows").font(.largeTitle.bold())
-                Text("Move or hide rows in either layout. Empty rows appear when content is available.").font(.callout)
+                Text("Home Rows").font(TVType.heading)
+                Text("Move or hide rows in either layout. Empty rows appear when content is available.").font(TVType.metadata)
                 ForEach(order.rows, id: \.self) { row in
                     HStack(spacing: 24) {
                         Button {
@@ -137,7 +137,7 @@ struct TVLogoTitle: View {
                 Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 640, maxHeight: 125, alignment: .leading)
                     .accessibilityLabel(title)
             } else {
-                Text(title).font(.system(size: 62, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.65)
+                Text(title).font(TVType.hero).lineLimit(2).minimumScaleFactor(0.65)
             }
         }
         .task(id: title + String(enabled) + String(revision)) {
@@ -165,11 +165,11 @@ struct TVProviderSettings: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                Text("Metadata Providers").font(.largeTitle.bold())
-                Text("Release discovery").font(.headline)
+                Text("Metadata Providers").font(TVType.heading)
+                Text("Release discovery").font(TVType.title)
                 Toggle("Pullbox · New and upcoming releases", isOn: $releases)
                     .onChange(of: releases) { _,_ in generation += 1 }
-                Text("Discovery and metadata").font(.headline)
+                Text("Discovery and metadata").font(TVType.title)
                 ForEach(["verse","gcd","metron","cv"], id: \.self) { key in
                     NavigationLink { TVCredential(key: key) } label: {
                         Label(TVCredential.names[key] ?? key, systemImage: PanelPunkProviderSecrets.read(key).isEmpty ? "key" : "checkmark.circle.fill")
@@ -179,9 +179,9 @@ struct TVProviderSettings: View {
                 Toggle("Prefer VerseDB for supported directories", isOn: $preferVerse)
                 Toggle("VerseDB · Only age-rated, non-explicit issues", isOn: $safe)
                     .onChange(of: safe) { _,_ in generation += 1 }
-                Text("Offline Grand Comics Database").font(.headline)
+                Text("Offline Grand Comics Database").font(TVType.title)
                 Text("A verified local index for series, issues and related titles. Apple TV may reclaim cached data.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(TVType.metadata).foregroundStyle(.secondary)
                 Button(PanelPunkGCD.installed ? "Update Offline Database" : "Install Offline Database") {
                     busy = true
                     message = "Downloading and verifying…"
@@ -191,11 +191,11 @@ struct TVProviderSettings: View {
                         busy = false
                     }
                 }.disabled(busy)
-                if !message.isEmpty { Text(message).font(.callout) }
-                Text("API Diagnostics").font(.title2.bold())
+                if !message.isEmpty { Text(message).font(TVType.metadata) }
+                Text("API Diagnostics").font(TVType.section)
                 Button("Refresh Discovery") { generation += 1 }
                 ForEach(feeds.diagnostics.keys.sorted(), id: \.self) { name in
-                    Text(name + " · " + (feeds.diagnostics[name] ?? "")).font(.callout)
+                    Text(name + " · " + (feeds.diagnostics[name] ?? "")).font(TVType.metadata)
                 }
                 Button("Test Logo Comics") {
                     Task {
@@ -217,7 +217,7 @@ struct TVCredential: View {
     @State private var saved = false
     var body: some View {
         VStack(alignment: .leading, spacing: 30) {
-            Text(Self.names[key] ?? key).font(.largeTitle.bold())
+            Text(Self.names[key] ?? key).font(TVType.heading)
             Text(key == "gcd" ? "Optional token for online issue details. Offline searches need no key." : "Saved in the Keychain on this Apple TV only.")
             SecureField(key == "cv" ? "API key" : "API token", text: $input)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()

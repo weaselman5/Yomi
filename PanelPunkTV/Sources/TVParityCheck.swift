@@ -40,6 +40,15 @@ struct TVParityCheck: View {
         let roundTrip = try JSONDecoder().decode([String: TVCollection].self, from: stored)
         guard b.1 == 0, roundTrip[key]?.progress.first?.progress.page == 10,
               roundTrip[key]?.bookmarks?.count == 1, roundTrip[key]?.favorites.count == 1, roundTrip[key]?.all.count == 1 else { throw Check.merge }
+        var sample = first
+        sample.importedFraction = 0.42
+        let next = TVComic(.init(id: 111, title: "Other title", thumbnailUrl: nil, url: nil), sourceID: first.comic.sourceID)
+        let profile = TVProfile(writer: "Example", artist: nil, publisher: nil, genres: ["Mystery"])
+        var collection = TVCollection()
+        collection.profiles = [next.id:profile]
+        let books = TVRelated.ranked(title: first.comic.title, profile: profile, collection: collection, pool: [first.comic,next])
+        guard abs(sample.fraction - 0.42) < 0.001, sample.issue.issueLabel == "#1",
+              books.first?.id == next.id, TVRelated.distinct(first.comic.title, [first.comic,next,next]).count == 1 else { throw Check.artwork }
         guard Bundle.main.url(forResource: "transfer", withExtension: "txt") != nil,
               TVReceiver.makeQR("http://192.168.1.2:52000/library#" + String(repeating: "a", count: 64)) != nil else { throw Check.resources }
         var test = TVRowOrder()
@@ -55,6 +64,6 @@ struct TVParityCheck: View {
         let verse = try JSONDecoder().decode(PanelPunkVerse.Issue.self, from: Data(#"{"id":111,"series":{"id":12,"name":"Sample"},"issue_number":"1"}"#.utf8))
         guard verse.comic.title == "Sample" else { throw Check.verse }
     }
-    enum Check: Error { case mapping, merge, resources, rows, catalog, verse }
+    enum Check: Error { case mapping, merge, resources, rows, catalog, verse, artwork }
 }
 #endif

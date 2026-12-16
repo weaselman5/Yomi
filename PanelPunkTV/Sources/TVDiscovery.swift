@@ -784,7 +784,7 @@ extension PanelPunkDiscovery {
         })
     }
 
-    private static func creatorComics(_ creator: Entity, page: Int = 1, fresh: Bool = false) async throws -> Page<Issue> {
+    static func creatorComics(_ creator: Entity, page: Int = 1, fresh: Bool = false) async throws -> Page<Issue> {
         try await metron("issue", [
             .init(name: "creator_id", value: String(creator.id)),
             .init(name: "page", value: String(page))

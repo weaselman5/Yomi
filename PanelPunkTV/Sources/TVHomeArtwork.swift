@@ -66,7 +66,7 @@ struct TVRoundCard: View {
             .frame(width: 204, height: 204).clipShape(Circle())
             .overlay { if focused { Circle().strokeBorder(paper, lineWidth: 4).padding(-7) } }
             .shadow(color: focused ? punkRed.opacity(0.7) : .black.opacity(0.42), radius: focused ? 13 : 6)
-            Text(comic.title).font(.system(size: 24, weight: .semibold))
+            Text(comic.title).font(TVType.caption)
                 .lineLimit(1).minimumScaleFactor(0.82).frame(width: 215, height: 32)
                 .foregroundStyle(focused ? paper : .white).shadow(color: .black, radius: 4)
         }
@@ -78,7 +78,8 @@ struct TVRoundCard: View {
         let tint = colors[comic.remoteID % colors.count]
         return ZStack {
             LinearGradient(colors: [tint, tint.opacity(0.45), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
-            if covers.isEmpty {
+            if comic.hub == "Key Issues" { Image(systemName: "key").font(.system(size: 74)) }
+            else if covers.isEmpty {
                 Image(systemName: "books.vertical.fill").font(.largeTitle)
             } else {
                 ForEach(Array(covers.prefix(3).enumerated()), id: \.offset) { i, cover in
@@ -100,6 +101,8 @@ struct TVRoundCard: View {
 struct TVPosterWall: View {
     let comics: [TVComic]
     let source: TVComicSource
+    let hub: String?
+    let profiles: [String:TVProfile]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
 
@@ -109,7 +112,7 @@ struct TVPosterWall: View {
             if !comics.isEmpty {
                 HStack(spacing: 14) {
                     ForEach(0..<7, id: \.self) { column in
-                        TVWallColumn(comics: comics, source: source, column: column, width: width,
+                        TVWallColumn(comics: comics, source: source, hub: hub, profiles: profiles, column: column, width: width,
                                      animated: !reduceMotion && phase == .active)
                     }
                 }
@@ -123,24 +126,45 @@ struct TVPosterWall: View {
 private struct TVWallColumn: View {
     let comics: [TVComic]
     let source: TVComicSource
+    let hub: String?
+    let profiles: [String:TVProfile]?
     let column: Int
     let width: CGFloat
     let animated: Bool
     @State private var moving = false
+
+    private func caption(_ comic: TVComic) -> String? {
+        let profile = profiles?[comic.id]
+        switch hub {
+        case "Genres": return profile?.genres.first
+        case "Decades": return PanelPunkMetron.year(comic.title).map { "\($0 / 10 * 10)s" }
+        case "Publishers": return profile?.publisher
+        case "Writers": return profile?.writer
+        case "Artists": return profile?.artist
+        default: return nil
+        }
+    }
 
     var body: some View {
         let pitch = width * 1.5 + 14
         let up = column.isMultiple(of: 2)
         let step = comics.count >= 21 ? 7 : max(1, (comics.count - 1) / 2)
         VStack(spacing: 14) {
-            ForEach(0..<8, id: \.self) { row in
+            ForEach(0..<9, id: \.self) { row in
                 let comic = comics[(column + (row % 4) * step) % comics.count]
                 TVArtwork(path: comic.cover, source: source, fill: true, featured: column == 4 && row == 3, comicID: comic.id)
                     .frame(width: width, height: width * 1.5)
+                    .overlay(alignment: .bottom) {
+                        if let name = caption(comic) {
+                            Text(name.uppercased()).font(.system(size: 37, weight: .black))
+                                .minimumScaleFactor(0.6).lineLimit(2).padding(14)
+                                .frame(maxWidth: .infinity).background(.black.opacity(0.86))
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
         }
-        .offset(y: (up ? 1 : -1) * pitch * ((moving ? -2 : 2) + (up ? 0.2 : 0.3)))
+        .offset(y: (up ? 1 : -1) * pitch * ((moving ? -2 : 2) + (up ? 0.24 : 0.26)))
         .task(id: animated) {
             moving = false
             guard animated else { return }

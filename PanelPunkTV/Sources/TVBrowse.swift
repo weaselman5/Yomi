@@ -17,15 +17,15 @@ struct TVCredits: View {
             Text(([info.provider,info.publisher,info.publicationLabel,info.date,
                    info.averageRating.map { String(format: "★ %.1f", $0) },
                    info.issueCount.map { "\($0) issues" }]).compactMap { $0 }.joined(separator: "   ·   "))
-                .font(.callout.bold()).foregroundStyle(Color(red: 1, green: 0.86, blue: 0.58))
-            if !info.credits.isEmpty { Text(info.credits.prefix(10).joined(separator: "  ·  ")).font(.callout) }
+                .font(TVType.caption).foregroundStyle(Color(red: 1, green: 0.86, blue: 0.58))
+            if !info.credits.isEmpty { Text(info.credits.prefix(10).joined(separator: "  ·  ")).font(TVType.metadata) }
             if !info.genres.isEmpty { Text(info.genres.joined(separator: "  ·  ")) }
             ForEach(info.screenAdaptations ?? [], id: \.self) { title in
                 if let url = title.streamPunkURL { Link(title.caption + " · StreamPunk", destination: url) }
                 else { Text(title.caption) }
             }
             ForEach(info.eisnerAwards ?? [], id: \.self) { award in Text(award.caption) }
-            if info.id.hasPrefix("gcd:") { Text("Grand Comics Database · comics.org").font(.caption) }
+            if info.id.hasPrefix("gcd:") { Text("Grand Comics Database · comics.org").font(TVType.metadata) }
         }
     }
 }
@@ -34,6 +34,8 @@ struct TVMetadataDetail: View {
     let item: PanelPunkExternalComic
     let source: TVComicSource
     let sourceID: String
+    let collection: TVCollection
+    let catalog: [TVComic]
     @State private var details: PanelPunkExternalComic?
     @State private var matches: [TVComic] = []
     @State private var related: [TVComic] = []
@@ -58,19 +60,21 @@ struct TVMetadataDetail: View {
                     }
                 }
                 TVCredits(info: info)
-                if !providerError.isEmpty { Text(providerError).font(.callout) }
+                if !providerError.isEmpty { Text(providerError).font(TVType.metadata) }
                 if !item.id.hasPrefix("arc:") {
-                    Text("Reading source matches").font(.title2.bold())
+                    Text("Reading source matches").font(TVType.section)
                     TextField("Search for series", text: $search).onSubmit { request += 1 }
                     if !status.isEmpty { Text(status) }
                     TVGrid(items: matches, source: source)
                 }
                 if !related.isEmpty {
-                    Text("Issues and related series").font(.title2.bold())
+                    Text("Issues and related series").font(TVType.section)
                     TVGrid(items: related, source: source)
                 }
+                TVRelated(title: info.searchTitle, profile: TVProfile(writer: nil, artist: nil, publisher: info.publisher, genres: info.genres),
+                          info: info, collection: collection, catalog: catalog, source: source)
             }.padding(58)
-        }.background(Color.black.ignoresSafeArea())
+        }.background(TVDetailBackground(cover: (upgraded ?? info.cover)?.absoluteString, source: source))
         .task(id: request) {
             guard !item.id.hasPrefix("arc:") else { return }
             if request == 0 { search = item.searchTitle }
@@ -116,21 +120,21 @@ struct TVDiscover: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("Discover").font(.largeTitle.bold())
-                Text("Collections").font(.title2.bold())
+                Text("Discover").font(TVType.heading)
+                Text("Collections").font(TVType.section)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 405))], spacing: 22) {
                     ForEach(["Release Calendar","Essentials","Key Issues","Historical Comics","From Page to Screen","Eisner Awards","VerseDB Issues"], id: \.self) { title in
                         NavigationLink(title) { TVListings(title: title, source: source) }
                     }
                 }
-                Text("In your library").font(.title2.bold())
+                Text("In your library").font(TVType.section)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 405))], spacing: 22) {
                     ForEach(TVIndex.groups, id: \.self) { group in
                         NavigationLink(group) { TVIndex(title: group, collection: collection, source: source) }
                     }
                 }
                 let verse = preferVerse && PanelPunkVerse.enabled
-                Text("Creators and worlds").font(.title2.bold())
+                Text("Creators and worlds").font(TVType.section)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 410))], spacing: 22) {
                     ForEach(PanelPunkDiscovery.Directory.allCases) { dir in
                         if verse, let path = Self.paths[dir] {
@@ -146,7 +150,7 @@ struct TVDiscover: View {
                         }
                     }
                 }
-                Text("Metadata Providers").font(.title2.bold())
+                Text("Metadata Providers").font(TVType.section)
                 NavigationLink("Connections and Diagnostics") { TVProviderSettings(feeds: feeds) }
             }.padding(60).buttonStyle(TVActionStyle())
         }.background(Color.black.ignoresSafeArea())
@@ -166,7 +170,7 @@ struct TVDirectory: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text(title).font(.largeTitle.bold())
+                Text(title).font(TVType.heading)
                 TextField("Search names", text: $search).onSubmit { page = 1; reload += 1 }
                 HStack {
                     Button("Search") { page = 1; reload += 1 }
@@ -183,7 +187,7 @@ struct TVDirectory: View {
                             VStack {
                                 TVArtwork(path: entry.image, source: source, fill: true)
                                     .frame(width: 248,height: 185).clipShape(RoundedRectangle(cornerRadius: 16))
-                                Text(entry.name).font(.callout).lineLimit(2).frame(width: 265)
+                                Text(entry.name).font(TVType.metadata).lineLimit(2).frame(width: 265)
                             }
                         }.buttonStyle(TVCardStyle())
                     }
@@ -224,7 +228,7 @@ struct TVListings: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text(title).font(.largeTitle.bold())
+                Text(title).font(TVType.heading)
                 if !fixed, entity == nil {
                     TextField("Search comics", text: $query).onSubmit { page = 1; attempt += 1 }
                 }
@@ -233,11 +237,11 @@ struct TVListings: View {
                     if page > 1 { Button("Previous") { page -= 1 } }
                     if !fixed && !items.isEmpty { Button("Next Page") { page += 1 } }
                 }.buttonStyle(TVActionStyle())
-                if !message.isEmpty { Text(message).font(.callout) }
+                if !message.isEmpty { Text(message).font(TVType.metadata) }
                 if title == "Release Calendar", entity == nil {
                     let dates = Dictionary(grouping: items) { $0.external?.date ?? "Unknown" }
                     ForEach(dates.keys.sorted(), id: \.self) { date in
-                        Text(date).font(.title2.bold())
+                        Text(date).font(TVType.section)
                         TVGrid(items: dates[date] ?? [], source: source)
                     }
                 } else { TVGrid(items: items, source: source) }
@@ -304,25 +308,57 @@ struct TVIndex: View {
         }
         return result
     }
+    @State private var selected: String?
+    @State private var query = ""
+    @State private var newest = false
+
     var body: some View {
         let groups = groupsByTitle
-        ScrollView {
+        let names = groups.keys.sorted().filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
+        let filtered = selected.flatMap { groups[$0] } ?? collection.all
+        let items = newest ? filtered.sorted { (PanelPunkMetron.year($0.title) ?? 0) > (PanelPunkMetron.year($1.title) ?? 0) } : filtered
+        HStack(alignment: .top, spacing: 52) {
             VStack(alignment: .leading, spacing: 24) {
-                Text(title).font(.largeTitle.bold())
-                if groups.isEmpty { Text("No matches in your library yet. Import a backup or open comics with metadata enabled.") }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 460))], spacing: 24) {
-                    ForEach(groups.keys.sorted(), id: \.self) { name in
-                        NavigationLink {
-                            ScrollView {
-                                Text(name).font(.title2.bold())
-                                TVGrid(items: groups[name] ?? [], source: source)
-                            }.padding(60).background(Color.black.ignoresSafeArea())
-                        } label: {
-                            Text(name).font(.callout.bold()).lineLimit(2).frame(width: 355,height: 85)
-                        }.buttonStyle(TVActionStyle())
+                HStack(spacing: 20) {
+                    TVCaption(title: title, symbol: "books.vertical")
+                    Text(selected ?? "All").font(TVType.title).lineLimit(1)
+                    Spacer()
+                    Text("\(items.count) comics").font(TVType.metadata)
+                }
+                ScrollView {
+                    TVGrid(items: items, source: source)
+                }.id((selected ?? "") + String(newest)).focusSection()
+            }
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Filters").font(TVType.section)
+                TextField("Search " + title.lowercased(), text: $query)
+                Button { newest.toggle() } label: {
+                    Label(newest ? "Newest first" : "Library order", systemImage: "arrow.up.arrow.down")
+                }.buttonStyle(TVCardStyle())
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        filter(nil)
+                        ForEach(names, id: \.self) { name in filter(name) }
+                        if groups.isEmpty {
+                            Text("Import a library or open a comic to load its metadata.").font(TVType.metadata)
+                        } else if names.isEmpty { Text("No matches").font(TVType.metadata) }
                     }
                 }
-            }.padding(60)
-        }.background(Color.black.ignoresSafeArea())
+            }
+            .frame(width: 434).padding(32).background(.black.opacity(0.44), in: RoundedRectangle(cornerRadius: 30))
+            .focusSection()
+        }.padding(34)
+        .background(TVDetailBackground(cover: items.first?.cover, source: source))
+    }
+
+    private func filter(_ value: String?) -> some View {
+        Button { selected = value } label: {
+            HStack {
+                Text(value ?? "All").font(TVType.poster).lineLimit(1)
+                Spacer()
+                if value == selected { Image(systemName: "checkmark") }
+            }.padding(.horizontal, 24).padding(.vertical, 12)
+                .background(value == selected ? Color.red : Color.white.opacity(0.12), in: Capsule())
+        }.buttonStyle(TVCardStyle())
     }
 }

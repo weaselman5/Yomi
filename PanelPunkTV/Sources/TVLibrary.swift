@@ -170,6 +170,10 @@ struct TVBackup: Decodable {
                     let entry = TVResume(comic: comic, issue: issue, progress: mark, importedFraction: state.progress)
                     // A series timestamp is not proof of a newer per-issue bookmark.
                     if progress[entry.id] == nil { progress[entry.id] = entry; positions += 1 }
+                    else if let existing = progress[entry.id], existing.issue.pageCount == nil,
+                            existing.importedFraction == nil, existing.progress.page == mark.page {
+                        progress[entry.id]?.importedFraction = state.progress
+                    }
                 }
             }
             collection.progress = progress.values.sorted { $0.progress.updated > $1.progress.updated }
@@ -211,12 +215,12 @@ struct TVLibraryMenu: View {
             NavigationLink {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        Text(title).font(.largeTitle.bold())
+                        Text(title).font(TVType.heading)
                         TVGrid(items: items, source: source)
                     }.padding(60)
                 }.background(Color.black.ignoresSafeArea())
             } label: {
-                Text("\(title)  ·  \(items.count)").font(.callout.bold()).lineLimit(1).minimumScaleFactor(0.65)
+                Text("\(title)  ·  \(items.count)").font(TVType.caption).lineLimit(1).minimumScaleFactor(0.65)
                     .padding(20).frame(width: 355).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
             }.buttonStyle(TVCardStyle())
         }
@@ -228,7 +232,7 @@ struct TVLibraryMenu: View {
                 NavigationLink("Bookmarked Issues · \(bookmarks.count)") {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 22) {
-                            Text("Bookmarked Issues").font(.largeTitle.bold())
+                            Text("Bookmarked Issues").font(TVType.heading)
                             ForEach(bookmarks.values.sorted { $0.comic.title == $1.comic.title
                                 ? $0.issue.name.localizedStandardCompare($1.issue.name) == .orderedAscending
                                 : $0.comic.title < $1.comic.title }) { bookmark in
@@ -255,7 +259,7 @@ struct TVLibraryMenu: View {
             }
         }
         if let pick { NavigationLink(value: pick) { Label(pick.title, systemImage: "dice") }.buttonStyle(TVActionStyle()) }
-        if collection.all.isEmpty { Text("Add a comic on its detail screen or import a backup from Settings.").font(.callout) }
+        if collection.all.isEmpty { Text("Add a comic on its detail screen or import a backup from Settings.").font(TVType.metadata) }
     }
     private var forEachCategory: some View {
         ForEach(collection.categories.keys.sorted(), id: \.self) { name in
@@ -288,7 +292,7 @@ struct TVBookSettings: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Text(comic.title).font(.largeTitle.bold())
+                Text(comic.title).font(TVType.heading)
                 let added = collection.books.contains { $0.id == comic.id }
                 Button(added ? "Remove from Library" : "Add to Library") {
                     store.toggle(comic, in: namespace, \.books)
@@ -303,7 +307,7 @@ struct TVBookSettings: View {
                         }
                     }
                 }
-                Text("Categories").font(.title2.bold())
+                Text("Categories").font(TVType.section)
                 TextField("Category name", text: $category)
                 Button("Add Category") {
                     let name = category.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -316,7 +320,7 @@ struct TVBookSettings: View {
                         Label(name, systemImage: collection.categories[name]?.contains(comic.id) == true ? "checkmark.circle.fill" : "circle")
                     }
                 }
-                Text("Artwork").font(.title2.bold())
+                Text("Artwork").font(TVType.section)
                 ForEach([Artwork.cover, .logo]) { kind in
                     HStack {
                         Button("Import " + kind.rawValue.capitalized) { target = kind }
