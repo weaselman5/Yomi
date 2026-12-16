@@ -20,6 +20,28 @@ struct TVCollection: Codable {
     var categories: [String: Set<String>] = [:]
     var status: [String: String] = [:]
     var books: [TVComic] = []
+    // Missing on existing TVs and in older backups. A transfer is not a new addition.
+    var libraryDates: TVLibraryDates?
+
+    var recentlyAdded: [TVComic] { libraryDates?.ordered(books) ?? [] }
+
+    mutating func addBook(_ comic: TVComic) {
+        guard !books.contains(where: { $0.id == comic.id }) else { return }
+        books.append(comic)
+        recordAddition(comic.id, at: Date().timeIntervalSince1970)
+    }
+
+    mutating func recordAddition(_ id: String, at seconds: Double) {
+        if libraryDates == nil { libraryDates = TVLibraryDates() }
+        libraryDates?.record(id, at: seconds)
+    }
+
+    mutating func toggleBook(_ comic: TVComic) {
+        if let index = books.firstIndex(where: { $0.id == comic.id }) {
+            books.remove(at: index)
+            libraryDates?.remove(comic.id)
+        } else { addBook(comic) }
+    }
 
     var all: [TVComic] {
         var seen = Set<String>()
@@ -89,6 +111,7 @@ struct TVBackup: Decodable {
     struct Book: Decodable {
         let id, sourceId, path, title: String
         let inLibrary: Bool
+        let libraryAddedAt: Double?
         let coverURL, lastReadAt, readingStatus: String?
         let author, artist: String?
         let genres: [String]?
@@ -143,7 +166,10 @@ struct TVBackup: Decodable {
                 let comic = TVComic(.init(id: TVExtension.key(book.path), title: book.title,
                                           thumbnailUrl: book.coverURL, url: book.path), sourceID: source.sourceID)
                 titles += 1
-                if book.inLibrary && known.insert(comic.id).inserted { collection.books.append(comic) }
+                if book.inLibrary {
+                    if known.insert(comic.id).inserted { collection.books.append(comic) }
+                    if let added = book.libraryAddedAt { collection.recordAddition(comic.id, at: added) }
+                }
                 if collection.profiles == nil { collection.profiles = [:] }
                 let existing = collection.profiles?[comic.id]
                 collection.profiles?[comic.id] = TVProfile(writer: existing?.writer ?? book.author,
@@ -320,7 +346,7 @@ struct TVBookSettings: View {
             if value.categories[name]?.contains(comic.id) == true { value.categories[name]?.remove(comic.id) }
             else {
                 value.categories[name,default: []].insert(comic.id)
-                if !value.books.contains(where: { $0.id == comic.id }) { value.books.append(comic) }
+                value.addBook(comic)
             }
         }
     }
@@ -330,14 +356,14 @@ struct TVBookSettings: View {
                 Text(comic.title).font(TVType.heading)
                 let added = collection.books.contains { $0.id == comic.id }
                 Button(added ? "Remove from Library" : "Add to Library") {
-                    store.toggle(comic, in: namespace, \.books)
+                    store.update(namespace) { $0.toggleBook(comic) }
                 }
                 Menu("Reading Status · " + (Self.labels[collection.status[comic.id] ?? "none"] ?? "Not set")) {
                     ForEach(["reading","planToRead","completed","onHold","dropped","none"], id: \.self) { choice in
                         Button(Self.labels[choice] ?? choice) {
                             store.update(namespace) { value in
                                 value.status[comic.id] = choice
-                                if !value.books.contains(where: { $0.id == comic.id }) { value.books.append(comic) }
+                                value.addBook(comic)
                             }
                         }
                     }

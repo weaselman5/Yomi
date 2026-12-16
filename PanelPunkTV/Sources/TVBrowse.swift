@@ -364,3 +364,81 @@ struct TVIndex: View {
         }.buttonStyle(TVNavigationStyle(selected: value == selected))
     }
 }
+
+struct TVViewAllPoster: View {
+    let row: TVRow
+    var body: some View {
+        NavigationLink(value: row) {
+            VStack(spacing: 8) {
+                VStack(spacing: 22) {
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.system(size: 58, weight: .bold))
+                        .foregroundStyle(Color(red: 1, green: 0.91, blue: 0.75))
+                    Text("View All").font(TVType.section)
+                }
+                .frame(width: 188, height: 282)
+                .background(LinearGradient(colors: [Color(red: 0.84, green: 0.07, blue: 0.12),
+                                                    Color(red: 0.24, green: 0.02, blue: 0.07)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 10))
+                Text(row.rawValue).font(TVType.poster).lineLimit(1).minimumScaleFactor(0.7).frame(width: 188)
+            }.foregroundStyle(.white)
+        }
+        .buttonStyle(TVCardStyle())
+        .accessibilityLabel("View all \(row.rawValue)")
+    }
+}
+
+// The same feed and ordering as Home, with no poster limit. Keep the first
+// results available if the optional expanded VerseDB request fails.
+struct TVShelfGrid: View {
+    let row: TVRow
+    let titles: [TVComic]
+    let source: TVComicSource
+    @State private var expanded: [TVComic]?
+    @State private var attempt = 0
+    @State private var error: String?
+    @State private var query = ""
+
+    private var items: [TVComic] {
+        let all = expanded ?? titles
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty ? all : all.filter { $0.title.localizedStandardContains(term) }
+    }
+
+    var body: some View {
+        let results = items
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 24) {
+                    TVCaption(title: row.rawValue, symbol: "square.grid.2x2")
+                    Text("\(results.count) comics").font(TVType.metadata)
+                    if row == .rated, expanded == nil, error == nil { ProgressView() }
+                    Spacer()
+                    TextField("Filter titles", text: $query).frame(width: 480)
+                    if !query.isEmpty { Button("Clear") { query = "" }.buttonStyle(TVActionStyle()) }
+                }
+                if let error {
+                    HStack {
+                        Text(error).font(TVType.metadata)
+                        Button("Retry") { attempt += 1 }.buttonStyle(TVActionStyle())
+                    }
+                }
+                if results.isEmpty { Text("No matching comics.").font(TVType.title) }
+                TVGrid(items: results, source: source)
+            }.padding(60)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .task(id: attempt) {
+            guard row == .rated, expanded == nil else { return }
+            error = nil
+            do {
+                let comics = try await PanelPunkDiscovery.topRated(expanded: true)
+                guard !Task.isCancelled else { return }
+                expanded = comics.map { TVComic($0) }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+}

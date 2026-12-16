@@ -90,19 +90,17 @@ private enum TVHomeLayout: String, CaseIterable {
     var symbol: String { self == .classic ? "rectangle.grid.1x2" : "rectangle.bottomthird.inset.filled" }
 }
 
-enum TVRow: String, Hashable, CaseIterable {
-    case discover = "Discover", books = "My Library", releases = "New Releases", soon = "Coming Soon", anticipated = "Most Anticipated"
-    case newSeries = "New Series", rated = "Top Rated", essentials = "Essentials", arcs = "Story Arcs", creator = "Today's Creator"
-    case resume = "Resume", latest = "Recently Added", popular = "Popular", daily = "Daily Picks", watchlist = "Watchlist"
-    case favorites = "Favorites", history = "Reading History"
-}
-
 private struct TVShelf: Identifiable {
     let id: TVRow
     let comics: [TVComic]
     var reading: [TVResume] = []
 
-    var ids: [String] { id == .resume ? reading.map(\.id) : comics.map(\.id) }
+    var hasViewAll = false
+
+    var ids: [String] {
+        if id == .resume { return reading.map(\.id) }
+        return comics.map(\.id) + (hasViewAll ? [id.viewAllID] : [])
+    }
     var circular: Bool { id == .resume || id == .discover || id == .books }
     var advance: CGFloat { circular ? 306 : 384 }
 }
@@ -155,7 +153,7 @@ struct TVHome: View {
     @AppStorage("tv.provider.generation") private var generation = 0
     private var collection: TVCollection { store.entries[namespace] ?? TVCollection() }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var navigation: [TVComic] = []
+    @State private var navigation = NavigationPath()
     @State private var sections: [TVLibrarySection] = []
     private struct DirectoryInputs: Equatable {
         let namespace: String
@@ -222,6 +220,9 @@ struct TVHome: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Color.black.ignoresSafeArea())
+            .navigationDestination(for: TVRow.self) { row in
+                if let source { fullList(row, source: source) }
+            }
             .navigationDestination(for: TVComic.self) { comic in
                 if let source {
                     if let key = comic.libraryKey, let section = sections.first(where: { $0.id == key }) {
@@ -299,6 +300,9 @@ struct TVHome: View {
                 store.update(namespace) { value in
                     value.progress = samples
                     value.books = latest
+                    for (i, book) in latest.enumerated() {
+                        value.recordAddition(book.id, at: Double(latest.count - i))
+                    }
                     value.profiles = Dictionary(uniqueKeysWithValues: latest.map {
                         ($0.id, TVProfile(writer: "Sample author", artist: nil, publisher: "PanelPunk", genres: ["30 days of night 16", "Marvel", $0.remoteID.isMultiple(of: 2) ? "horror" : "whodunit"]))
                     })
@@ -510,27 +514,50 @@ struct TVHome: View {
         return TVShelf(id: .resume, comics: entries.map(\.comic), reading: entries)
     }
 
+    private func titles(for row: TVRow) -> [TVComic] {
+        switch row {
+        case .latest: return collection.recentlyAdded
+        case .uploads: return latest
+        case .popular: return popular
+        case .daily: return dailyPicks
+        case .watchlist: return library
+        case .books: return sections.map(\.link)
+        case .discover:
+            let labels = ["Release Calendar","Genres","Decades","Key Issues","Essentials","Eisner Awards","Publishers","Writers","Artists","Collections","From Page to Screen","Historical Comics","All Discovery"]
+            let covers = (collection.all + latest + popular).compactMap(\.cover)
+            return labels.enumerated().map { i, name in
+                TVComic(hub: name, cover: covers.isEmpty ? nil : covers[i % covers.count])
+            }
+        case .favorites: return favorites
+        case .history: return unique(history.map(\.comic))
+        case .resume: return readingShelf.comics
+        default: return feeds.shelves[row] ?? []
+        }
+    }
+
     private var homeShelves: [TVShelf] {
         rowSettings.visible.compactMap { row -> TVShelf? in
-            let comics: [TVComic]
-            switch row {
-            case .resume: return readingShelf.comics.isEmpty ? nil : readingShelf
-            case .latest: comics = latest
-            case .popular: comics = popular
-            case .daily: comics = dailyPicks
-            case .watchlist: comics = library
-            case .books: comics = sections.map(\.link)
-            case .discover:
-                let labels = ["Release Calendar","Genres","Decades","Key Issues","Essentials","Eisner Awards","Publishers","Writers","Artists","Collections","From Page to Screen","Historical Comics","All Discovery"]
-                let covers = (collection.all + latest + popular).compactMap(\.cover)
-                comics = labels.enumerated().map { i, name in
-                    TVComic(hub: name, cover: covers.isEmpty ? nil : covers[i % covers.count])
-                }
-            case .favorites: comics = favorites
-            case .history: comics = unique(history.map(\.comic))
-            default: comics = feeds.shelves[row] ?? []
-            }
-            return comics.isEmpty ? nil : TVShelf(id: row, comics: unique(comics))
+            if row == .resume { return readingShelf.comics.isEmpty ? nil : readingShelf }
+            let items = titles(for: row)
+            guard !items.isEmpty else { return nil }
+            return TVShelf(id: row, comics: Array(items.prefix(row.previewLimit)),
+                           hasViewAll: row.showsViewAll(count: items.count))
+        }
+    }
+
+    @ViewBuilder private func fullList(_ row: TVRow, source: TVComicSource) -> some View {
+        switch row {
+        case .popular, .uploads:
+            TVCatalog(source: source, sourceID: selectedSource, title: row.rawValue,
+                      feeds: feeds, collection: collection, latest: row == .uploads)
+        case .arcs:
+            TVDirectory(title: row.rawValue, source: source, directory: .arcs)
+        case .creator:
+            if let person = feeds.creator {
+                TVListings(title: person.name, source: source, directory: .creators, entity: person)
+            } else { TVDirectory(title: row.rawValue, source: source, directory: .creators) }
+        default:
+            TVShelfGrid(row: row, titles: titles(for: row), source: source)
         }
     }
 
@@ -596,9 +623,26 @@ struct TVHome: View {
         .onPreferenceChange(CoverTones.self) { tones = $0 }
     }
 
-    private func homeHero(_ spotlight: [TVComic], rows: [TVShelf], current: Int?, source: TVComicSource) -> some View {
+    @ViewBuilder private func homeHero(_ spotlight: [TVComic], rows: [TVShelf], current: Int?, source: TVComicSource) -> some View {
+        if let current, rows[current].hasViewAll, remembered[rows[current].id] == rows[current].id.viewAllID {
+            let row = rows[current]
+            TVHero(title: row.id.rawValue, cover: nil, source: source, eyebrow: "VIEW ALL",
+                   position: current, total: rows.count, wall: row.comics, hub: row.id.rawValue, symbol: "square.grid.2x2") {
+                NavigationLink(value: row.id) { Label("View All", systemImage: "arrow.right") }
+                    .buttonStyle(TVActionStyle(primary: true)).focused($heroFocus, equals: .details)
+            }
+            .padding(.horizontal, 76)
+            .id(row.id.viewAllID)
+        } else {
+            comicHero(spotlight, rows: rows, current: current, source: source)
+        }
+    }
+
+    private func comicHero(_ spotlight: [TVComic], rows: [TVShelf], current: Int?, source: TVComicSource) -> some View {
         let row = current.map { rows[$0] }
-        let selected = row.flatMap { shelf in shelf.ids.firstIndex { $0 == remembered[shelf.id] } } ?? 0
+        let selected = row.flatMap { shelf in
+            shelf.ids.prefix(shelf.comics.count).firstIndex { $0 == remembered[shelf.id] }
+        } ?? 0
         let comic = row?.comics[selected] ?? (spotlight.isEmpty ? rows[0].comics[0] : spotlight[index % spotlight.count])
         let resume = row?.reading.first(where: { $0.id == remembered[.resume] })
             ?? history.first { $0.comic.id == comic.id && !$0.progress.completed }
@@ -827,6 +871,11 @@ struct TVHome: View {
                                     .focused($cardFocus, equals: TVCardFocus(row: row.id, id: comic.id))
                                     .id(comic.id)
                                 }
+                                if row.hasViewAll {
+                                    TVViewAllPoster(row: row.id)
+                                        .focused($cardFocus, equals: TVCardFocus(row: row.id, id: row.id.viewAllID))
+                                        .id(row.id.viewAllID)
+                                }
                             }
                         }
                         .overlay(alignment: .leading) {
@@ -896,7 +945,7 @@ struct TVHome: View {
                     NavigationLink("Metadata Providers") { TVProviderSettings(feeds: feeds) }
                 }.buttonStyle(TVActionStyle())
                 Button("Import from iPhone") { importing = true }.buttonStyle(TVActionStyle())
-                Text("One-way library import. Keep your backup because Apple TV may reclaim cached data.")
+                Text("Import a fresh JSON backup to include library dates in Recently Added. Older backups still work. Keep your backup because Apple TV may reclaim cached data.")
                     .font(TVType.metadata).foregroundStyle(.secondary)
                 if let failure = store.failure { Text(failure) }
                 if TVExtension.available {
@@ -1021,7 +1070,7 @@ struct TVHome: View {
         let scope = namespace
         sourcePicker = false
         route = .home
-        navigation = []
+        navigation = NavigationPath()
         switch item.section {
         case .resume:
             guard !incognito, shelfResume > 0, let entry = history.first(where: {
@@ -1034,7 +1083,7 @@ struct TVHome: View {
             guard namespace == scope, let comic = (cached + feeds.releases).first(where: {
                 ShelfCard.token(.releases, scope: scope, key: $0.id) == item.id
             }) else { return }
-            navigation = [comic]
+            navigation.append(comic)
         }
     }
 
@@ -1585,6 +1634,7 @@ private struct TVCatalog: View {
     let title: String
     let feeds: TVFeeds
     let collection: TVCollection
+    var latest = false
     @State private var comics: [TVComic] = []
     @State private var input = ""
     @State private var query = ""
@@ -1625,7 +1675,7 @@ private struct TVCatalog: View {
             error = nil
             defer { if !Task.isCancelled { loading = false } }
             do {
-                let result = try await source.catalog(sourceID, page: requestedPage, search: query)
+                let result = try await source.catalog(sourceID, page: requestedPage, search: query, latest: latest)
                 guard !Task.isCancelled else { return }
                 if requestedPage == 1 { comics = [] }
                 var seen = Set(comics.map(\.id))

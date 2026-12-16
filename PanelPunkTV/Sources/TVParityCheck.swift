@@ -32,13 +32,15 @@ struct TVParityCheck: View {
               library[key]?.progress.count == 1,
               first.issue.path == "/story/1", first.progress.page == 5, first.progress.mode == .guided,
               library[key]?.categories["Drama"]?.contains(first.comic.id) == true,
+              library[key]?.recentlyAdded == [first.comic],
+              library["local-xoxocomics"]?.recentlyAdded.isEmpty == true,
               library["local-xoxocomics"]?.books.count == 1 else { throw Check.mapping }
         library[key]?.progress[0].progress.page = 10
         library[key]?.favorites = [first.comic]
         let b = backup.merge(into: &library, mode: .full)
         let stored = try JSONEncoder().encode(library)
         let roundTrip = try JSONDecoder().decode([String: TVCollection].self, from: stored)
-        guard b.1 == 0, roundTrip[key]?.progress.first?.progress.page == 10,
+        guard b.1 == 0, roundTrip[key]?.recentlyAdded == [first.comic], roundTrip[key]?.progress.first?.progress.page == 10,
               roundTrip[key]?.bookmarks?.count == 1, roundTrip[key]?.favorites.count == 1, roundTrip[key]?.all.count == 1 else { throw Check.merge }
         var sample = first
         sample.importedFraction = 0.42

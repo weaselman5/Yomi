@@ -1,30 +1,12 @@
 import SwiftUI
 
-struct TVRowOrder: RawRepresentable {
-    static let defaults: [TVRow] = [.resume,.latest,.daily,.books,.discover,.watchlist,.releases,.soon,.anticipated,.newSeries,.popular,.rated,.essentials,.arcs,.creator,.favorites,.history]
-    var rows = defaults
-    var hidden = Set<TVRow>()
-    var visible: [TVRow] { rows.filter { !hidden.contains($0) } }
-    init() {}
-    init?(rawValue: String) {
-        guard let parts = try? JSONDecoder().decode([[String]].self, from: Data(rawValue.utf8)), parts.count == 2 else { return nil }
-        var used = Set<TVRow>()
-        rows = (parts[0].compactMap(TVRow.init(rawValue:)) + Self.defaults).filter { used.insert($0).inserted }
-        hidden = Set(parts[1].compactMap(TVRow.init(rawValue:)))
-    }
-    var rawValue: String {
-        let values = [rows.map(\.rawValue), hidden.map(\.rawValue).sorted()]
-        return String(decoding: (try? JSONEncoder().encode(values)) ?? Data(), as: UTF8.self)
-    }
-}
-
 struct TVRowsEditor: View {
     @AppStorage("tv.home.rows") private var order = TVRowOrder()
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 Text("Home Rows").font(TVType.heading)
-                Text("Move or hide rows in either layout. Empty rows appear when content is available.").font(TVType.metadata)
+                Text("Recently Added shows dated library additions. Latest Uploads shows the latest titles from your comic source.").font(TVType.metadata)
                 ForEach(order.rows, id: \.self) { row in
                     HStack(spacing: 24) {
                         Button {
@@ -58,9 +40,10 @@ struct TVRowsEditor: View {
     @Published var diagnostics: [String:String] = [:]
     @Published var releases: [TVComic] = []
     @Published var upcoming: [TVComic] = []
+    private(set) var creator: PanelPunkDiscovery.Entity?
     private func put(_ row: TVRow, _ values: [PanelPunkExternalComic]) {
         guard !Task.isCancelled else { return }
-        let entries = Array(PanelPunkDiscovery.unique(values).prefix(24))
+        let entries = PanelPunkDiscovery.unique(values)
         shelves[row] = entries.map { TVComic($0) }
         diagnostics[row.rawValue] = "\(entries.count) titles"
     }
@@ -69,6 +52,7 @@ struct TVRowsEditor: View {
         diagnostics[name] = error.localizedDescription
     }
     func load(rows: [TVRow]) async {
+        creator = nil
         shelves = [:]
         diagnostics = [:]
         releases = []
@@ -106,6 +90,8 @@ struct TVRowsEditor: View {
         if !Task.isCancelled, rows.contains(.creator), metron {
             do {
                 let result = try await PanelPunkDiscovery.spotlight(on: Date())
+                guard !Task.isCancelled else { return }
+                creator = result.entity
                 put(.creator, result.comics)
                 diagnostics["Today's Creator"] = result.entity.name
             } catch { failed("Today's Creator", error) }

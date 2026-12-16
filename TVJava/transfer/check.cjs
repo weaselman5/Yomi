@@ -2,7 +2,7 @@
 const {readFileSync}=require('node:fs'), vm=require('node:vm'), crypto=require('node:crypto'), assert=require('node:assert/strict');
 const key=crypto.randomBytes(32), source='7422099479605463706';
 const chapterPath="keiyoushi://"+Buffer.from(JSON.stringify({s:source,u:"/story/1",n:"Issue 1"})).toString("base64url");
-const backup={version:3, mangas:[{id:'a',sourceId:'keiyoushi_'+source,path:'/story',title:'Test',inLibrary:true,notes:'secret'},
+const backup={version:3, mangas:[{id:'a',sourceId:'keiyoushi_'+source,path:'/story',title:'Test',inLibrary:true,libraryAddedAt:1720000000.25,notes:'secret'},
  {id:'b',sourceId:'keiyoushi_2385956107618754468',path:'/series',title:'Sample',inLibrary:true},
  {id:'d',sourceId:'keiyoushi_'+source,path:'/other',title:'secret',inLibrary:false},
  {id:'c',sourceId:'other',path:'/story',title:'secret',inLibrary:true}],
@@ -23,6 +23,8 @@ vm.runInNewContext(readFileSync(__dirname+'/../../PanelPunkTV/Resources/transfer
  assert(plain,elements.p.textContent);assert(!plain.includes('secret'));
  const parsed=JSON.parse(plain);
  assert.equal(parsed.mangas.length,2);assert.equal(parsed.chapters.length,2);
+ assert.equal(parsed.mangas[0].libraryAddedAt,1720000000.25);
+ assert(!('libraryAddedAt' in parsed.mangas[1]));
  assert.equal(parsed.skipped,1);assert.equal(parsed.categories.length,1);
  assert.equal(parsed.chapters[0].lastPageRead,5);
  assert.equal(parsed.chapters[1].isBookmarked,true);
