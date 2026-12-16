@@ -1,4 +1,9 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// The app owns this flag so returning to the foreground never replays the intro.
 struct PanelPunkStartup: ViewModifier {
@@ -6,18 +11,35 @@ struct PanelPunkStartup: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @State private var start = Date()
+    @State private var settled = false
+
+    // TV ships a standalone PNG like the Home wordmark. Mobile and Catalyst
+    // store the same art in Assets.car. Decode once before showing the bubble.
+    @MainActor static let artwork: Image? = {
+        #if canImport(UIKit)
+        let file = Bundle.main.path(forResource: "panelpunk-logo", ofType: "png")
+        guard let image = file.flatMap({ UIImage(contentsOfFile: $0) }) ?? UIImage(named: "panelpunk-logo")
+        else { return nil }
+        return Image(uiImage: image).renderingMode(.original)
+        #else
+        guard let url = Bundle.main.url(forResource: "panelpunk-logo", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        return Image(nsImage: image).renderingMode(.original)
+        #endif
+    }()
 
     func body(content: Content) -> some View {
+        let showing = isPresented && Self.artwork != nil
         content
-            .disabled(isPresented)
-            .accessibilityHidden(isPresented)
+            .disabled(showing)
+            .accessibilityHidden(showing)
             .overlay {
-                if isPresented {
+                if showing, let logo = Self.artwork {
                     GeometryReader { proxy in
                         let size = min(maxSize, min(proxy.size.width, proxy.size.height) * 0.78)
                         ZStack {
                             Color.black
-                            if reduceMotion {
+                            if reduceMotion || settled {
                                 logo.resizable().scaledToFit().frame(width: size, height: size)
                             } else {
                                 TimelineView(.animation) { tick in
@@ -33,8 +55,16 @@ struct PanelPunkStartup: ViewModifier {
                     .transition(.opacity)
                     .task(id: reduceMotion) {
                         start = Date()
-                        do { try await Task.sleep(for: .milliseconds(reduceMotion ? 500 : 2080)) }
-                        catch { return }
+                        settled = reduceMotion
+                        do {
+                            if !reduceMotion {
+                                try await Task.sleep(for: .milliseconds(1580))
+                                // Always display the complete logo even if startup work
+                                // interrupted the animation timeline.
+                                settled = true
+                            }
+                            try await Task.sleep(for: .milliseconds(500))
+                        } catch { return }
                         withAnimation(.easeOut(duration: 0.22)) { isPresented = false }
                     }
                 }
@@ -43,8 +73,6 @@ struct PanelPunkStartup: ViewModifier {
                 if phase == .background { isPresented = false }
             }
     }
-
-    private var logo: Image { Image("panelpunk-logo") }
 
     private var maxSize: CGFloat {
         #if os(tvOS)
@@ -71,51 +99,58 @@ struct PanelPunkIntroFrame: View {
     }
 
     var body: some View {
+        GeometryReader { proxy in
+            let unit = proxy.size.width / 1024
+            let finish = ramp(1.46, 0.12)
+            ZStack {
+                if finish < 1 {
+                    backgroundArt
+                    reveal(Self.skull, at: 0.54, x: 481, y: 532, unit: unit, skull: true)
+                    reveal(Self.boltA, at: 1.06, x: 673, y: 245, unit: unit)
+                    reveal(Self.boltB, at: 1.21, x: 735, y: 239, unit: unit)
+                }
+                logo.resizable().opacity(finish)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+    }
+
+    // Render the image layers as native SwiftUI images, independent of Canvas
+    // texture resolution. The last frame is the unmasked original.
+    @ViewBuilder private func reveal(_ outline: Path, at time: Double, x: CGFloat, y: CGFloat,
+                                     unit: CGFloat, skull: Bool = false) -> some View {
+        if elapsed > time {
+            let amount = pop(time, skull ? 0.42 : 0.22)
+            let scale = skull ? 0.22 + 0.78 * amount : 0.1 + 0.9 * amount
+            logo.resizable()
+                .clipShape(outline.applying(CGAffineTransform(scaleX: unit, y: unit)))
+                .scaleEffect(scale, anchor: UnitPoint(x: x / 1024, y: y / 1024))
+                .offset(y: skull ? 88 * unit * (1 - amount) : 0)
+                .opacity(ramp(time, 0.09))
+        }
+    }
+
+    private var backgroundArt: some View {
         Canvas { context, size in
             context.scaleBy(x: size.width / 1024, y: size.height / 1024)
-            let bounds = CGRect(x: 0, y: 0, width: 1024, height: 1024)
-            let image = context.resolve(logo.resizable())
-            let finish = ramp(1.46, 0.12)
-            if finish < 1 {
-                let power = 1 - pow(1 - ramp(0.12, 0.36), 3)
-                var balloon = context
-                balloon.opacity = ramp(0.12, 0.09)
-                balloon.translateBy(x: 512, y: 512)
-                balloon.scaleBy(x: 0.04 + 0.96 * power, y: 0.008 + 0.992 * power)
-                balloon.translateBy(x: -512, y: -512)
-                balloon.stroke(Self.bubble, with: .color(.white), lineWidth: 74)
-                balloon.stroke(Self.bubble, with: .color(.black), lineWidth: 32)
-                balloon.fill(Self.bubble, with: .color(Color(red: 1, green: 0, blue: 0.04)))
-                balloon.clip(to: Self.bubble)
-                balloon.fill(Self.dots, with: .color(.black))
+            let power = 1 - pow(1 - ramp(0.12, 0.36), 3)
+            var balloon = context
+            balloon.opacity = ramp(0.12, 0.09)
+            balloon.translateBy(x: 512, y: 512)
+            balloon.scaleBy(x: 0.04 + 0.96 * power, y: 0.008 + 0.992 * power)
+            balloon.translateBy(x: -512, y: -512)
+            balloon.stroke(Self.bubble, with: .color(.white), lineWidth: 74)
+            balloon.stroke(Self.bubble, with: .color(.black), lineWidth: 32)
+            balloon.fill(Self.bubble, with: .color(Color(red: 1, green: 0, blue: 0.04)))
+            balloon.clip(to: Self.bubble)
+            balloon.fill(Self.dots, with: .color(.black))
 
-                let width = 12 + 560 * ramp(0, 0.2)
-                var beam = context
-                beam.opacity = 1 - ramp(0.12, 0.13)
-                beam.addFilter(.shadow(color: .red, radius: 16))
-                beam.fill(Path(roundedRect: CGRect(x: 512 - width / 2, y: 509, width: width, height: 6),
-                               cornerRadius: 3), with: .color(.white))
-
-                func reveal(_ path: Path, at time: Double, pivot: CGPoint, skull: Bool = false) {
-                    guard elapsed > time else { return }
-                    let amount = pop(time, skull ? 0.42 : 0.22)
-                    let scale = skull ? 0.22 + 0.78 * amount : 0.1 + 0.9 * amount
-                    var layer = context
-                    layer.opacity = ramp(time, 0.09)
-                    layer.translateBy(x: pivot.x, y: pivot.y + (skull ? 88 * (1 - amount) : 0))
-                    layer.scaleBy(x: scale, y: scale)
-                    layer.translateBy(x: -pivot.x, y: -pivot.y)
-                    layer.clip(to: path)
-                    layer.draw(image, in: bounds)
-                }
-                reveal(Self.skull, at: 0.54, pivot: CGPoint(x: 481, y: 532), skull: true)
-                reveal(Self.boltA, at: 1.06, pivot: CGPoint(x: 673, y: 245))
-                reveal(Self.boltB, at: 1.21, pivot: CGPoint(x: 735, y: 239))
-            }
-            if finish > 0 {
-                context.opacity = finish
-                context.draw(image, in: bounds)
-            }
+            let width = 12 + 560 * ramp(0, 0.2)
+            var beam = context
+            beam.opacity = 1 - ramp(0.12, 0.13)
+            beam.addFilter(.shadow(color: .red, radius: 16))
+            beam.fill(Path(roundedRect: CGRect(x: 512 - width / 2, y: 509, width: width, height: 6),
+                           cornerRadius: 3), with: .color(.white))
         }
     }
 
