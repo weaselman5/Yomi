@@ -1,11 +1,6 @@
 import SwiftUI
 import CryptoKit
 
-struct TVProfile: Codable, Equatable {
-    let writer, artist, publisher: String?
-    let genres: [String]
-}
-
 struct TVBookmark: Codable, Identifiable {
     let comic: TVComic
     let issue: SuwayomiChapterItem
@@ -150,9 +145,10 @@ struct TVBackup: Decodable {
                 titles += 1
                 if book.inLibrary && known.insert(comic.id).inserted { collection.books.append(comic) }
                 if collection.profiles == nil { collection.profiles = [:] }
-                if collection.profiles?[comic.id] == nil {
-                    collection.profiles?[comic.id] = TVProfile(writer: book.author, artist: book.artist, publisher: nil, genres: book.genres ?? [])
-                }
+                let existing = collection.profiles?[comic.id]
+                collection.profiles?[comic.id] = TVProfile(writer: existing?.writer ?? book.author,
+                    artist: existing?.artist ?? book.artist, publisher: existing?.publisher,
+                    genres: TVGenres.merged(existing?.genres, book.genres))
                 if let status = book.readingStatus, collection.status[comic.id] == nil { collection.status[comic.id] = status }
                 for link in memberships[book.id] ?? [] {
                     if let label = labels[link.categoryId], !label.isEmpty { collection.categories[label,default: []].insert(comic.id) }

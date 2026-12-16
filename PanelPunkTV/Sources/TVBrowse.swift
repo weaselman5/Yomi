@@ -19,7 +19,8 @@ struct TVCredits: View {
                    info.issueCount.map { "\($0) issues" }]).compactMap { $0 }.joined(separator: "   ·   "))
                 .font(TVType.caption).foregroundStyle(Color(red: 1, green: 0.86, blue: 0.58))
             if !info.credits.isEmpty { Text(info.credits.prefix(10).joined(separator: "  ·  ")).font(TVType.metadata) }
-            if !info.genres.isEmpty { Text(info.genres.joined(separator: "  ·  ")) }
+            let genres = TVGenres.labels(info.genres)
+            if !genres.isEmpty { Text(genres.joined(separator: "  ·  ")) }
             ForEach(info.screenAdaptations ?? [], id: \.self) { title in
                 if let url = title.streamPunkURL { Link(title.caption + " · StreamPunk", destination: url) }
                 else { Text(title.caption) }
@@ -299,7 +300,7 @@ struct TVIndex: View {
             case "Collections": labels = collection.categories.compactMap { $0.value.contains(comic.id) ? $0.key : nil }
             case "Decades": labels = PanelPunkMetron.year(comic.title).map { ["\($0 / 10 * 10)s"] } ?? []
             case "Publishers": labels = [profile?.publisher].compactMap { $0 }
-            case "Genres": labels = profile?.genres ?? []
+            case "Genres": labels = profile?.genreLabels ?? []
             default:
                 let names = title == "Writers" ? profile?.writer : profile?.artist
                 labels = names?.components(separatedBy: ",") ?? []
@@ -316,7 +317,7 @@ struct TVIndex: View {
 
     var body: some View {
         let groups = groupsByTitle
-        let names = groups.keys.sorted().filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
+        let names = groups.keys.sorted().filter { $0 == selected || query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
         let filtered = selected.flatMap { groups[$0] } ?? collection.all
         let items = newest ? filtered.sorted { (PanelPunkMetron.year($0.title) ?? 0) > (PanelPunkMetron.year($1.title) ?? 0) } : filtered
         HStack(alignment: .top, spacing: 52) {
@@ -333,7 +334,7 @@ struct TVIndex: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("Filters").font(TVType.section)
-                TextField("Search " + title.lowercased(), text: $query)
+                TextField(title == "Genres" ? "Search genre" : "Search " + title.lowercased(), text: $query)
                 Button { newest.toggle() } label: {
                     Label(newest ? "Newest first" : "Library order", systemImage: "arrow.up.arrow.down")
                 }.buttonStyle(TVCardStyle())

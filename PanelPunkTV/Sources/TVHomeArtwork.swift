@@ -147,7 +147,7 @@ private struct TVWallColumn: View {
     private func caption(_ comic: TVComic) -> String? {
         let profile = profiles?[comic.id]
         switch hub {
-        case "Genres": return profile?.genres.first
+        case "Genres": return profile?.genreLabels.first
         case "Decades": return PanelPunkMetron.year(comic.title).map { "\($0 / 10 * 10)s" }
         case "Publishers": return profile?.publisher
         case "Writers": return profile?.writer

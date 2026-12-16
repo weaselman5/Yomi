@@ -76,8 +76,7 @@ struct TVRelated: View {
                 .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
         }
         func genres(_ value: TVProfile?) -> Set<String> {
-            Set((value?.genres ?? []).map { $0.lowercased().trimmingCharacters(in: .whitespaces) }
-                .filter { !["comic","comics",""].contains($0) })
+            Set(value?.genreLabels ?? [])
         }
         func words(_ value: String) -> Set<String> {
             Set(value.lowercased().components(separatedBy: CharacterSet.letters.inverted).filter { $0.count > 3 })

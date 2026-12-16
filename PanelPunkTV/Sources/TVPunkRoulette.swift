@@ -204,7 +204,7 @@ struct TVPunkRoulette: View {
     private func result(_ comic: TVComic, artworkWidth: CGFloat, spacing: CGFloat) -> some View {
         let profile = collection.profiles?[comic.id]
         let year = PanelPunkMetron.year(comic.title).map { String($0) }
-        let facts = [profile?.publisher, year, profile?.genres.first].compactMap { $0 }.joined(separator: "   ·   ")
+        let facts = [profile?.publisher, year, profile?.genreLabels.first].compactMap { $0 }.joined(separator: "   ·   ")
         return VStack(spacing: spacing) {
             poster(comic, width: min(238, artworkWidth * 0.42)).shadow(radius: 18)
             TVLogoTitle(title: comic.title, comicID: comic.id).frame(maxWidth: artworkWidth, maxHeight: 120)

@@ -250,7 +250,7 @@ struct TVHome: View {
                     value.progress = samples
                     value.books = latest
                     value.profiles = Dictionary(uniqueKeysWithValues: latest.map {
-                        ($0.id, TVProfile(writer: "Sample author", artist: nil, publisher: "PanelPunk", genres: [$0.remoteID.isMultiple(of: 2) ? "Horror" : "Mystery"]))
+                        ($0.id, TVProfile(writer: "Sample author", artist: nil, publisher: "PanelPunk", genres: ["30 days of night 16", "Marvel", $0.remoteID.isMultiple(of: 2) ? "horror" : "whodunit"]))
                     })
                 }
                 await checkHomeLayout(samples)
@@ -1326,7 +1326,7 @@ private struct TVComicDetail: View {
         let old = collection.profiles?[comic.id]
         let profile = TVProfile(writer: old?.writer ?? detail?.author, artist: old?.artist,
             publisher: info?.publisher ?? old?.publisher,
-            genres: info?.genres.isEmpty == false ? info?.genres ?? [] : old?.genres ?? detail?.genre ?? [])
+            genres: TVGenres.merged(old?.genres, detail?.genre, info?.genres))
         guard old != profile else { return }
         store.update(namespace) { value in
             if value.profiles == nil { value.profiles = [:] }
@@ -1424,7 +1424,7 @@ private struct TVComicDetail: View {
                                 .padding(.vertical, 8)
                         }.buttonStyle(TVSynopsisStyle()).accessibilityHint("Select to expand or collapse")
                     }
-                    if let tags = profile?.genres, !tags.isEmpty {
+                    if let tags = profile?.genreLabels, !tags.isEmpty {
                         Text(tags.prefix(6).joined(separator: "   ·   ")).font(TVType.metadata).foregroundStyle(cream).lineLimit(1)
                     }
                     issueShelf
