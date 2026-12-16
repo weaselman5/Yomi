@@ -193,7 +193,7 @@ struct TVHome: View {
     private var favorites: [TVComic] { collection.favorites }
     private var heroComics: [TVComic] { Array(unique(history.filter { !$0.progress.completed }.map(\.comic) + (latest.isEmpty ? popular : latest) + collection.all).prefix(8)) }
 
-    var body: some View {
+    private var homeNavigation: some View {
         NavigationStack(path: $navigation) {
             VStack(spacing: 0) {
                 if route != .home { topBar }
@@ -239,6 +239,15 @@ struct TVHome: View {
                                       releases: feeds.releases, upcoming: feeds.upcoming), initial: true) { _, values in
             sections = TVLibrarySection.directory(collection, releases: values.releases, upcoming: values.upcoming)
         }
+    }
+
+    private var feedKey: String {
+        "\(generation):\(rowSettings.rawValue):\(shelfReleases > 0):\(shelfRefresh)"
+    }
+
+    private var homeWithFeeds: some View {
+        let job = shelfJob
+        return homeNavigation
         .onOpenURL { url in
             guard url.scheme == "panelpunktv" else { return }
             if presented != nil {
@@ -246,7 +255,7 @@ struct TVHome: View {
                 presented = nil
             } else { Task { await openShelf(url) } }
         }
-        .task(id: shelfJob) { [job = shelfJob] in
+        .task(id: job) {
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-homeCheck") || ProcessInfo.processInfo.arguments.contains("-checkExtensions") { return }
             #endif
@@ -257,7 +266,7 @@ struct TVHome: View {
                 if !Task.isCancelled { shelfStatus = "Top Shelf could not update. " + error.localizedDescription }
             }
         }
-        .task(id: String(generation) + rowSettings.rawValue + String(shelfReleases > 0) + String(shelfRefresh)) {
+        .task(id: feedKey) {
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-homeCheck") || ProcessInfo.processInfo.arguments.contains("-checkExtensions") { return }
             #endif
@@ -265,6 +274,10 @@ struct TVHome: View {
             if shelfReleases > 0 && !rows.contains(.releases) { rows.append(.releases) }
             await feeds.load(rows: rows)
         }
+    }
+
+    private var configuredHome: some View {
+        homeWithFeeds
         .fullScreenCover(isPresented: $importing) {
             TVImportView { data in try store.merge(data, mode: readingMode) }
         }
@@ -302,15 +315,23 @@ struct TVHome: View {
             browsing = nil
             layoutNotice = nil
         }
-        .task(id: rotating) {
-            guard rotating else { return }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(12)) } catch { return }
-                if heroFocus == nil, navigation.isEmpty, presented == nil, !sourcePicker, heroComics.count > 1 {
-                    withAnimation(.easeInOut(duration: 0.7)) { index = (index + 1) % heroComics.count }
-                }
-            }
+        .task(id: rotating) { await rotateHero() }
+    }
+
+    private func rotateHero() async {
+        guard rotating else { return }
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            guard heroFocus == nil, navigation.isEmpty else { continue }
+            guard presented == nil, !sourcePicker else { continue }
+            let count = heroComics.count
+            guard count > 1 else { continue }
+            withAnimation(.easeInOut(duration: 0.7)) { index = (index + 1) % count }
         }
+    }
+
+    var body: some View {
+        configuredHome
         .fullScreenCover(isPresented: $showBatCheck) {
             BatCaveCheck {
                 mode = TVExtension.batcave.rawValue
