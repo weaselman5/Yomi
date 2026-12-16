@@ -1,5 +1,6 @@
 import SwiftUI
 import ImageIO
+import UIKit
 
 /// Compare independent TV requests before and after the viewer uses Safari.
 /// The QR is a public URL. There is no pairing, browser state transfer or phone relay.
@@ -51,14 +52,17 @@ struct BatCaveCheck: View {
                         }
                     }
                     Button("Close") { dismiss() }
-                }.font(.callout).tint(.white)
+                }.font(.callout).tint(.red)
             }.frame(maxWidth: 950, alignment: .leading)
             VStack(spacing: 23) {
                 if baseline != nil {
-                    Image("BatCaveLink").interpolation(.none).resizable().scaledToFit()
-                        .frame(width: 330, height: 330)
+                    if let path = Bundle.main.path(forResource: "BatCaveLink", ofType: "png"),
+                       let code = UIImage(contentsOfFile: path) {
+                        Image(uiImage: code).renderingMode(.original).resizable().interpolation(.none)
+                            .frame(width: 330, height: 330)
+                    }
                     Text("batcave.biz").font(.headline)
-                    Text("1. Use the same Wi-Fi as Apple TV.\n2. Scan with iPhone Camera and complete any browser check.\n3. Confirm comics appear, then lock your phone and test the TV.")
+                    Text("1. Use the same Wi-Fi as Apple TV.\n2. Scan or open batcave.biz on iPhone and complete any browser check.\n3. Confirm comics appear, then lock your phone and test the TV.")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
                     Text("No cookies or pages are sent from your phone.").font(.caption).foregroundStyle(.secondary)
                 } else {
