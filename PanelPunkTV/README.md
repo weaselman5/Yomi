@@ -8,6 +8,12 @@ In Settings, choose BatCave or XOXO Comics under **Read directly on Apple TV**. 
 
 Cinematic keeps the hero visible as you move between rows. Classic scrolls the whole page. Choose **Home Rows** to hide or move rows. In the reader, use Left and Right to turn pages or panels, Play/Pause to toggle Guided View, and Select for controls. Hold Select on an issue for bookmark and read status options.
 
+## Apple TV Top Shelf
+
+Keep the embedded PanelPunkTopShelf extension when signing the IPA. The app and extension need the same App Group or shared Keychain access. Open PanelPunk once and move it to the first row of the Apple TV Home Screen. Highlight the icon to see **Resume** and **New Releases**. Resume opens the saved issue and New Releases opens details.
+
+In **Settings → Top Shelf**, choose Posters, Landscape or Full Screen and set each group to Off or 1–10 items. The defaults are two in progress and six releases. Full Screen uses a single carousel. Private Reading hides Resume. For releases, turn on Pullbox or configure Metron in **Metadata Providers**. If covers are missing, select **Refresh Top Shelf**, highlight the app again on Home, then check the last request count in Top Shelf settings.
+
 ## Copy a library to Apple TV
 
 1. Use a version 3 JSON file from **Backup → Export Backup → Yomi Backup** in the existing iPhone app. Save it to Files. Keep a copy because tvOS may reclaim cached data.

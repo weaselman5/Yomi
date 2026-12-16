@@ -30,6 +30,9 @@ struct TVShelfJob: Equatable {
 actor TVShelfPublisher {
     static let shared = TVShelfPublisher()
 
+    private var failedArtwork = Set<String>()
+    private var lastRefresh = 0
+
     private func savedReleases(_ scope: String) -> URL { TVFiles.file("shelf-releases-" + scope) }
     func cached(_ scope: String) -> [TVComic] {
         guard let data = try? Data(contentsOf: savedReleases(scope)) else { return [] }
@@ -56,30 +59,48 @@ actor TVShelfPublisher {
         }
         let snapshot = ShelfSnapshot(layout: job.layout, resume: resumeCards, releases: newCards,
                                      resumeCount: job.resumeCount, releaseCount: job.releaseCount)
-        let previous = ShelfStorage.snapshot()
-        var images: [String: Data] = [:]
-        for item in snapshot.cards {
-            try Task.checkCancellation()
-            let name = item.artwork + ".jpg"
-            guard let comic = comics[item.id], let source, !ShelfStorage.contains(name) else { continue }
-            let image = await TVCoverCache.shared.image(source: source, path: comic.cover, comicID: comic.id,
-                                                        revision: job.revision, pixels: job.layout == .fullScreen ? 1080 : 720)
-            try Task.checkCancellation()
-            images[name] = autoreleasepool { Self.render(image, title: item.title, layout: job.layout) }
-        }
         try Task.checkCancellation()
+        let previous = ShelfStorage.snapshot()
+        if lastRefresh != job.refresh {
+            failedArtwork.removeAll()
+            lastRefresh = job.refresh
+        }
+        // Publish privacy changes and usable links immediately, even if a
+        // cover server is slow. A title card never masks a later successful fetch.
+        let missing = snapshot.cards.filter { !ShelfStorage.contains($0.artwork + ".jpg") }
+        for item in missing where !ShelfStorage.contains(item.artwork + "-title.jpg") {
+            let data = autoreleasepool { Self.render(nil, title: item.title, layout: job.layout) }
+            if let data { try ShelfStorage.write(data, to: item.artwork + "-title.jpg") }
+        }
         let cache = savedReleases(job.scope)
         if releases.isEmpty { try? FileManager.default.removeItem(at: cache) }
-        else if job.releases != nil { try JSONEncoder().encode(releases).write(to: cache, options: .atomic) }
-        for (name, data) in images { try ShelfStorage.write(data, to: name) }
-        if previous != snapshot || !images.isEmpty {
+        else if job.releases != nil && cached(job.scope) != releases {
+            try JSONEncoder().encode(releases).write(to: cache, options: .atomic)
+        }
+        if previous != snapshot {
             try ShelfStorage.write(JSONEncoder().encode(snapshot), to: "snapshot")
             let active = Set(snapshot.cards.map(\.artwork))
+            failedArtwork.formIntersection(active)
             for old in previous?.cards ?? [] where !active.contains(old.artwork) {
                 ShelfStorage.remove(old.artwork + ".jpg")
+                ShelfStorage.remove(old.artwork + "-title.jpg")
             }
         }
         await MainActor.run { TVTopShelfContentProvider.topShelfContentDidChange() }
+        var added = 0
+        for item in missing where !failedArtwork.contains(item.artwork) {
+            try Task.checkCancellation()
+            guard let comic = comics[item.id], let source else { continue }
+            let image = await TVCoverCache.shared.image(source: source, path: comic.cover, comicID: comic.id,
+                                                        revision: job.revision, pixels: job.layout == .fullScreen ? 1080 : 720)
+            try Task.checkCancellation()
+            if let image, let data = autoreleasepool(invoking: { Self.render(image, title: item.title, layout: job.layout) }) {
+                try ShelfStorage.write(data, to: item.artwork + ".jpg")
+                ShelfStorage.remove(item.artwork + "-title.jpg")
+                added += 1
+            } else { failedArtwork.insert(item.artwork) }
+        }
+        if added > 0 { await MainActor.run { TVTopShelfContentProvider.topShelfContentDidChange() } }
         if snapshot.cards.isEmpty { return "No titles to show on Top Shelf." }
         return "Prepared \(snapshot.cards.filter { $0.section == .resume }.count) to resume and \(releases.count) new releases."
     }
@@ -102,7 +123,9 @@ actor TVShelfPublisher {
             UIColor(white: 0.065, alpha: 1).setFill()
             canvas.fill(rect)
             guard let cover, cover.size.width > 0, cover.size.height > 0 else {
-                let box = rect.insetBy(dx: size.width * 0.09, dy: size.height * 0.22)
+                let box = layout == .fullScreen
+                    ? CGRect(x: 1090, y: 370, width: 680, height: 500)
+                    : rect.insetBy(dx: size.width * 0.09, dy: size.height * 0.22)
                 UIColor.systemRed.setFill()
                 canvas.fill(CGRect(x: box.minX, y: box.minY - 28, width: 90, height: 9))
                 (title as NSString).draw(in: box, withAttributes: [

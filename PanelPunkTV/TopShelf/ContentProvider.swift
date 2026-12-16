@@ -7,7 +7,8 @@ final class ContentProvider: TVTopShelfContentProvider {
         let folder = URL.cachesDirectory.appendingPathComponent("ShelfCovers", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let entries: [(ShelfCard, URL)] = shelf.cards.compactMap { card in
-            let name = card.artwork + ".jpg"
+            let cover = card.artwork + ".jpg"
+            let name = ShelfStorage.contains(cover) ? cover : card.artwork + "-title.jpg"
             if let shared = ShelfStorage.folder {
                 let file = shared.appendingPathComponent(name)
                 return FileManager.default.fileExists(atPath: file.path) ? (card, file) : nil
