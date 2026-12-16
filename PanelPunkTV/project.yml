@@ -16,8 +16,6 @@ targets:
       - Sources
       - ../Yomi/Core/ZipArchive.swift
       - ../Yomi/Features/Library/ComicMigrationMatch.swift
-      - ../Yomi/Features/Library/PanelPunkDiscovery.swift
-      - ../Yomi/Features/More/PanelPunkLink.swift
       - path: ../Yomi/Features/Keiyoushi/KeiyoushiJVMHost.mm
       - Resources
       - path: ../scripts/panelpunk-logo.png

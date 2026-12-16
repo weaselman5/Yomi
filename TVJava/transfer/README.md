@@ -1,0 +1,3 @@
+The TV serves a self-contained import page over the home network only while the user has the import screen open. Use a trusted network. The QR fragment carries a fresh key, and the browser filters the backup and seals it with ChaCha20-Poly1305 before uploading. Local HTTP cannot authenticate the page itself. Never include provider keys or passwords in this upload.
+
+To rebuild the bundled browser script in a temporary directory, copy import.js there, install @noble/ciphers@1.3.0 and esbuild@0.25.12, then run `node_modules/.bin/esbuild import.js --bundle --platform=browser --minify --outfile=transfer.txt`. Copy transfer.txt and node_modules/@noble/ciphers/LICENSE to PanelPunkTV/Resources (name the latter noble-ciphers-license.txt).
