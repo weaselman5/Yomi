@@ -62,13 +62,19 @@ if [[ "${BATCAVE_CHECK:-0}" == 1 ]]; then
   echo
   xcrun simctl terminate "$id" "$bundle"
   grep -q '^PASS' "$data/tmp/parity.txt"
-  for mode in full guided homeCheck appearance classic rows cinematic heroReturn edge wall detail shelves filters; do
+  for mode in full guided homeCheck appearance classic rows cinematic heroReturn edge wall detail shelves filters nav libraryRow reading roulette; do
     case "$mode" in
       full|guided) check=-readerCheck ;;
       *) check=-homeCheck; : > "$data/tmp/layout.txt" ;;
     esac
     xcrun simctl launch "$id" "$bundle" "$check" "-$mode"
-    sleep 5
+    if [[ "$mode" == roulette ]]; then
+      sleep 2
+      xcrun simctl io "$id" screenshot "$ROOT/shuffle.png"
+      sleep 3
+    else
+      sleep 5
+    fi
     if [[ "$check" == -homeCheck ]]; then
       for i in {1..15}; do [[ -s "$data/tmp/layout.txt" ]] && break; sleep 1; done
       echo "$mode: $(cat "$data/tmp/layout.txt")" | tee -a "$ROOT/layout.log"
@@ -88,6 +94,10 @@ if [[ "${BATCAVE_CHECK:-0}" == 1 ]]; then
   grep -qx 'heroReturn: Focused' layout.log
   grep -qx 'edge: Focused' layout.log
   grep -qx 'wall: Focused' layout.log
+  grep -qx 'nav: Focused' layout.log
+  grep -qx 'libraryRow: Focused' layout.log
+  grep -qx 'reading: Reading' layout.log
+  grep -qx 'roulette: Punk Roulette' layout.log
   xcrun simctl launch --stderr="$ROOT/batcheck.log" "$id" "$bundle" -batCheck
   file="$(xcrun simctl get_app_container "$id" "$bundle" data)/tmp/batcheck.txt"
   for i in {1..180}; do [[ -s "$file" ]] && break; sleep 1; done

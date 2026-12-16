@@ -33,6 +33,7 @@ struct TVRoundCard: View {
     let source: TVComicSource
     var resume: TVResume? = nil
     var covers: [TVComic] = []
+    var symbol: String? = nil
     @Environment(\.isFocused) private var focused
 
     private var badge: String {
@@ -78,9 +79,16 @@ struct TVRoundCard: View {
         let tint = colors[comic.remoteID % colors.count]
         return ZStack {
             LinearGradient(colors: [tint, tint.opacity(0.45), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
-            if comic.hub == "Key Issues" { Image(systemName: "key").font(.system(size: 74)) }
+            if comic.libraryKey == "roulette" {
+                HStack(spacing: 6) {
+                    if let logo = UIImage(named: "panelpunk-logo") {
+                        Image(uiImage: logo).resizable().scaledToFit().frame(width: 90, height: 90)
+                    }
+                    Text("?").font(.system(size: 94, weight: .black, design: .rounded))
+                }
+            } else if comic.libraryKey == nil && comic.hub == "Key Issues" { Image(systemName: "key").font(.system(size: 74)) }
             else if covers.isEmpty {
-                Image(systemName: "books.vertical.fill").font(.largeTitle)
+                Image(systemName: symbol ?? "books.vertical.fill").font(.system(size: 76, weight: .medium))
             } else {
                 ForEach(Array(covers.prefix(3).enumerated()), id: \.offset) { i, cover in
                     let shift = CGFloat(i) - CGFloat(min(3, covers.count) - 1) / 2

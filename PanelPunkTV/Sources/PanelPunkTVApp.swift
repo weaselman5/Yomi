@@ -12,14 +12,15 @@ struct TVComic: Codable, Identifiable, Hashable {
     let title: String
     let cover: String?
     var hub: String? = nil
-    init(hub name: String, cover: String?) {
+    init(hub name: String, cover: String?, libraryKey: String? = nil) {
         self.hub = name
-        sourceID = "directory"
-        remoteID = TVExtension.key(name)
+        sourceID = libraryKey == nil ? "directory" : "library"
+        remoteID = TVExtension.key(libraryKey ?? name)
         title = name
         self.cover = cover
-        path = nil
+        path = libraryKey
     }
+    var libraryKey: String? { sourceID == "library" ? path : nil }
     private var metadata: Data?
     var external: PanelPunkExternalComic? {
         metadata.flatMap { try? JSONDecoder().decode(PanelPunkExternalComic.self, from: $0) }
@@ -107,6 +108,9 @@ struct TVHome: View {
     @State private var returningToHero = false
     @State private var layoutNotice: TVHomeLayout?
     @State private var remembered: [TVRow: String] = [:]
+    #if targetEnvironment(simulator)
+    @FocusState private var testSearchFocus: Route?
+    #endif
     @FocusState private var cardFocus: TVCardFocus?
     @FocusState private var heroFocus: HeroAction?
     private enum HeroAction { case resume, details, watchlist, favorite }
@@ -135,6 +139,13 @@ struct TVHome: View {
     private var collection: TVCollection { store.entries[namespace] ?? TVCollection() }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navigation: [TVComic] = []
+    @State private var sections: [TVLibrarySection] = []
+    private struct DirectoryInputs: Equatable {
+        let namespace: String
+        let revision: Int
+        let releases, upcoming: [TVComic]
+    }
+    @AppStorage("ppRouletteSound") private var rouletteSound = true
     @State private var sourcePicker = false
     @State private var showBatCheck = false
     @State private var sources: [SuwayomiSource] = []
@@ -196,7 +207,13 @@ struct TVHome: View {
             .background(Color.black.ignoresSafeArea())
             .navigationDestination(for: TVComic.self) { comic in
                 if let source {
-                    if let hub = comic.hub {
+                    if let key = comic.libraryKey, let section = sections.first(where: { $0.id == key }) {
+                        if key == "roulette" {
+                            TVPunkRoulette(candidates: section.items, collection: collection, source: source, open: open)
+                        } else {
+                            TVLibraryPage(section: section, collection: collection, source: source, open: open)
+                        }
+                    } else if let hub = comic.hub {
                         if TVIndex.groups.contains(hub) {
                             TVIndex(title: hub, collection: collection, source: source)
                         } else if hub == "All Discovery" {
@@ -210,6 +227,10 @@ struct TVHome: View {
                     }
                 }
             }
+        }
+        .onChange(of: DirectoryInputs(namespace: namespace, revision: store.revision,
+                                      releases: feeds.releases, upcoming: feeds.upcoming), initial: true) { _, values in
+            sections = TVLibrarySection.directory(collection, releases: values.releases, upcoming: values.upcoming)
         }
         .task(id: String(generation) + rowSettings.rawValue) {
             #if targetEnvironment(simulator)
@@ -307,7 +328,18 @@ struct TVHome: View {
         func report(_ value: String) {
             try? value.write(to: result, atomically: true, encoding: .utf8)
         }
-        if args.contains("-filters") {
+        if args.contains("-nav") {
+            try? await Task.sleep(for: .seconds(1))
+            testSearchFocus = .discover
+            try? await Task.sleep(for: .milliseconds(600))
+            report(testSearchFocus == .discover ? "Focused" : "Missing focus")
+        } else if args.contains("-roulette") || args.contains("-reading") {
+            try? await Task.sleep(for: .milliseconds(800))
+            let key = args.contains("-roulette") ? "roulette" : "reading"
+            guard let section = sections.first(where: { $0.id == key }) else { report("Missing section"); return }
+            navigation.append(section.link)
+            report(section.title)
+        } else if args.contains("-filters") {
             try? await Task.sleep(for: .milliseconds(500))
             navigation.append(TVComic(hub: "Genres", cover: nil))
             report("Filters")
@@ -315,13 +347,13 @@ struct TVHome: View {
             try? await Task.sleep(for: .milliseconds(500))
             navigation.append(latest[0])
             report("Detail")
-        } else if args.contains("-wall") || args.contains("-edge") {
+        } else if args.contains("-wall") || args.contains("-edge") || args.contains("-libraryRow") {
             layout = .cinematic
             try? await Task.sleep(for: .seconds(1))
             let wall = args.contains("-wall")
-            let row: TVRow = wall ? .discover : .resume
+            let row: TVRow = args.contains("-libraryRow") ? .books : wall ? .discover : .resume
             let i = homeShelves.firstIndex { $0.id == row }!
-            remembered[row] = homeShelves[i].ids[wall ? 0 : 9]
+            remembered[row] = homeShelves[i].ids[row == .books ? 4 : wall ? 0 : 9]
             browsing = row
             try? await Task.sleep(for: .seconds(2))
             report(cardFocus?.row == row ? "Focused" : "Missing focus")
@@ -361,19 +393,13 @@ struct TVHome: View {
     private var topBar: some View {
         HStack(spacing: 20) {
             Button { route = .home } label: {
-                HStack(spacing: 8) {
-                    if let path = Bundle.main.path(forResource: "panelpunk-logo", ofType: "png"),
-                       let logo = UIImage(contentsOfFile: path) {
-                        Image(uiImage: logo).resizable().scaledToFit().frame(width: 46, height: 46)
-                    }
-                    (Text("PANEL").foregroundColor(.white) + Text("PUNK").foregroundColor(accent))
-                        .font(TVType.brand).tracking(0.4).lineLimit(1).minimumScaleFactor(0.7)
-                }
-                .frame(width: 255, height: 62, alignment: .leading)
-            }.buttonStyle(TVCardStyle()).accessibilityLabel("PanelPunk Home")
+                TVWordmark().frame(width: 255, height: 62, alignment: .leading)
+            }.buttonStyle(TVNavigationStyle(logo: true)).accessibilityLabel("PanelPunk Home")
             Spacer()
             if route == .home, needsVerification, local == .batcave {
-                Button("Verify BatCave") { showBatCheck = true }.buttonStyle(TVCardStyle())
+                Button { showBatCheck = true } label: {
+                    Text("Verify BatCave").font(TVType.action).padding(.horizontal, 20).padding(.vertical, 12)
+                }.buttonStyle(TVNavigationStyle())
             }
             ForEach([Route.discover, .library, .settings], id: \.self) { item in
                 if item == .settings, route == .home {
@@ -384,9 +410,8 @@ struct TVHome: View {
                         Image(systemName: layout.alternate.symbol)
                             .font(TVType.action)
                             .frame(width: 64, height: 54)
-                            .background(Color.white.opacity(0.15), in: Capsule())
                     }
-                    .buttonStyle(TVCardStyle())
+                    .buttonStyle(TVNavigationStyle())
                     .accessibilityLabel("Switch to " + layout.alternate.rawValue + " Home")
                 }
                 Button { route = item } label: {
@@ -394,8 +419,10 @@ struct TVHome: View {
                           systemImage: item == .discover ? "magnifyingglass" : item == .library ? "books.vertical" : "gearshape")
                         .font(TVType.action)
                         .padding(.horizontal, 20).padding(.vertical, 12)
-                        .background(route == item ? accent.opacity(0.65) : Color.white.opacity(0.12), in: Capsule())
-                }.buttonStyle(TVCardStyle())
+                }.buttonStyle(TVNavigationStyle(selected: route == item))
+                #if targetEnvironment(simulator)
+                .focused($testSearchFocus, equals: item)
+                #endif
             }
         }.padding(.horizontal, 22).focusSection()
     }
@@ -429,7 +456,7 @@ struct TVHome: View {
             case .popular: comics = popular
             case .daily: comics = dailyPicks
             case .watchlist: comics = library
-            case .books: comics = collection.all
+            case .books: comics = sections.map(\.link)
             case .discover:
                 let labels = ["Release Calendar","Genres","Decades","Key Issues","Essentials","Eisner Awards","Publishers","Writers","Artists","Collections","From Page to Screen","Historical Comics","All Discovery"]
                 let covers = (collection.all + latest + popular).compactMap(\.cover)
@@ -515,8 +542,9 @@ struct TVHome: View {
         let eyebrow = row?.id.rawValue.uppercased() ?? (resume == nil ? "FEATURED" : "RESUME")
         let position = current ?? index % max(1, spotlight.count)
         let total = current == nil ? spotlight.count : rows.count
-        let wall = row?.id == .discover || row?.id == .books
-        let posters = wall ? wallCovers(for: row?.id, hub: comic.hub) : []
+        let section = comic.libraryKey.flatMap { key in sections.first { $0.id == key } }
+        let wall = row?.id == .discover || section != nil
+        let posters = wall ? wallCovers(for: row?.id, hub: comic.hub, section: section) : []
         let saved = library.contains { $0.id == comic.id }
         let liked = favorites.contains { $0.id == comic.id }
         let profile = collection.profiles?[comic.id]
@@ -524,7 +552,7 @@ struct TVHome: View {
         let hubFacts = comic.hub == "Release Calendar" ? "Upcoming releases" : (TVIndex.groups.contains(comic.hub ?? "") ? "\(collection.all.count) comics" : "")
         return TVHero(title: comic.title, cover: comic.cover, source: source, synopsis: comic.introduction, comicID: comic.id,
                eyebrow: eyebrow + (resume.map { "   /   PAGE " + String($0.progress.page + 1) } ?? ""),
-               position: position, total: total, wall: posters, facts: comic.hub == nil ? facts : hubFacts, hub: comic.hub, profiles: collection.profiles) {
+               position: position, total: total, wall: posters, facts: section?.countLabel ?? (comic.hub == nil ? facts : hubFacts), hub: comic.hub, profiles: collection.profiles, symbol: section?.symbol) {
             if let resume {
                 Button { Task { await open(comic, issue: resume.issue) } } label: {
                     Label("Resume", systemImage: "play.fill")
@@ -567,11 +595,15 @@ struct TVHome: View {
                             .onMoveCommand(perform: enabled ? { direction in
                                 moveShelf(direction, rows: rows, selected: selected)
                             } : nil)
+                            .opacity(i < selected ? 0 : 1)
+                            .transition(.opacity)
                             .offset(y: i < selected ? -row.advance : (enabled ? 0 : active.advance))
                     }
                 }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: active.id)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            .modifier(TVShelfFade(position: CGFloat(selected)))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: active.id)
         }
         .clipped()
     }
@@ -629,9 +661,8 @@ struct TVHome: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("My Library").font(TVType.heading)
                 if let source {
-                    TVLibraryMenu(collection: collection, source: source, releases: feeds.releases, upcoming: feeds.upcoming, open: open)
+                    TVLibraryMenu(sections: sections)
                     shelf(readingShelf, source: source)
-                    shelf(TVShelf(id: .books, comics: collection.all), source: source)
                     shelf(TVShelf(id: .watchlist, comics: library), source: source)
                     shelf(TVShelf(id: .favorites, comics: favorites), source: source)
                     shelf(TVShelf(id: .history, comics: unique(history.map(\.comic))), source: source)
@@ -677,16 +708,16 @@ struct TVHome: View {
         }
     }
 
-    private func wallCovers(for row: TVRow?, hub: String? = nil) -> [TVComic] {
+    private func wallCovers(for row: TVRow?, hub: String? = nil, section: TVLibrarySection? = nil) -> [TVComic] {
         let library = Array(collection.all.prefix(40))
         let catalog = Array(latest.prefix(24)) + popular.prefix(16)
         let featured: [TVComic]
-        switch hub {
+        switch section == nil ? hub : nil {
         case "Release Calendar": featured = Array((feeds.upcoming + feeds.releases).prefix(28))
         case "Essentials": featured = feeds.shelves[.essentials] ?? []
         case "Eisner Awards": featured = PanelPunkEisners.comics.prefix(28).map { TVComic($0) }
         case "From Page to Screen": featured = PanelPunkAdaptations.curated.prefix(28).map { TVComic($0) }
-        default: featured = []
+        default: featured = Array((section?.items ?? []).prefix(28))
         }
         let useLibrary = row == .books || TVIndex.groups.contains(hub ?? "")
         let pool = featured + (useLibrary ? library + catalog : catalog + library)
@@ -698,10 +729,12 @@ struct TVHome: View {
     }
 
     private func roundLink(_ comic: TVComic, source: TVComicSource, covers: [TVComic]) -> some View {
+        let section = comic.libraryKey.flatMap { key in sections.first { $0.id == key } }
         let start = covers.isEmpty ? 0 : comic.remoteID % covers.count
-        let samples = (0..<min(3,covers.count)).map { covers[(start + $0) % covers.count] }
+        let samples = section.map { Array($0.items.lazy.filter { $0.cover != nil }.prefix(3)) }
+            ?? (0..<min(3,covers.count)).map { covers[(start + $0) % covers.count] }
         return NavigationLink(value: comic) {
-            TVRoundCard(comic: comic, source: source, covers: samples)
+            TVRoundCard(comic: comic, source: source, covers: samples, symbol: section?.symbol)
         }.buttonStyle(TVCardStyle(round: true))
     }
 
@@ -847,6 +880,7 @@ struct TVHome: View {
                     ForEach(TVReadingMode.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Toggle("Rotate Spotlight", isOn: $rotate)
+                Toggle("Punk Roulette Sound", isOn: $rouletteSound)
                 Toggle("Page Turn Sound", isOn: $pageTurnSound)
                 Toggle("Right-to-Left Navigation", isOn: $rtl)
                 Toggle("Show Page Numbers", isOn: $pageNumbers)
@@ -912,6 +946,7 @@ struct TVHome: View {
         defer { isOpening = false }
         do {
             let pages = try await source.pages(comic.remoteID, issue)
+            guard !Task.isCancelled else { return }
             let resume = history.first { $0.comic.id == comic.id && $0.issue.id == issue.id }
             let progress = resume?.progress ?? TVReadingProgress(mode: readingMode)
             let issueWithCount = SuwayomiChapterItem(id: issue.id, index: issue.index, name: issue.name,
@@ -941,6 +976,67 @@ private struct TVReaderPresentation: Identifiable {
     let source: TVComicSource
     let progress: TVReadingProgress
     var id: String { "\(comic.id)_c\(issue.id)" }
+}
+
+private struct TVSynopsisStyle: ButtonStyle {
+    @Environment(\.isFocused) private var focused
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(focused ? cream : .white)
+            .overlay(alignment: .leading) {
+                Capsule().fill(accent).frame(width: 5).offset(x: -18).opacity(focused ? 1 : 0)
+            }
+    }
+}
+
+struct TVWordmark: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            if let path = Bundle.main.path(forResource: "panelpunk-logo", ofType: "png"),
+               let logo = UIImage(contentsOfFile: path) {
+                Image(uiImage: logo).resizable().scaledToFit().frame(width: 46, height: 46)
+            }
+            (Text("PANEL").foregroundColor(.white) + Text("PUNK").foregroundColor(accent))
+                .font(TVType.brand).tracking(0.4).lineLimit(1).minimumScaleFactor(0.7)
+        }
+    }
+}
+
+struct TVNavigationStyle: ButtonStyle {
+    var logo = false
+    var selected = false
+    @Environment(\.isFocused) private var focused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white)
+            .background(logo ? Color.clear : focused ? accent : selected ? accent.opacity(0.55) : Color.white.opacity(0.15), in: Capsule())
+            .brightness(logo && focused ? 0.14 : 0)
+            .shadow(color: logo && focused ? accent.opacity(0.48) : .clear, radius: 12)
+            .scaleEffect(reduceMotion ? 1 : configuration.isPressed ? 0.96 : focused ? 1.06 : 1)
+            .padding(8)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: focused)
+    }
+}
+
+// Only feather the edge during a vertical slide. At rest even the focus halo is opaque.
+private struct TVShelfFade: ViewModifier, Animatable {
+    var position: CGFloat
+    var animatableData: CGFloat {
+        get { position }
+        set { position = newValue }
+    }
+    func body(content: Content) -> some View {
+        let depth = min(36, abs(position - position.rounded()) * 306)
+        content.mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: depth)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: depth)
+            }
+        }
+    }
 }
 
 struct TVCardStyle: ButtonStyle {
@@ -1082,6 +1178,7 @@ struct TVHero<Controls: View>: View {
     var byline: String? = nil
     var hub: String? = nil
     var profiles: [String:TVProfile]? = nil
+    var symbol: String? = nil
     @ViewBuilder let controls: () -> Controls
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drift = false
@@ -1120,9 +1217,8 @@ struct TVHero<Controls: View>: View {
                     TVArtwork(path: cover, source: source, comicID: comicID)
                         .frame(width: 236, height: 354)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.28), lineWidth: 2) }
                         .shadow(color: .black.opacity(0.8), radius: 24, y: 12)
-                        .padding(.trailing, 42)
+                        .padding(.trailing, 108)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 VStack(alignment: .leading, spacing: 16) {
@@ -1131,7 +1227,7 @@ struct TVHero<Controls: View>: View {
                     }
                     HStack(spacing: 23) {
                         if eyebrow != nil {
-                            Image(systemName: hub == nil ? "book" : "safari")
+                            Image(systemName: symbol ?? (hub == nil ? "book" : "safari"))
                                 .font(.system(size: 52, weight: .semibold)).foregroundStyle(accent)
                         }
                         if let hub {
@@ -1161,15 +1257,24 @@ struct TVHero<Controls: View>: View {
                     }
                 }
                 .frame(maxWidth: geometry.size.width * 0.68, alignment: .leading)
-                .padding(.horizontal, 32)
+                .padding(.horizontal, eyebrow == nil ? 108 : 32)
             }
         }
-        .frame(height: eyebrow == nil ? 435 : 390)
+        .frame(height: eyebrow == nil ? 504 : 390)
         .onAppear {
             if !reduceMotion {
                 withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) { drift = true }
             }
         }
+    }
+}
+
+extension Array where Element == SuwayomiChapterItem {
+    var tvReadingOrder: [Element] {
+        let sorted = self.sorted { $0.index < $1.index }
+        let numbers = sorted.filter { $0.chapterNumber >= 0 }
+        let reversed = (numbers.first?.chapterNumber ?? 0) > (numbers.last?.chapterNumber ?? 0)
+        return reversed ? Array(sorted.reversed()) : sorted
     }
 }
 
@@ -1196,10 +1301,8 @@ private struct TVComicDetail: View {
         return [info?.publisher, year, sourceName, count].compactMap { $0 }.joined(separator: "   ·   ")
     }
     private var ordered: [SuwayomiChapterItem] {
-        // The extension order is typically newest first. Keep one-shots and specials stable.
-        let numbers = issues.filter { $0.chapterNumber >= 0 }
-        let reversed = (numbers.first?.chapterNumber ?? 0) > (numbers.last?.chapterNumber ?? 0)
-        return reversed != descending ? Array(issues.reversed()) : issues
+        let forward = issues.tvReadingOrder
+        return descending ? Array(forward.reversed()) : forward
     }
     private var firstIssue: SuwayomiChapterItem? { descending ? ordered.last : ordered.first }
     private var profile: TVProfile? { collection.profiles?[comic.id] }
@@ -1269,8 +1372,8 @@ private struct TVComicDetail: View {
                     descending.toggle()
                 } label: {
                     Label(descending ? "Newest first" : "Oldest first", systemImage: descending ? "arrow.down" : "arrow.up")
-                        .font(TVType.metadata)
-                }.buttonStyle(TVCardStyle())
+                        .font(TVType.metadata).padding(.horizontal, 20).padding(.vertical, 12)
+                }.buttonStyle(TVNavigationStyle())
             }
             if !issues.isEmpty {
                 ScrollView(.horizontal) {
@@ -1318,7 +1421,8 @@ private struct TVComicDetail: View {
                         Button { expanded.toggle() } label: {
                             Text(summary).font(.system(size: 28)).multilineTextAlignment(.leading)
                                 .lineLimit(expanded ? nil : 3).frame(maxWidth: .infinity, alignment: .leading)
-                        }.buttonStyle(TVCardStyle()).accessibilityHint("Select to expand or collapse")
+                                .padding(.vertical, 8)
+                        }.buttonStyle(TVSynopsisStyle()).accessibilityHint("Select to expand or collapse")
                     }
                     if let tags = profile?.genres, !tags.isEmpty {
                         Text(tags.prefix(6).joined(separator: "   ·   ")).font(TVType.metadata).foregroundStyle(cream).lineLimit(1)
@@ -1326,9 +1430,10 @@ private struct TVComicDetail: View {
                     issueShelf
                     TVRelated(title: comic.title, profile: profile, info: info, collection: collection, catalog: catalog, source: source)
                     if let info { TVCredits(info: info) }
-                }.padding(.horizontal, 34)
-            }.padding(.bottom, 64)
+                }.padding(.horizontal, 108)
+            }.padding(.bottom, 90)
         }
+        .ignoresSafeArea()
         .background(TVDetailBackground(cover: cover, source: source, id: comic.id))
         .task {
             #if targetEnvironment(simulator)

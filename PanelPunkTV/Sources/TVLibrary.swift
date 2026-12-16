@@ -34,6 +34,7 @@ struct TVCollection: Codable {
 
 @MainActor final class TVCollections: ObservableObject {
     @Published private(set) var entries: [String: TVCollection] = [:]
+    private(set) var revision = 0
     @Published var failure: String?
     static let file = URL.cachesDirectory.appendingPathComponent("TVCollections-v1.json")
     private static let smallBackup = "tv.collection.v1"
@@ -58,6 +59,7 @@ struct TVCollection: Codable {
     func commit(_ next: [String: TVCollection]) throws {
         let bytes = try JSONEncoder().encode(next)
         try bytes.write(to: Self.file, options: .atomic)
+        revision &+= 1
         entries = next
         let defaults = UserDefaults.standard
         if bytes.count < 160000 && defaults.dictionaryRepresentation().values.compactMap({ ($0 as? Data)?.count }).reduce(0,+) < 480000 {
@@ -190,81 +192,118 @@ enum TVFiles {
     }
 }
 
-struct TVLibraryMenu: View {
-    let collection: TVCollection
-    let source: TVComicSource
-    var releases: [TVComic] = []
-    var upcoming: [TVComic] = []
-    let open: (TVComic, SuwayomiChapterItem) async -> Void
-    @State private var pick: TVComic?
-    private func matching(_ items: [TVComic]) -> [TVComic] {
-        let names = Set(collection.all.map { PanelPunkMetron.normalized(PanelPunkMetron.base($0.title)) })
-        return items.filter { names.contains(PanelPunkMetron.normalized($0.external?.searchTitle ?? $0.title)) }
+// One directory drives both the header menu and the home shelf. Keep category IDs
+// separate so a custom list called "History" never opens the system History page.
+struct TVLibrarySection: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    let items: [TVComic]
+    var link: TVComic { TVComic(hub: title, cover: items.first?.cover, libraryKey: id) }
+
+    var countLabel: String {
+        if id == "roulette" { return "Hey Ho, Let's Go!" }
+        let issue = ["bookmarks", "new", "upcoming"].contains(id)
+        let unit = issue ? "issue" : "comic"
+        return "\(items.count) " + unit + (items.count == 1 ? "" : "s")
     }
-    private var reading: [TVComic] {
-        var shown = Set<String>()
-        return (collection.progress.filter { !$0.progress.completed }.map(\.comic) +
-                collection.all.filter { collection.status[$0.id] == "reading" }).filter { shown.insert($0.id).inserted }
+
+    @MainActor static func directory(_ library: TVCollection, releases: [TVComic] = [], upcoming: [TVComic] = []) -> [Self] {
+        func unique(_ comics: [TVComic]) -> [TVComic] {
+            var seen = Set<String>()
+            return comics.filter { seen.insert($0.id).inserted }
+        }
+        let all = library.all
+        let history = unique(library.progress.map(\.comic))
+        let started = Set(history.map(\.id))
+        let finished = Set(library.progress.filter(\.progress.completed).map(\.comic.id))
+        let reading = unique(library.progress.filter { !$0.progress.completed }.map(\.comic)
+                             + all.filter { library.status[$0.id] == "reading" })
+        let eligible = all.filter {
+            !started.contains($0.id) && ["none", "planToRead", ""].contains(library.status[$0.id] ?? "none")
+        }
+        var sections: [Self] = []
+        func add(_ id: String, _ name: String, _ icon: String, _ items: [TVComic]) {
+            sections.append(Self(id: id, title: name, symbol: icon, items: items))
+        }
+        add("all", "All Comics", "books.vertical", all)
+        add("reading", "Reading", "book", reading)
+        add("completed", "Completed", "checkmark.circle", all.filter { library.status[$0.id] == "completed" })
+        add("history", "History", "clock.arrow.circlepath", history)
+        add("roulette", "Punk Roulette", "dice", eligible)
+        add("watchlist", "Watchlist", "bookmark", library.saved)
+        add("favorites", "Favorites", "heart", library.favorites)
+        add("bookmarks", "Bookmarked Issues", "bookmark.fill", library.sortedBookmarks.map(\.comic))
+        add("plan", "Plan to Read", "calendar", all.filter { library.status[$0.id] == "planToRead" })
+        add("hold", "On Hold", "pause.circle", all.filter { library.status[$0.id] == "onHold" })
+        add("dropped", "Dropped", "minus.circle", all.filter { library.status[$0.id] == "dropped" })
+        add("read", "Read Issues", "book.closed", all.filter { library.status[$0.id] == "completed" || finished.contains($0.id) })
+        let names = releases.isEmpty && upcoming.isEmpty ? Set<String>() :
+            Set(all.map { PanelPunkMetron.normalized(PanelPunkMetron.base($0.title)) })
+        func matching(_ items: [TVComic]) -> [TVComic] {
+            unique(items.filter { names.contains(PanelPunkMetron.normalized($0.external?.searchTitle ?? $0.title)) })
+        }
+        add("new", "New Issues", "sparkles", matching(releases))
+        add("upcoming", "My Upcoming Issues", "calendar", matching(upcoming))
+        for name in library.categories.keys.sorted() {
+            let members = library.categories[name] ?? []
+            add("category-" + name, name, "folder", all.filter { members.contains($0.id) })
+        }
+        return sections
     }
-    private var completed: [TVComic] {
-        let finished = Set(collection.progress.filter { $0.progress.completed }.map { $0.comic.id })
-        return collection.all.filter { collection.status[$0.id] == "completed" || finished.contains($0.id) }
-    }
-    @ViewBuilder private func link(_ title: String, _ items: [TVComic]) -> some View {
-        if !items.isEmpty {
-            NavigationLink {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        Text(title).font(TVType.heading)
-                        TVGrid(items: items, source: source)
-                    }.padding(60)
-                }.background(Color.black.ignoresSafeArea())
-            } label: {
-                Text("\(title)  ·  \(items.count)").font(TVType.caption).lineLimit(1).minimumScaleFactor(0.65)
-                    .padding(20).frame(width: 355).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-            }.buttonStyle(TVCardStyle())
+}
+
+extension TVCollection {
+    var sortedBookmarks: [TVBookmark] {
+        (bookmarks ?? [:]).values.sorted {
+            $0.comic.title == $1.comic.title
+                ? $0.issue.name.localizedStandardCompare($1.issue.name) == .orderedAscending
+                : $0.comic.title < $1.comic.title
         }
     }
+}
+
+struct TVLibraryMenu: View {
+    let sections: [TVLibrarySection]
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 390))], spacing: 18) {
-            link("All Comics", collection.all)
-            if let bookmarks = collection.bookmarks, !bookmarks.isEmpty {
-                NavigationLink("Bookmarked Issues · \(bookmarks.count)") {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 22) {
-                            Text("Bookmarked Issues").font(TVType.heading)
-                            ForEach(bookmarks.values.sorted { $0.comic.title == $1.comic.title
-                                ? $0.issue.name.localizedStandardCompare($1.issue.name) == .orderedAscending
-                                : $0.comic.title < $1.comic.title }) { bookmark in
-                                Button(bookmark.comic.title + " · " + bookmark.issue.name) {
-                                    Task { await open(bookmark.comic, bookmark.issue) }
-                                }
-                            }
-                        }.padding(60)
-                    }.background(Color.black.ignoresSafeArea()).buttonStyle(TVActionStyle())
-                }.buttonStyle(TVActionStyle())
-            }
-            link("Reading", reading)
-            link("Plan to Read", collection.all.filter { collection.status[$0.id] == "planToRead" })
-            link("On Hold", collection.all.filter { collection.status[$0.id] == "onHold" })
-            link("Dropped", collection.all.filter { collection.status[$0.id] == "dropped" })
-            link("Completed", collection.all.filter { collection.status[$0.id] == "completed" })
-            link("Read Issues", completed)
-            link("New Issues", matching(releases))
-            link("My Upcoming Issues", matching(upcoming))
-            link("Favorites", collection.favorites)
-            forEachCategory
-            if !collection.all.isEmpty {
-                Button("Punk Roulette") { pick = collection.all.randomElement() }.buttonStyle(TVActionStyle())
+            ForEach(sections) { section in
+                NavigationLink(value: section.link) {
+                    Text(section.title + (section.id == "roulette" ? "" : "  ·  \(section.items.count)"))
+                        .font(TVType.caption).lineLimit(1).minimumScaleFactor(0.65)
+                        .padding(20).frame(width: 355)
+                }.buttonStyle(TVNavigationStyle())
             }
         }
-        if let pick { NavigationLink(value: pick) { Label(pick.title, systemImage: "dice") }.buttonStyle(TVActionStyle()) }
-        if collection.all.isEmpty { Text("Add a comic on its detail screen or import a backup from Settings.").font(TVType.metadata) }
     }
-    private var forEachCategory: some View {
-        ForEach(collection.categories.keys.sorted(), id: \.self) { name in
-            link(name, collection.all.filter { collection.categories[name]?.contains($0.id) == true })
-        }
+}
+
+struct TVLibraryPage: View {
+    let section: TVLibrarySection
+    let collection: TVCollection
+    let source: TVComicSource
+    let open: (TVComic, SuwayomiChapterItem) async -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                Label(section.title, systemImage: section.symbol).font(TVType.heading)
+                if section.items.isEmpty {
+                    Text("No items in \(section.title) yet.").font(TVType.title)
+                    if section.id == "all" {
+                        Text("Add a comic on its detail screen or import a backup from Settings.").font(TVType.metadata)
+                    }
+                } else if section.id == "bookmarks" {
+                    ForEach(collection.sortedBookmarks) { bookmark in
+                        Button(bookmark.comic.title + " · " + bookmark.issue.name) {
+                            Task { await open(bookmark.comic, bookmark.issue) }
+                        }.buttonStyle(TVActionStyle())
+                    }
+                } else {
+                    TVGrid(items: section.items, source: source)
+                }
+            }.padding(60)
+        }.background(Color.black.ignoresSafeArea())
     }
 }
 

@@ -49,6 +49,21 @@ struct TVParityCheck: View {
         let books = TVRelated.ranked(title: first.comic.title, profile: profile, collection: collection, pool: [first.comic,next])
         guard abs(sample.fraction - 0.42) < 0.001, sample.issue.issueLabel == "#1",
               books.first?.id == next.id, TVRelated.distinct(first.comic.title, [first.comic,next,next]).count == 1 else { throw Check.artwork }
+        collection.books = [first.comic, next]
+        collection.saved = [next]
+        collection.progress = [first, sample]
+        collection.categories["History"] = [next.id]
+        let menu = TVLibrarySection.directory(collection)
+        let choices = menu.first { $0.id == "roulette" }?.items ?? []
+        var deck = TVRouletteDeck()
+        guard Set(menu.map { $0.link.id }).count == menu.count,
+              menu.first(where: { $0.id == "history" })?.items.count == 1,
+              menu.first(where: { $0.id == "category-History" })?.items == [next],
+              choices == [next], deck.draw([]) == nil, deck.draw(choices) == next else { throw Check.directory }
+        collection.status[next.id] = "completed"
+        guard TVLibrarySection.directory(collection).first(where: { $0.id == "roulette" })?.items.isEmpty == true,
+              deck.draw(collection.all) == first.comic, deck.draw(collection.all) == next,
+              Bundle.main.url(forResource: "11 Punck", withExtension: "wav") != nil else { throw Check.roulette }
         guard Bundle.main.url(forResource: "transfer", withExtension: "txt") != nil,
               TVReceiver.makeQR("http://192.168.1.2:52000/library#" + String(repeating: "a", count: 64)) != nil else { throw Check.resources }
         var test = TVRowOrder()
@@ -64,6 +79,6 @@ struct TVParityCheck: View {
         let verse = try JSONDecoder().decode(PanelPunkVerse.Issue.self, from: Data(#"{"id":111,"series":{"id":12,"name":"Sample"},"issue_number":"1"}"#.utf8))
         guard verse.comic.title == "Sample" else { throw Check.verse }
     }
-    enum Check: Error { case mapping, merge, resources, rows, catalog, verse, artwork }
+    enum Check: Error { case mapping, merge, resources, rows, catalog, verse, artwork, directory, roulette }
 }
 #endif

@@ -10,6 +10,14 @@ Use this reference for PanelPunk, TunePunk and BitPunk when adapting their TV la
 * Fade the hero behind Resume. Carry color from the artwork into the lower area with soft gradients. Keep a dark mask under text. Display individual artwork for media and a moving poster wall for navigation hubs. Stagger neighboring poster columns, move them in opposite directions at about 12 points per second, and rotate the wall by −11 degrees. Disable movement when Reduce Motion is on.
 * Use round Resume artwork, an outer brand ring, a contrasting inner progress arc from twelve o'clock, and a legible position badge. On PanelPunk use red and cream, a play icon and issue/page numbers. Use circular Discover and Library cards with fanned artwork for shortcuts. Leave ordinary poster rows rectangular.
 
+## Navigation and Roulette
+
+* Fill the focused navigation capsule with the brand color. Use a subtle lift and glow for the Home logo. Keep both free of rectangular focus borders.
+* Fade the top and bottom edges of Cinematic rows during vertical movement. Restore full opacity when focus settles.
+* Let detail artwork reach the top and both sides of the display. Inset the controls and lower content independently.
+* My Library uses circular shortcuts to the same destinations as the header menu. Use fanned covers from each group, a symbol for empty groups and plain captions. Keep the Roulette shortcut easy to find.
+* Follow StreamPunk TV’s two-second Roulette shuffle. Show a tilted wall on the left and the selected item on the right. Dim the other covers, focus the primary action, and offer Details and Try Again. Draw from unstarted titles, exhaust the pool before repeating, and honor Reduce Motion and the sound setting.
+
 ## Typography
 
 Use Apple's system family and default design. See `Sources/TVType.swift`. The StreamPunk TV wordmark uses a 46-point icon, 8-point gap, 25-point black weight with 0.4 tracking and a 255 × 62 frame. Use the app's accent for PUNK. Keep any actual title logos in their own artwork.

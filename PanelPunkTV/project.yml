@@ -18,6 +18,8 @@ targets:
       - ../Yomi/Features/Library/ComicMigrationMatch.swift
       - path: ../Yomi/Features/Keiyoushi/KeiyoushiJVMHost.mm
       - Resources
+      - path: "../Yomi/11 Punck.wav"
+        buildPhase: resources
       - path: ../scripts/panelpunk-logo.png
         buildPhase: resources
     settings:

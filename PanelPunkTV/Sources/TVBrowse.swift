@@ -59,22 +59,24 @@ struct TVMetadataDetail: View {
                         }
                     }
                 }
-                TVCredits(info: info)
-                if !providerError.isEmpty { Text(providerError).font(TVType.metadata) }
-                if !item.id.hasPrefix("arc:") {
-                    Text("Reading source matches").font(TVType.section)
-                    TextField("Search for series", text: $search).onSubmit { request += 1 }
-                    if !status.isEmpty { Text(status) }
-                    TVGrid(items: matches, source: source)
-                }
-                if !related.isEmpty {
-                    Text("Issues and related series").font(TVType.section)
-                    TVGrid(items: related, source: source)
-                }
-                TVRelated(title: info.searchTitle, profile: TVProfile(writer: nil, artist: nil, publisher: info.publisher, genres: info.genres),
-                          info: info, collection: collection, catalog: catalog, source: source)
-            }.padding(58)
-        }.background(TVDetailBackground(cover: (upgraded ?? info.cover)?.absoluteString, source: source))
+                VStack(alignment: .leading, spacing: 24) {
+                    TVCredits(info: info)
+                    if !providerError.isEmpty { Text(providerError).font(TVType.metadata) }
+                    if !item.id.hasPrefix("arc:") {
+                        Text("Reading source matches").font(TVType.section)
+                        TextField("Search for series", text: $search).onSubmit { request += 1 }
+                        if !status.isEmpty { Text(status) }
+                        TVGrid(items: matches, source: source)
+                    }
+                    if !related.isEmpty {
+                        Text("Issues and related series").font(TVType.section)
+                        TVGrid(items: related, source: source)
+                    }
+                    TVRelated(title: info.searchTitle, profile: TVProfile(writer: nil, artist: nil, publisher: info.publisher, genres: info.genres),
+                              info: info, collection: collection, catalog: catalog, source: source)
+                }.padding(.horizontal, 108)
+            }.padding(.bottom, 90)
+        }.ignoresSafeArea().background(TVDetailBackground(cover: (upgraded ?? info.cover)?.absoluteString, source: source))
         .task(id: request) {
             guard !item.id.hasPrefix("arc:") else { return }
             if request == 0 { search = item.searchTitle }
@@ -358,7 +360,6 @@ struct TVIndex: View {
                 Spacer()
                 if value == selected { Image(systemName: "checkmark") }
             }.padding(.horizontal, 24).padding(.vertical, 12)
-                .background(value == selected ? Color.red : Color.white.opacity(0.12), in: Capsule())
-        }.buttonStyle(TVCardStyle())
+        }.buttonStyle(TVNavigationStyle(selected: value == selected))
     }
 }

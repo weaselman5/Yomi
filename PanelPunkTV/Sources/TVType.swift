@@ -24,6 +24,8 @@ extension TVProfile {
 
 extension TVComic {
     var introduction: String? {
+        if libraryKey == "roulette" { return "Let PanelPunk pick an unread comic from your library." }
+        if libraryKey != nil { return nil }
         switch hub {
         case "Release Calendar": return "See what's coming out and browse the release schedule by week."
         case "Genres": return "Find comics in your library that share a theme."
