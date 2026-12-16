@@ -39,6 +39,7 @@ if [[ "$SDK" == appletvos ]]; then
   exit
 fi
 codesign -fs - "$fw"
+codesign -fs - "$app/PlugIns/PanelPunkTopShelf.appex"
 codesign -fs - "$app"
 device() {
   xcrun simctl list devices available -j | python3 -c 'import sys,json;print(next((d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "tvOS" in k for d in v),""))'

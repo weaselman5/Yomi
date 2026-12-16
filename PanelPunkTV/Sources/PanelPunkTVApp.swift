@@ -134,6 +134,13 @@ struct TVHome: View {
     @StateObject private var store = TVCollections()
     @State private var importing = false
     @StateObject private var feeds = TVFeeds()
+    @AppStorage("tv.topShelf.layout") private var shelfLayout = ShelfLayout.posters
+    @AppStorage("tv.topShelf.resume") private var shelfResume = 2
+    @AppStorage("tv.topShelf.releases") private var shelfReleases = 6
+    @AppStorage("tv.coverRevision") private var coverRevision = 0
+    @State private var shelfRefresh = 0
+    @State private var shelfStatus = "Preparing Top Shelf…"
+    @State private var pendingShelfLink: URL?
     @AppStorage("tv.home.rows") private var rowSettings = TVRowOrder()
     @AppStorage("tv.provider.generation") private var generation = 0
     private var collection: TVCollection { store.entries[namespace] ?? TVCollection() }
@@ -232,11 +239,31 @@ struct TVHome: View {
                                       releases: feeds.releases, upcoming: feeds.upcoming), initial: true) { _, values in
             sections = TVLibrarySection.directory(collection, releases: values.releases, upcoming: values.upcoming)
         }
-        .task(id: String(generation) + rowSettings.rawValue) {
+        .onOpenURL { url in
+            guard url.scheme == "panelpunktv" else { return }
+            if presented != nil {
+                pendingShelfLink = url
+                presented = nil
+            } else { Task { await openShelf(url) } }
+        }
+        .task(id: shelfJob) { [job = shelfJob] in
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-homeCheck") || ProcessInfo.processInfo.arguments.contains("-checkExtensions") { return }
             #endif
-            await feeds.load(rows: rowSettings.visible)
+            do {
+                let result = try await TVShelfPublisher.shared.publish(job, source: source)
+                if !Task.isCancelled { shelfStatus = result }
+            } catch {
+                if !Task.isCancelled { shelfStatus = "Top Shelf could not update. " + error.localizedDescription }
+            }
+        }
+        .task(id: String(generation) + rowSettings.rawValue + String(shelfReleases > 0) + String(shelfRefresh)) {
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-homeCheck") || ProcessInfo.processInfo.arguments.contains("-checkExtensions") { return }
+            #endif
+            var rows = rowSettings.visible
+            if shelfReleases > 0 && !rows.contains(.releases) { rows.append(.releases) }
+            await feeds.load(rows: rows)
         }
         .fullScreenCover(isPresented: $importing) {
             TVImportView { data in try store.merge(data, mode: readingMode) }
@@ -307,7 +334,12 @@ struct TVHome: View {
                 }.padding(70)
             }
         }
-        .fullScreenCover(item: $presented) { item in
+        .fullScreenCover(item: $presented, onDismiss: {
+            if let url = pendingShelfLink {
+                pendingShelfLink = nil
+                Task { await openShelf(url) }
+            }
+        }) { item in
             TVComicReader(title: item.comic.title, issue: item.issue.name, pages: item.pages,
                           source: item.source, progress: item.progress) { state in
                 record(item.comic, issue: item.issue, progress: state)
@@ -826,6 +858,10 @@ struct TVHome: View {
                 Toggle("Storyboard Resume Cards", isOn: $storyboard)
                 HStack {
                     NavigationLink("Home Rows") { TVRowsEditor() }
+                    NavigationLink("Top Shelf") {
+                        TVTopShelfSettings(layout: $shelfLayout, resume: $shelfResume, releases: $shelfReleases,
+                                           refresh: $shelfRefresh, status: $shelfStatus)
+                    }
                     NavigationLink("Metadata Providers") { TVProviderSettings(feeds: feeds) }
                 }.buttonStyle(TVActionStyle())
                 Button("Import from iPhone") { importing = true }.buttonStyle(TVActionStyle())
@@ -937,6 +973,37 @@ struct TVHome: View {
             guard !Task.isCancelled, captured == tag else { return }
             if case TVSourceError.verification = error { needsVerification = true }
             self.error = error.localizedDescription
+        }
+    }
+
+    private var shelfJob: TVShelfJob {
+        let count = source == nil || incognito ? 0 : min(10, max(0, shelfResume))
+        let newCount = source == nil ? 0 : min(10, max(0, shelfReleases))
+        return TVShelfJob(scope: namespace, layout: shelfLayout, resumeCount: count, releaseCount: newCount,
+                          revision: coverRevision, refresh: shelfRefresh,
+                          reading: readingShelf.reading.prefix(count).map(TVShelfJob.Reading.init),
+                          releases: feeds.shelves[.releases].map { Array($0.prefix(newCount)) })
+    }
+
+    private func openShelf(_ url: URL) async {
+        guard let item = ShelfStorage.snapshot()?.card(for: url), source != nil else { return }
+        let scope = namespace
+        sourcePicker = false
+        route = .home
+        navigation = []
+        switch item.section {
+        case .resume:
+            guard !incognito, shelfResume > 0, let entry = history.first(where: {
+                !$0.progress.completed && ShelfCard.token(.resume, scope: scope, key: $0.id) == item.id
+            }) else { return }
+            await open(entry.comic, issue: entry.issue)
+        case .releases:
+            guard shelfReleases > 0 else { return }
+            let cached = await TVShelfPublisher.shared.cached(scope)
+            guard namespace == scope, let comic = (cached + feeds.releases).first(where: {
+                ShelfCard.token(.releases, scope: scope, key: $0.id) == item.id
+            }) else { return }
+            navigation = [comic]
         }
     }
 

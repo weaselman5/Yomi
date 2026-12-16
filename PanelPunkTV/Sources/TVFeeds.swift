@@ -75,6 +75,7 @@ struct TVRowsEditor: View {
         upcoming = []
         if rows.contains(.essentials) { put(.essentials, PanelPunkDiscovery.essentials) }
         let metron = !PanelPunkMetron.token().isEmpty
+        if !PanelPunkPullbox.enabled && !metron { shelves[.releases] = [] }
         if (rows.contains(.releases) || rows.contains(.newSeries)), PanelPunkPullbox.enabled || metron {
             do {
                 let current = try await PanelPunkDiscovery.releases()

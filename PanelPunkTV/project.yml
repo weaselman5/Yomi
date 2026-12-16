@@ -12,8 +12,11 @@ targets:
     platform: tvOS
     dependencies:
       - package: GRDB
+      - target: PanelPunkTopShelf
+        embed: true
     sources:
       - Sources
+      - Shared
       - ../Yomi/Core/ZipArchive.swift
       - ../Yomi/Features/Library/ComicMigrationMatch.swift
       - path: ../Yomi/Features/Keiyoushi/KeiyoushiJVMHost.mm
@@ -27,10 +30,47 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.panelpunk.reader.tv
         ASSETCATALOG_COMPILER_APPICON_NAME: TVBrand
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to PanelPunk on your network to transfer your library.
-        INFOPLIST_KEY_CFBundleDisplayName: PanelPunk
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_OBJC_BRIDGING_HEADER: ../Yomi/Features/Keiyoushi/KeiyoushiJVMHost.h
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "3"
+        CODE_SIGN_ENTITLEMENTS: Config/TopShelf.entitlements
+    info:
+      path: Config/TV-Info.plist
+      properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleDisplayName: PanelPunk
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: Connect to PanelPunk on your network to transfer your library.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.panelpunk.reader.tv.shelf
+            CFBundleURLSchemes: [panelpunktv]
+  PanelPunkTopShelf:
+    type: app-extension
+    platform: tvOS
+    sources:
+      - TopShelf
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.panelpunk.reader.tv.topshelf
+        CODE_SIGN_ENTITLEMENTS: Config/TopShelf.entitlements
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "3"
+    info:
+      path: Config/TopShelf-Info.plist
+      properties:
+        CFBundlePackageType: XPC!
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleDisplayName: PanelPunk Top Shelf
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.tv-top-shelf
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ContentProvider
