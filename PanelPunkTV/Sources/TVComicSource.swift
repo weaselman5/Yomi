@@ -46,10 +46,13 @@ struct SuwayomiChapterItem: Codable, Identifiable {
 }
 
 enum TVSourceError: LocalizedError {
+    case missingPage, verification
     case configuration, invalidResponse, http(Int, String?), emptyIssue, invalidImage
 
     var errorDescription: String? {
         switch self {
+        case .missingPage: return "XOXO marked this page as missing. Retry, or move to another page."
+        case .verification: return "BatCave denied access. It may require a browser check. Retry later or select another source."
         case .configuration: return "Enter the HTTPS address of your authorized Suwayomi server in Settings."
         case .invalidResponse: return "The server returned an invalid response."
         case let .http(status, retry):
@@ -155,6 +158,8 @@ struct TVComicSource: Sendable {
             throw TVSourceError.invalidImage
         }
         var request = URLRequest(url: url, timeoutInterval: 25)
+        // XOXO sometimes marks HTML error pages as cacheable for a month.
+        if local == .xoxocomics { request.cachePolicy = .reloadIgnoringLocalCacheData }
         if let local {
             let fields = try await TVEngine.shared.prepare(local)
             for (key,value) in fields.merging(headers ?? [:], uniquingKeysWith: { _, page in page })
@@ -178,13 +183,12 @@ struct TVComicSource: Sendable {
         #if targetEnvironment(simulator)
         if local != nil { NSLog("Direct image %@ status %d type %@ bytes %d", url.host ?? "", http.statusCode, http.mimeType ?? "", data.count) }
         #endif
-        // XOXO's own extension accepts image bodies sent with a 404.
+        if local == .batcave, [401,403].contains(http.statusCode) { throw TVSourceError.verification }
         if local == .xoxocomics, http.statusCode == 404, http.mimeType?.hasPrefix("image/") == true { return data }
         if local != nil, http.mimeType == "text/html" {
-            #if targetEnvironment(simulator)
-            NSLog("Unexpected HTML. Redirected %d. File suffix %@. Referer set %d", http.url != url ? 1 : 0,
-                  http.url?.pathExtension ?? "", request.value(forHTTPHeaderField: "Referer") == nil ? 0 : 1)
-            #endif
+            if local == .xoxocomics, String(decoding: data.prefix(256 * 1024), as: UTF8.self).contains("error-404") {
+                throw TVSourceError.missingPage
+            }
             throw TVSourceError.invalidImage
         }
         guard (200..<300).contains(http.statusCode) else {

@@ -135,7 +135,12 @@ struct TVComicReader: View {
 
     @ViewBuilder private func artwork(in size: CGSize) -> some View {
         if let error {
-            Text(error).multilineTextAlignment(.center).padding(80)
+            VStack(spacing: 20) {
+                Image(systemName: "doc.questionmark").font(.largeTitle)
+                Text("Page \(progress.page + 1) of \(pages.count)").font(.title2.bold())
+                Text(error).font(.body).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center).padding(.bottom, 150)
         } else if let image, loadedPage == progress.page {
             let cropped = displayed(image)
             if progress.mode == .spread, let facing {
@@ -181,6 +186,14 @@ struct TVComicReader: View {
             Text("\(issue) · Page \(progress.page + 1) of \(pages.count)")
             ProgressView(value: Double(progress.page + 1), total: Double(max(1, pages.count)))
                 .tint(Color(red: 1, green: 0.91, blue: 0.75))
+            if error != nil {
+                HStack(spacing: 22) {
+                    if progress.page > 0 { Button("Previous Page") { step(-1) } }
+                    Button("Retry") { attempt += 1; showControls(false) }.focused($focus, equals: .overlay)
+                    if progress.page + 1 < pages.count { Button("Next Page") { step(1) } }
+                    Button("Close") { dismiss() }
+                }.buttonStyle(.bordered).tint(.white)
+            } else {
             HStack {
                 Button("Previous") { step(-1) }
                 Button("Next") { step(1) }
@@ -201,9 +214,9 @@ struct TVComicReader: View {
                     pan = .zero
                     showControls(false)
                 }
-                if error != nil { Button("Retry") { attempt += 1; showControls(false) } }
                 Button("Continue") { showControls(false) }.focused($focus, equals: .overlay)
                 Button("Close") { dismiss() }
+            }
             }
         }
         .padding(30)
@@ -216,6 +229,11 @@ struct TVComicReader: View {
     }
 
     private func move(_ direction: MoveCommandDirection, size: CGSize) {
+        if error != nil {
+            if direction == .left { step(-1) }
+            if direction == .right { step(1) }
+            return
+        }
         if zoom > 1 || progress.mode == .width {
             let current = image.map { displayed($0) }
             let scale = current.map { effectiveZoom(in: size, image: $0) } ?? zoom
@@ -235,6 +253,19 @@ struct TVComicReader: View {
     }
 
     private func step(_ delta: Int) {
+        if error != nil {
+            // A failed spread has no facing page. Move by one and save only on success.
+            let next = progress.page + delta
+            guard pages.indices.contains(next) else { return }
+            error = nil
+            backward = delta < 0
+            progress.page = next
+            progress.panel = 0
+            pan = .zero
+            zoom = 1
+            showControls(false)
+            return
+        }
         guard ready else { return }
         let nextPanel = progress.panel + delta
         if progress.mode == .guided && panels.indices.contains(nextPanel) {
@@ -307,6 +338,7 @@ struct TVComicReader: View {
             return
         } catch {
             guard !Task.isCancelled else { return }
+            image = nil
             self.error = error.localizedDescription
             showControls(true)
         }

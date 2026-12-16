@@ -56,6 +56,9 @@ actor TVEngine {
             if let handle { handles[ext] = handle }
             guard status == 200 else {
                 let msg = String(decoding: data.prefix(2048), as: UTF8.self)
+                if ext == .batcave && ([401,403].contains(status) || msg.localizedCaseInsensitiveContains("cloudflare")) {
+                    throw TVSourceError.verification
+                }
                 if status == 401 || status == 403 {
                     throw TVExtensionError(message: "\(ext.name) denied access (HTTP \(status)). Try another source in Settings.")
                 }
@@ -157,6 +160,12 @@ enum TVEngineCheck {
         }
         if loaded == TVExtension.allCases.count {
             for ext in TVExtension.allCases {
+                if ext == .batcave {
+                    do {
+                        let feed = try await TVComicSource(local: ext).catalog(ext.sourceID, page: 1, latest: true)
+                        report += "BatCave Latest returned \(feed.mangaList.count) titles\n"
+                    } catch { report += "BatCave Latest failed. \(error.localizedDescription)\n" }
+                }
                 var step = "catalog"
                 do {
                     let source = TVComicSource(local: ext)
@@ -171,12 +180,19 @@ enum TVEngineCheck {
                             step = "page list"
                             let pages = try await source.pages(first.id, issue)
                             report += "\(ext.name) returned \(pages.count) pages\n"
-                            step = "first image"
-                            let bytes = try await source.request(pages[0].url, headers: pages[0].headers)
-                            guard let input = CGImageSourceCreateWithData(bytes as CFData, nil),
-                                  CGImageSourceCreateImageAtIndex(input, 0, nil) != nil else { throw TVSourceError.invalidImage }
-                            report += "\(ext.name) decoded first page (\(bytes.count) bytes)\n"
-                            break
+                            for (n, page) in pages.prefix(3).enumerated() {
+                                step = "image \(n+1)"
+                                do {
+                                    let bytes = try await source.request(page.url, headers: page.headers)
+                                    guard let input = CGImageSourceCreateWithData(bytes as CFData, nil),
+                                          let image = CGImageSourceCreateImageAtIndex(input, 0, nil) else {
+                                        throw TVSourceError.invalidImage
+                                    }
+                                    report += "\(ext.name) sample \(index+1) page \(n+1) decoded \(image.width)x\(image.height)\n"
+                                } catch {
+                                    report += "\(ext.name) sample \(index+1) page \(n+1) failed. \(error.localizedDescription)\n"
+                                }
+                            }
                         } catch {
                             report += "\(ext.name) sample \(index+1) stopped at \(step). \(error.localizedDescription)\n"
                         }

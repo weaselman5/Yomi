@@ -63,6 +63,7 @@ private struct TVHome: View {
     @State private var route = Route.home
     @State private var catalogRefresh = 0
     @State private var loadingCatalog = false
+    @State private var needsVerification = false
     @State private var presented: TVReaderPresentation?
     @State private var isOpening = false
     @State private var openError: String?
@@ -225,7 +226,15 @@ private struct TVHome: View {
             if let local {
                 Label(local.name, systemImage: "appletv").font(.headline).foregroundStyle(cream)
             }
-            if loadingCatalog {
+            if needsVerification && local == .batcave {
+                Text("BatCave needs a browser check").font(.title2.bold())
+                Text("Apple TV can’t display the CAPTCHA. Open batcave.biz in Safari on your iPhone or Mac, complete the check, then use Screen Mirroring to read on this TV. Verification stays in Safari.")
+                    .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Retry on Apple TV") { catalogRefresh += 1 }
+                    Button("Use XOXO Comics") { mode = TVExtension.xoxocomics.rawValue }
+                }.buttonStyle(TVCardStyle())
+            } else if loadingCatalog {
                 ProgressView("Loading catalog…")
             } else {
                 Text(error ?? (source == nil ? "Connect a comic source" : "No comics to show yet"))
@@ -371,6 +380,7 @@ private struct TVHome: View {
 
     private func refresh() async {
         loadingCatalog = false
+        needsVerification = false
         error = nil
         guard let source else { sources = []; popular = []; latest = []; return }
         let captured = tag
@@ -399,6 +409,7 @@ private struct TVHome: View {
             }
         } catch {
             guard !Task.isCancelled, captured == tag else { return }
+            if case TVSourceError.verification = error { needsVerification = true }
             self.error = error.localizedDescription
         }
     }
