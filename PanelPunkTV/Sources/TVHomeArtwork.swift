@@ -96,8 +96,8 @@ struct TVRoundCard: View {
     }
 }
 
-// Each strip repeats its covers in the same order beyond the viewport.
-// SwiftUI animates only the vertical offset, keeping image requests out of the animation loop.
+// Match StreamPunk's motion while keeping only the visible rows and a buffer alive.
+// Stable row IDs keep existing artwork in place as each new poster enters the wall.
 struct TVPosterWall: View {
     let comics: [TVComic]
     let source: TVComicSource
@@ -105,19 +105,23 @@ struct TVPosterWall: View {
     let profiles: [String:TVProfile]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
+    @State private var started = Date()
 
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width / 5.5
             if !comics.isEmpty {
-                HStack(spacing: 14) {
-                    ForEach(0..<7, id: \.self) { column in
-                        TVWallColumn(comics: comics, source: source, hub: hub, profiles: profiles, column: column, width: width,
-                                     animated: !reduceMotion && phase == .active)
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || phase != .active)) { context in
+                    let elapsed = reduceMotion ? 0 : max(0, context.date.timeIntervalSince(started))
+                    HStack(spacing: 14) {
+                        ForEach(0..<7, id: \.self) { column in
+                            TVWallColumn(comics: comics, source: source, hub: hub, profiles: profiles,
+                                         column: column, width: width, elapsed: elapsed)
+                        }
                     }
+                    .rotationEffect(.degrees(-11))
+                    .frame(width: proxy.size.width, height: proxy.size.height).clipped()
                 }
-                .rotationEffect(.degrees(-11))
-                .frame(width: proxy.size.width, height: proxy.size.height).clipped()
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -130,8 +134,7 @@ private struct TVWallColumn: View {
     let profiles: [String:TVProfile]?
     let column: Int
     let width: CGFloat
-    let animated: Bool
-    @State private var moving = false
+    let elapsed: TimeInterval
 
     private func caption(_ comic: TVComic) -> String? {
         let profile = profiles?[comic.id]
@@ -149,10 +152,14 @@ private struct TVWallColumn: View {
         let pitch = width * 1.5 + 14
         let up = column.isMultiple(of: 2)
         let step = comics.count >= 21 ? 7 : max(1, (comics.count - 1) / 2)
+        let distance = CGFloat(elapsed) * (up ? 12 : -12) + (up ? 0 : pitch / 2)
+        let base = Int(floor(distance / pitch))
+        let remainder = distance - CGFloat(base) * pitch
         VStack(spacing: 14) {
-            ForEach(0..<9, id: \.self) { row in
-                let comic = comics[(column + (row % 4) * step) % comics.count]
-                TVArtwork(path: comic.cover, source: source, fill: true, featured: column == 4 && row == 3, comicID: comic.id)
+            ForEach((base - 2)..<(base + 3), id: \.self) { row in
+                let index = (column + row * step) % comics.count
+                let comic = comics[(index + comics.count) % comics.count]
+                TVArtwork(path: comic.cover, source: source, fill: true, featured: column == 4 && row == base, comicID: comic.id)
                     .frame(width: width, height: width * 1.5)
                     .overlay(alignment: .bottom) {
                         if let name = caption(comic) {
@@ -164,15 +171,7 @@ private struct TVWallColumn: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
         }
-        .offset(y: (up ? 1 : -1) * pitch * ((moving ? -2 : 2) + (up ? 0.24 : 0.26)))
-        .task(id: animated) {
-            moving = false
-            guard animated else { return }
-            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-            withAnimation(.linear(duration: Double(4 * pitch) / 12).repeatForever(autoreverses: false)) {
-                moving = true
-            }
-        }
+        .offset(y: -remainder)
     }
 }
 

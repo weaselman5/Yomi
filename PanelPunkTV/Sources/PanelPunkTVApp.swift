@@ -311,7 +311,7 @@ struct TVHome: View {
             try? await Task.sleep(for: .milliseconds(500))
             navigation.append(TVComic(hub: "Genres", cover: nil))
             report("Filters")
-        } else if args.contains("-detail") {
+        } else if args.contains("-detail") || args.contains("-shelves") {
             try? await Task.sleep(for: .milliseconds(500))
             navigation.append(latest[0])
             report("Detail")

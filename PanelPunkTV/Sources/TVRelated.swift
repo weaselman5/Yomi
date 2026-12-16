@@ -10,6 +10,10 @@ struct TVRelated: View {
     @State private var items: [TVComic] = []
     @State private var loading = true
 
+    #if targetEnvironment(simulator)
+    @FocusState private var sampleSelection: String?
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             TVCaption(title: "You May Also Like", symbol: "sparkles")
@@ -19,7 +23,12 @@ struct TVRelated: View {
             } else {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 20) {
-                        ForEach(items) { item in TVPoster(comic: item, source: source) }
+                        ForEach(items) { item in
+                            TVPoster(comic: item, source: source)
+                                #if targetEnvironment(simulator)
+                                .focused($sampleSelection, equals: item.id)
+                                #endif
+                        }
                     }.padding(12)
                 }.scrollIndicators(.hidden).frame(height: 370).focusSection()
             }
@@ -31,6 +40,12 @@ struct TVRelated: View {
             }.value
             guard !Task.isCancelled else { return }
             items = Self.distinct(title, local + catalog)
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-shelves") {
+                try? await Task.sleep(for: .seconds(1))
+                sampleSelection = items.first?.id
+            }
+            #endif
             let additions = await PanelPunkDiscovery.relatedBooks(info)
             guard !Task.isCancelled else { return }
             items = Self.distinct(title, local + additions + catalog)
