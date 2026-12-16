@@ -22,7 +22,11 @@ static NSString *ensureDir(NSString *path) {
 }
 
 static NSString *appSupportDir(void) {
+#if TARGET_OS_TV
+    return ensureDir([NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"TVEngine"]);
+#else
     return ensureDir(NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject);
+#endif
 }
 
 /// Describes and clears a pending Java exception; nil if there was none.
@@ -199,7 +203,11 @@ static NSData *errorBody(NSString *message) {
         "-Djava.net.preferIPv4Stack=true",
         "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn",
         "-XX:+UseSerialGC",
+#if TARGET_OS_TV
+        "-Xms32m",
+#else
         "-Xms128m",
+#endif
         "-Xmx512m",
         "-Xss8m",
     };

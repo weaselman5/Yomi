@@ -8,6 +8,7 @@ private let cream = Color(red: 1, green: 0.91, blue: 0.75)
 private struct TVComic: Codable, Identifiable, Hashable {
     let sourceID: String
     let remoteID: Int
+    let path: String?
     let title: String
     let cover: String?
     var id: String { "suwayomi_\(sourceID)_\(remoteID)" }
@@ -15,6 +16,7 @@ private struct TVComic: Codable, Identifiable, Hashable {
     init(_ item: SuwayomiMangaItem, sourceID: String) {
         self.sourceID = sourceID
         remoteID = item.id
+        path = item.url
         title = item.title
         cover = item.thumbnailUrl
     }
@@ -62,8 +64,17 @@ private struct TVHome: View {
     @FocusState private var interacting: Bool
 
     private enum Route: String, CaseIterable { case home = "Home", discover = "Discover", library = "My Library", settings = "Settings" }
-    private var source: TVComicSource? { try? TVComicSource(address: address, username: username) }
-    private var namespace: String { address + "\n" + username }
+    @AppStorage("tv.source.mode") private var mode = ""
+    private var local: TVExtension? {
+        guard TVExtension.available else { return nil }
+        if mode.isEmpty && address.isEmpty { return .batcave }
+        return TVExtension(rawValue: mode)
+    }
+    private var source: TVComicSource? {
+        if let local { return TVComicSource(local: local) }
+        return try? TVComicSource(address: address, username: username)
+    }
+    private var namespace: String { local.map { "local-" + $0.rawValue } ?? (address + "\n" + username) }
     private var tag: String { namespace + "\n" + selectedSource + "\n" + String(catalogRefresh) }
 
     private var history: [TVResume] {
@@ -117,7 +128,15 @@ private struct TVHome: View {
                 }
             }
         }
-        .task(id: tag) { await refresh() }
+        .task(id: tag) {
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-checkExtensions") {
+                await TVEngineCheck.run()
+                return
+            }
+            #endif
+            await refresh()
+        }
         .task(id: rotate && route == .home && !reduceMotion) {
             guard rotate && route == .home && !reduceMotion else { return }
             while !Task.isCancelled {
@@ -281,27 +300,42 @@ private struct TVHome: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 25) {
                 Text("Settings").font(.largeTitle.bold())
-                TextField("Suwayomi HTTPS URL", text: $draftAddress)
-                TextField("HTTP Basic username", text: $draftUsername)
-                SecureField("HTTP Basic password", text: $password)
-                Button("Save Source Credentials") {
-                    guard let source = try? TVComicSource(address: draftAddress, username: draftUsername) else {
-                        error = TVSourceError.configuration.localizedDescription
-                        return
+                if TVExtension.available {
+                    Text("Read directly on Apple TV").font(.headline)
+                    ForEach(TVExtension.allCases, id: \.rawValue) { item in
+                        Button {
+                            mode = item.rawValue
+                            selectedSource = item.sourceID
+                            catalogRefresh += 1
+                        } label: {
+                            Label(item.name, systemImage: local == item ? "checkmark.circle.fill" : "circle")
+                        }
                     }
-                    let account = TVComicSource.account(base: source.base, username: draftUsername)
-                    if !password.isEmpty, !TVSourceCredentials.save(password, for: account) {
-                        error = "Could not save the password to Keychain."
-                        return
-                    }
-                    address = source.base.absoluteString
-                    username = draftUsername
-                    password = ""
-                    catalogRefresh += 1
+                    Button("Use Suwayomi") { mode = "server" }
                 }
-                if !sources.isEmpty {
-                    Button("Comic Source · " + (sources.first { $0.id == selectedSource }?.name ?? "Choose")) {
-                        sourcePicker = true
+                if local == nil {
+                    TextField("Suwayomi HTTPS URL", text: $draftAddress)
+                    TextField("HTTP Basic username", text: $draftUsername)
+                    SecureField("HTTP Basic password", text: $password)
+                    Button("Save Source Credentials") {
+                        guard let source = try? TVComicSource(address: draftAddress, username: draftUsername) else {
+                            error = TVSourceError.configuration.localizedDescription
+                            return
+                        }
+                        let account = TVComicSource.account(base: source.base, username: draftUsername)
+                        if !password.isEmpty, !TVSourceCredentials.save(password, for: account) {
+                            error = "Could not save the password to Keychain."
+                            return
+                        }
+                        address = source.base.absoluteString
+                        username = draftUsername
+                        password = ""
+                        catalogRefresh += 1
+                    }
+                    if !sources.isEmpty {
+                        Button("Comic Source · " + (sources.first { $0.id == selectedSource }?.name ?? "Choose")) {
+                            sourcePicker = true
+                        }
                     }
                 }
                 Picker("Default Reading Mode", selection: $readingMode) {
@@ -360,7 +394,7 @@ private struct TVHome: View {
             let progress = resume?.progress ?? TVReadingProgress(mode: readingMode)
             let issueWithCount = SuwayomiChapterItem(id: issue.id, index: issue.index, name: issue.name,
                 chapterNumber: issue.chapterNumber, pageCount: pages.count, uploadDate: issue.uploadDate,
-                scanlator: issue.scanlator, read: issue.read)
+                scanlator: issue.scanlator, read: issue.read, path: issue.path)
             presented = TVReaderPresentation(comic: comic, issue: issueWithCount, pages: pages, source: source, progress: progress)
         } catch { openError = error.localizedDescription }
     }
@@ -569,13 +603,13 @@ private struct TVComicDetail: View {
                 }.padding(.horizontal, 55)
             }.padding(.bottom, 55)
         }
-        .task { detail = try? await source.detail(comic.remoteID) }
+        .task { detail = try? await source.detail(comic.remoteID, path: comic.path) }
         .task(id: retry) {
             if let data = UserDefaults.standard.data(forKey: key),
                let cached = try? JSONDecoder().decode([SuwayomiChapterItem].self, from: data) { issues = cached }
             error = nil
             do {
-                let fetched = try await source.issues(comic.remoteID).sorted { $0.index < $1.index }
+                let fetched = try await source.issues(comic.remoteID, path: comic.path).sorted { $0.index < $1.index }
                 guard !Task.isCancelled else { return }
                 issues = fetched
                 if fetched.isEmpty { error = "This source has no issues for this comic." }

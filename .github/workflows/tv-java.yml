@@ -1,4 +1,4 @@
-name: Apple TV Java probe
+name: PanelPunk TV standalone
 on:
   push:
     branches: [experiment/panelpunk-tv-java]
@@ -70,11 +70,11 @@ jobs:
           name: tv-engine
           path: ${{ runner.temp }}/probe/engine
       - name: Package and test
-        run: bash TVJava/test.sh
+        run: bash TVJava/reader.sh
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: JavaProbe-${{ matrix.sdk }}
+          name: PanelPunkTV-${{ matrix.sdk }}
           path: |
             ${{ runner.temp }}/probe/*.ipa
             ${{ runner.temp }}/probe/*.log

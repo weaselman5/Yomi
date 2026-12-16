@@ -6,6 +6,7 @@ import AVFoundation
 struct TVComicPage: Codable, Identifiable {
     let id: String
     let url: URL
+    var headers: [String: String]? = nil
 }
 
 enum TVReadingMode: String, CaseIterable, Identifiable, Codable {
@@ -39,7 +40,7 @@ private final class TVPageImage {
     func image(_ page: TVComicPage, source: TVComicSource) async throws -> CGImage {
         let key = (source.scope + page.url.absoluteString) as NSString
         if let cached = images.object(forKey: key) { return cached.image }
-        let data = try await source.request(page.url)
+        let data = try await source.request(page.url, headers: page.headers)
         let image = try await Task.detached(priority: .userInitiated) {
             guard let input = CGImageSourceCreateWithData(data as CFData, nil),
                   let decoded = CGImageSourceCreateThumbnailAtIndex(input, 0, [

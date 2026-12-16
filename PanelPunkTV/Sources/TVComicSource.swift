@@ -42,6 +42,7 @@ struct SuwayomiChapterItem: Codable, Identifiable {
     let uploadDate: Int64?
     let scanlator: String?
     let read: Bool?
+    var path: String? = nil
 }
 
 enum TVSourceError: LocalizedError {
@@ -114,6 +115,14 @@ struct TVComicSource: Sendable {
         return URLSession(configuration: config, delegate: TVSourceSessionDelegate(), delegateQueue: nil)
     }()
 
+    private var local: TVExtension? = nil
+    init(local: TVExtension) {
+        self.local = local
+        base = local.home
+        scope = "local-" + local.rawValue
+        authorization = nil
+    }
+
     let base: URL
     private let authorization: String?
     let scope: String
@@ -133,8 +142,24 @@ struct TVComicSource: Sendable {
         "\(base.absoluteString)\n\(username)"
     }
 
-    func request(_ url: URL, accept: String? = nil) async throws -> Data {
+    func request(_ url: URL, accept: String? = nil, headers: [String: String]? = nil) async throws -> Data {
+        if local != nil, url.scheme == "keiyoushi-image", let id = url.host {
+            let (status, _, bytes) = await KeiyoushiJVMHost.shared.image(withId: id)
+            guard status == 200, let bytes else { throw TVSourceError.invalidImage }
+            return bytes
+        }
+        guard url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else {
+            throw TVSourceError.invalidImage
+        }
         var request = URLRequest(url: url, timeoutInterval: 25)
+        if let local {
+            let fields = try await TVEngine.shared.prepare(local)
+            for (key,value) in fields.merging(headers ?? [:], uniquingKeysWith: { _, page in page })
+                where ["referer","origin","accept","accept-language"].contains(key.lowercased()) {
+                request.setValue(value, forHTTPHeaderField: key)
+            }
+            request.setValue(TVEngine.agent, forHTTPHeaderField: "User-Agent")
+        }
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         if url.scheme == base.scheme, url.host == base.host, url.port == base.port {
             request.setValue(authorization, forHTTPHeaderField: "Authorization")
@@ -165,11 +190,18 @@ struct TVComicSource: Sendable {
     }
 
     func sources() async throws -> [SuwayomiSource] {
+        if let local {
+            return [.init(id: local.sourceID, name: local.name, lang: "en", iconUrl: "", supportsLatest: true, isNsfw: false)]
+        }
         let sources: [SuwayomiSource] = try await fetch("source/list")
         return sources.filter { $0.id.range(of: #"^-?[0-9]+$"#, options: .regularExpression) != nil }
     }
 
     func catalog(_ id: String, page: Int, search: String = "", latest: Bool = false) async throws -> SuwayomiMangaPage {
+        if let local {
+            guard id == local.sourceID else { throw TVSourceError.configuration }
+            return try await TVEngine.shared.catalog(local, page: page, search: search, latest: latest)
+        }
         if !search.isEmpty {
             return try await fetch("source/\(id)/search/\(page)", query: [.init(name: "searchTerm", value: search)])
         }
@@ -181,13 +213,24 @@ struct TVComicSource: Sendable {
         }
     }
 
-    func detail(_ manga: Int) async throws -> SuwayomiMangaDetail { try await fetch("manga/\(manga)") }
+    func detail(_ manga: Int, path: String?) async throws -> SuwayomiMangaDetail {
+        if let local {
+            guard let path else { throw TVSourceError.invalidResponse }
+            return try await TVEngine.shared.detail(local, path)
+        }
+        return try await fetch("manga/\(manga)")
+    }
 
-    func issues(_ manga: Int) async throws -> [SuwayomiChapterItem] {
-        try await fetch("manga/\(manga)/chapters", query: [.init(name: "onlineFetch", value: "true")])
+    func issues(_ manga: Int, path: String?) async throws -> [SuwayomiChapterItem] {
+        if let local {
+            guard let path else { throw TVSourceError.invalidResponse }
+            return try await TVEngine.shared.issues(local, path)
+        }
+        return try await fetch("manga/\(manga)/chapters", query: [.init(name: "onlineFetch", value: "true")])
     }
 
     func pages(_ manga: Int, _ issue: SuwayomiChapterItem) async throws -> [TVComicPage] {
+        if let local { return try await TVEngine.shared.pages(local, issue) }
         let path = "manga/\(manga)/chapter/\(issue.index)"
         let chapter: SuwayomiChapterItem = try await fetch(path, query: [.init(name: "onlineFetch", value: "true")])
         guard let count = chapter.pageCount, (1...5000).contains(count) else { throw TVSourceError.emptyIssue }
