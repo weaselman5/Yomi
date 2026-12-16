@@ -158,6 +158,7 @@ struct TVProviderSettings: View {
     @AppStorage("tv.provider.generation") private var generation = 0
     @AppStorage("ppPullboxReleasesEnabled") private var releases = false
     @AppStorage("tv.logos") private var logos = false
+    @AppStorage("ppVersePrimary") private var preferVerse = false
     @AppStorage("tv.verse.safe") private var safe = false
     @State private var message = ""
     @State private var busy = false
@@ -175,6 +176,7 @@ struct TVProviderSettings: View {
                     }.buttonStyle(TVActionStyle())
                 }
                 Toggle("Logo Comics · Title artwork", isOn: $logos)
+                Toggle("Prefer VerseDB for supported directories", isOn: $preferVerse)
                 Toggle("VerseDB · Only age-rated, non-explicit issues", isOn: $safe)
                     .onChange(of: safe) { _,_ in generation += 1 }
                 Text("Offline Grand Comics Database").font(.headline)

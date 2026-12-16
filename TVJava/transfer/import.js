@@ -19,12 +19,14 @@ send.onclick = async () => {
       const data = JSON.parse(await file.text());
       if (data.version !== 3 || !Array.isArray(data.mangas) || !Array.isArray(data.chapters)) throw Error('Choose a PanelPunk Yomi Backup JSON file.');
       const sources = ['keiyoushi_7422099479605463706','keiyoushi_2385956107618754468'];
-      const mangas = data.mangas.filter(m => sources.includes(m.sourceId)).map(({id,sourceId,path,title,inLibrary,coverURL,lastReadAt,readingStatus,author,artist,genres}) => ({id,sourceId,path,title,inLibrary,coverURL,lastReadAt,readingStatus,author,artist,genres}));
+      const active = data.chapters.filter(c => c.progress || c.lastPageRead || c.isRead || c.isBookmarked);
+      const touched = new Set(active.map(c => c.mangaId));
+      const mangas = data.mangas.filter(m => sources.includes(m.sourceId) && (m.inLibrary || touched.has(m.id))).map(({id,sourceId,path,title,inLibrary,coverURL,lastReadAt,readingStatus,author,artist,genres}) => ({id,sourceId,path,title,inLibrary,coverURL,lastReadAt,readingStatus,author,artist,genres}));
       const ids = new Set(mangas.map(m => m.id));
-      const chapters = data.chapters.filter(c => ids.has(c.mangaId) && (c.progress || c.lastPageRead || c.isRead)).map(({mangaId,path,name,chapterNumber,isRead,lastPageRead,readAt})=>({mangaId,path,name,chapterNumber,isRead,lastPageRead,readAt}));
-      const links = (data.mangaCategories||[]).filter(x=>ids.has(x.mangaId));
+      const chapters = active.filter(c => ids.has(c.mangaId)).map(({mangaId,path,name,chapterNumber,isRead,isBookmarked,progress,lastPageRead,readAt})=>({mangaId,path,name,chapterNumber,isRead,isBookmarked,progress,lastPageRead,readAt}));
+      const links = (data.mangaCategories||[]).filter(x=>ids.has(x.mangaId)).map(({mangaId,categoryId}) => ({mangaId,categoryId}));
       const categories = (data.categories||[]).filter(c=>links.some(l=>l.categoryId===c.id)).map(({id,name})=>({id,name}));
-      content = utf8ToBytes(JSON.stringify({mangas,chapters,categories,links,skipped:data.mangas.length-mangas.length}));
+      content = utf8ToBytes(JSON.stringify({mangas,chapters,categories,links,skipped:data.mangas.filter(m => !sources.includes(m.sourceId)).length}));
     }
     if (content.length > 16*1024*1024) throw Error('Transfer exceeds 16 MB.');
     const nonce = crypto.getRandomValues(new Uint8Array(12));

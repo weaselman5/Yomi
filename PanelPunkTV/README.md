@@ -1,12 +1,24 @@
 # PanelPunk for Apple TV
 
-This native tvOS 17 target lives on the `feature/panelpunk-tvos` branch. The iPad project is independent. Build the device target on Punk-Mac through the PanelPunk-Build `PanelPunk Local tvOS IPA` workflow. The workflow pins the source SHA, builds for arm64 Apple TV, checks the Mach-O and bundle platform, and publishes a versioned sideload package and build log. The installer must sign the package.
+The standalone build on `experiment/panelpunk-tv-java` targets tvOS 17 or newer. The TV workflow builds an unsigned device IPA and runs simulator checks. Download the `PanelPunkTV-appletvos` artifact, unzip it and sign `PanelPunkTV.ipa` for Apple TV. Keep the same bundle identifier and signing team when updating. The TV project reads some shared source files. It does not build or install an iOS app.
 
-## Source and reading
+## Getting started
 
-In Settings, enter the HTTPS address of a Suwayomi server you are authorized to use. HTTP Basic credentials are optional and are stored in Keychain. Choose a source exposed by the server. Catalog search, issue lists and page delivery use the same REST paths and ID conventions as the iPad Suwayomi adapter. The target requires a reachable server with a trusted TLS certificate. The initial release supports a single configured server at a time.
+In Settings, choose BatCave or XOXO Comics under **Read directly on Apple TV**. These run locally. Suwayomi is optional and requires a trusted HTTPS server. Each direct source has its own library. If BatCave asks for verification, use **Test BatCave with iPhone**. A browser check on the phone may still leave the TV blocked.
 
-Open a comic, select an issue, then use Left and Right to turn pages or panels. Select or Play/Pause opens reader controls. Back closes the controls or exits the reader. Directional inputs pan when zoomed. Fit to Width uses Up and Down to pan and Left and Right to turn pages at the default zoom. Reader Settings saves the default mode. Resume records include the source comic and issue identifiers and persist locally.
+Cinematic keeps the hero visible as you move between rows. Classic scrolls the whole page. Choose **Home Rows** to hide or move rows. In the reader, use Left and Right to turn pages or panels, Play/Pause to toggle Guided View, and Select for controls. Hold Select on an issue for bookmark and read status options.
+
+## Copy a library to Apple TV
+
+1. Use a version 3 JSON file from **Backup → Export Backup → Yomi Backup** in the existing iPhone app. Save it to Files. Keep a copy because tvOS may reclaim cached data.
+2. On Apple TV, choose **Settings → Import from iPhone**. Scan the QR code with the phone on the same trusted home network. The page is served over local HTTP. The browser encrypts the upload. The code expires after five minutes.
+3. Choose the JSON file, tap **Send to Apple TV** and select **Merge on TV**. The TV keeps existing positions on conflicts. Select each source to see its library.
+
+This is a one-way copy of supported BatCave and XOXO titles, bookmarks, categories, reading status and progress. The phone receives no updates. Downloaded pages, favorites, account credentials and custom image files are outside this import. Use **Manage Library & Artwork** on a comic to upload a custom cover or title logo.
+
+## Discovery
+
+In **Settings → Metadata Providers**, turn on Pullbox for releases or Logo Comics for titles. VerseDB and Metron use tokens, and Comic Vine uses an API key. Enter them separately on TV. The offline Grand Comics Database index is optional. An online GCD token is separate. Credentials are stored in the TV Keychain. Using the same provider account on several devices can share its request quota.
 
 ## Reference revisions
 
@@ -14,10 +26,6 @@ Open a comic, select an issue, then use Left and Right to turn pages or panels. 
 - PanelPunk iPad `fb19de237dbf5699bc80e3d6cd1ce82addff849a`, pinned by the successful PanelPunk Local IPA run [48469436441](https://github.com/weaselman5/PanelPunk-Build/actions/runs/48469436441).
 - StreamPunk tvOS `ffc74c499995f023c7e0680f66921432e82143d5`, pinned by the successful Punk-Mac tvOS run [48691279584](https://github.com/weaselman5/PanelPunk-Build/actions/runs/48691279584). The cinematic layout supplies the 68% artwork field and backdrop mask values.
 
-## Scope and device validation
+## Physical TV checks
 
-The Apple TV target uses Suwayomi as its reading source. The iPad Keiyoushi bridge requires `MExtensionServer.jar` and `OpenJDKRuntime.framework`; direct BatCave and XOXO were not enabled on tvOS. Test server-side extensions only through a configured, authorized source. No live server or physical Apple TV was available in the build session.
-
-Physical-device checks include package signing and install, authenticated content and direct issue selection, loading and retry, Select and Back focus, zoom and panning, Guided View across page boundaries, landscape splash art, paired pages, and Resume after a relaunch.
-
-Deferred work includes ComicVine and Metron metadata integration and category filters, title-logo and artwork matching, advanced shelf layout and customization, iPad CloudKit synchronization, My Lists, Punk Roulette, and Top Shelf.
+Verify signing, QR transfer, direct source access, authenticated metadata, reader focus and Guided View with a real issue. The simulator uses synthetic data for the library and reader checks. See [transfer development notes](../TVJava/transfer/README.md) for the bundled script.

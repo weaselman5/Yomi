@@ -592,7 +592,7 @@ struct TVHome: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("My Library").font(.largeTitle.bold())
                 if let source {
-                    TVLibraryMenu(collection: collection, source: source, releases: feeds.releases, upcoming: feeds.upcoming)
+                    TVLibraryMenu(collection: collection, source: source, releases: feeds.releases, upcoming: feeds.upcoming, open: open)
                     shelf(readingShelf, source: source)
                     shelf(TVShelf(id: .books, comics: collection.all), source: source)
                     shelf(TVShelf(id: .watchlist, comics: library), source: source)
@@ -991,7 +991,7 @@ struct TVPoster: View {
                 TVArtwork(path: comic.cover, source: source, fill: true, comicID: comic.id)
                     .frame(width: 188, height: 282)
                     .overlay {
-                        if let hub = comic.hub {
+                        if let hub = comic.hub ?? (comic.cover == nil ? comic.title : nil) {
                             ZStack {
                                 LinearGradient(colors: [.black.opacity(0.25),.black.opacity(0.88)], startPoint: .top, endPoint: .bottom)
                                 Text(hub).multilineTextAlignment(.center).font(.headline.bold()).minimumScaleFactor(0.65).padding(10)
@@ -1107,6 +1107,19 @@ private struct TVComicDetail: View {
     @State private var error: String?
     @State private var retry = 0
 
+    private func updateProfile() {
+        guard !Task.isCancelled, detail != nil || info != nil else { return }
+        let old = collection.profiles?[comic.id]
+        let profile = TVProfile(writer: old?.writer ?? detail?.author, artist: old?.artist,
+            publisher: info?.publisher ?? old?.publisher,
+            genres: info?.genres.isEmpty == false ? info?.genres ?? [] : old?.genres ?? detail?.genre ?? [])
+        guard old != profile else { return }
+        store.update(namespace) { value in
+            if value.profiles == nil { value.profiles = [:] }
+            value.profiles?[comic.id] = profile
+        }
+    }
+
     private var key: String { "tv.issues." + source.scope + "." + comic.id }
 
     var body: some View {
@@ -1135,8 +1148,16 @@ private struct TVComicDetail: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 325), alignment: .leading)], alignment: .leading, spacing: 20) {
                         ForEach(issues) { issue in
                             let read = marks.contains { $0.issue.id == issue.id && $0.progress.completed }
-                            Button((read ? "✓ " : "") + issue.name) { Task { await open(issue) } }
+                            let mark = TVBookmark(comic: comic, issue: issue)
+                            let pinned = collection.bookmarks?[mark.id] != nil
+                            Button((pinned ? "★ " : "") + (read ? "✓ " : "") + issue.name) { Task { await open(issue) } }
                                 .contextMenu {
+                                    Button(pinned ? "Remove Bookmark" : "Bookmark Issue") {
+                                        store.update(namespace) { value in
+                                            if pinned { value.bookmarks?[mark.id] = nil }
+                                            else { value.addBookmark(mark) }
+                                        }
+                                    }
                                     Button(read ? "Mark Unread" : "Mark Read") {
                                         store.update(namespace) {
                                             $0.progress.removeAll { $0.comic.id == comic.id && $0.issue.id == issue.id }
@@ -1157,16 +1178,13 @@ private struct TVComicDetail: View {
             }.padding(.bottom, 55)
         }
         .background(Color.black.ignoresSafeArea())
-        .task { info = await TVFeeds.enrich(comic.title) }
-        .task { detail = try? await source.detail(comic.remoteID, path: comic.path) }
-        .onChange(of: info?.id) { _, _ in
-            guard let info else { return }
-            store.update(namespace) { value in
-                if value.profiles == nil { value.profiles = [:] }
-                let old = value.profiles?[comic.id]
-                value.profiles?[comic.id] = TVProfile(writer: old?.writer ?? detail?.author, artist: old?.artist,
-                    publisher: info.publisher ?? old?.publisher, genres: info.genres.isEmpty ? old?.genres ?? detail?.genre ?? [] : info.genres)
-            }
+        .task {
+            detail = try? await source.detail(comic.remoteID, path: comic.path)
+            updateProfile()
+        }
+        .task {
+            info = await TVFeeds.enrich(comic.title)
+            updateProfile()
         }
         .task(id: retry) {
             if let data = try? Data(contentsOf: TVFiles.file(key)),

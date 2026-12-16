@@ -106,6 +106,10 @@ struct TVMetadataDetail: View {
 }
 
 struct TVDiscover: View {
+    @AppStorage("ppVersePrimary") private var preferVerse = false
+    private static let paths: [PanelPunkDiscovery.Directory:String] = [
+        .characters:"characters", .teams:"teams", .creators:"creators", .arcs:"story-arcs"
+    ]
     let source: TVComicSource
     let feeds: TVFeeds
     let collection: TVCollection
@@ -125,12 +129,18 @@ struct TVDiscover: View {
                         NavigationLink(group) { TVIndex(title: group, collection: collection, source: source) }
                     }
                 }
+                let verse = preferVerse && PanelPunkVerse.enabled
                 Text("Creators and worlds").font(.title2.bold())
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 410))], spacing: 22) {
                     ForEach(PanelPunkDiscovery.Directory.allCases) { dir in
-                        NavigationLink(dir.rawValue) { TVDirectory(title: dir.rawValue, source: source, directory: dir) }
+                        if verse, let path = Self.paths[dir] {
+                            NavigationLink(dir.rawValue) { TVDirectory(title: dir.rawValue, source: source, path: path) }
+                            NavigationLink(dir.rawValue + " · Original") { TVDirectory(title: dir.rawValue, source: source, directory: dir) }
+                        } else {
+                            NavigationLink(dir.rawValue) { TVDirectory(title: dir.rawValue, source: source, directory: dir) }
+                        }
                     }
-                    ForEach(["universes","characters","teams","creators","story-arcs"], id: \.self) { path in
+                    ForEach(verse ? ["universes"] : ["universes","characters","teams","creators","story-arcs"], id: \.self) { path in
                         NavigationLink("VerseDB · " + path.capitalized) {
                             TVDirectory(title: path.capitalized, source: source, path: path)
                         }

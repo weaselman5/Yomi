@@ -19,12 +19,17 @@ struct TVParityCheck: View {
 
     @MainActor private func verify() async throws {
         let file = URL.temporaryDirectory.appendingPathComponent("fixture.json")
-        let input = try Data(contentsOf: file)
+        struct Envelope: Decodable { let key, sealed: Data }
+        let envelope = try JSONDecoder().decode(Envelope.self, from: Data(contentsOf: file))
+        let box = try ChaChaPoly.SealedBox(combined: envelope.sealed)
+        let input = try ChaChaPoly.open(box, using: SymmetricKey(data: envelope.key))
         let backup = try JSONDecoder().decode(TVBackup.self, from: input)
         var library: [String: TVCollection] = [:]
         let a = backup.merge(into: &library, mode: .guided)
         let key = "local-batcave"
         guard a.0 == 2, a.1 == 1, let first = library[key]?.progress.first,
+              library[key]?.bookmarks?.values.first?.issue.path == "/story/2",
+              library[key]?.progress.count == 1,
               first.issue.path == "/story/1", first.progress.page == 5, first.progress.mode == .guided,
               library[key]?.categories["Drama"]?.contains(first.comic.id) == true,
               library["local-xoxocomics"]?.books.count == 1 else { throw Check.mapping }
@@ -34,7 +39,7 @@ struct TVParityCheck: View {
         let stored = try JSONEncoder().encode(library)
         let roundTrip = try JSONDecoder().decode([String: TVCollection].self, from: stored)
         guard b.1 == 0, roundTrip[key]?.progress.first?.progress.page == 10,
-              roundTrip[key]?.favorites.count == 1, roundTrip[key]?.all.count == 1 else { throw Check.merge }
+              roundTrip[key]?.bookmarks?.count == 1, roundTrip[key]?.favorites.count == 1, roundTrip[key]?.all.count == 1 else { throw Check.merge }
         guard Bundle.main.url(forResource: "transfer", withExtension: "txt") != nil,
               TVReceiver.makeQR("http://192.168.1.2:52000/library#" + String(repeating: "a", count: 64)) != nil else { throw Check.resources }
         var test = TVRowOrder()

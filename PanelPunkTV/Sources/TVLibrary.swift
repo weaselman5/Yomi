@@ -1,12 +1,23 @@
 import SwiftUI
 import CryptoKit
 
-struct TVProfile: Codable {
+struct TVProfile: Codable, Equatable {
     let writer, artist, publisher: String?
     let genres: [String]
 }
 
+struct TVBookmark: Codable, Identifiable {
+    let comic: TVComic
+    let issue: SuwayomiChapterItem
+    var id: String { "\(comic.id)_c\(issue.id)" }
+}
+
 struct TVCollection: Codable {
+    var bookmarks: [String:TVBookmark]?
+    mutating func addBookmark(_ mark: TVBookmark) {
+        if bookmarks == nil { bookmarks = [:] }
+        bookmarks?[mark.id] = mark
+    }
     var profiles: [String:TVProfile]?
     var saved: [TVComic] = []
     var favorites: [TVComic] = []
@@ -89,6 +100,8 @@ struct TVBackup: Decodable {
         let mangaId, name, path: String
         let chapterNumber: Float?
         let isRead: Bool
+        let isBookmarked: Bool?
+        let progress: Double?
         let readAt: String?
         let lastPageRead: Int?
     }
@@ -146,6 +159,11 @@ struct TVBackup: Decodable {
                     guard let path = unwrapped(state.path, source: source), valid(path, for: source) else { continue }
                     let issue = SuwayomiChapterItem(id: TVExtension.key(path), index: 0, name: state.name,
                         chapterNumber: state.chapterNumber ?? -1, pageCount: nil, uploadDate: nil, scanlator: nil, read: state.isRead, path: path)
+                    if state.isBookmarked == true {
+                        let mark = TVBookmark(comic: comic, issue: issue)
+                        if collection.bookmarks?[mark.id] == nil { collection.addBookmark(mark) }
+                    }
+                    guard state.isRead || (state.lastPageRead ?? 0) > 0 || (state.progress ?? 0) > 0 else { continue }
                     let date = (state.readAt ?? book.lastReadAt).flatMap { dates.date(from: $0) } ?? .distantPast
                     let mark = TVReadingProgress(page: max(0,min(4999,state.lastPageRead ?? 0)), mode: mode,
                                                  completed: state.isRead, updated: date)
@@ -173,6 +191,7 @@ struct TVLibraryMenu: View {
     let source: TVComicSource
     var releases: [TVComic] = []
     var upcoming: [TVComic] = []
+    let open: (TVComic, SuwayomiChapterItem) async -> Void
     @State private var pick: TVComic?
     private func matching(_ items: [TVComic]) -> [TVComic] {
         let names = Set(collection.all.map { PanelPunkMetron.normalized(PanelPunkMetron.base($0.title)) })
@@ -205,7 +224,26 @@ struct TVLibraryMenu: View {
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 390))], spacing: 18) {
             link("All Comics", collection.all)
+            if let bookmarks = collection.bookmarks, !bookmarks.isEmpty {
+                NavigationLink("Bookmarked Issues · \(bookmarks.count)") {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 22) {
+                            Text("Bookmarked Issues").font(.largeTitle.bold())
+                            ForEach(bookmarks.values.sorted { $0.comic.title == $1.comic.title
+                                ? $0.issue.name.localizedStandardCompare($1.issue.name) == .orderedAscending
+                                : $0.comic.title < $1.comic.title }) { bookmark in
+                                Button(bookmark.comic.title + " · " + bookmark.issue.name) {
+                                    Task { await open(bookmark.comic, bookmark.issue) }
+                                }
+                            }
+                        }.padding(60)
+                    }.background(Color.black.ignoresSafeArea()).buttonStyle(TVActionStyle())
+                }.buttonStyle(TVActionStyle())
+            }
             link("Reading", reading)
+            link("Plan to Read", collection.all.filter { collection.status[$0.id] == "planToRead" })
+            link("On Hold", collection.all.filter { collection.status[$0.id] == "onHold" })
+            link("Dropped", collection.all.filter { collection.status[$0.id] == "dropped" })
             link("Completed", collection.all.filter { collection.status[$0.id] == "completed" })
             link("Read Issues", completed)
             link("New Issues", matching(releases))
@@ -227,6 +265,8 @@ struct TVLibraryMenu: View {
 }
 
 struct TVBookSettings: View {
+    private static let labels = ["reading":"Reading","completed":"Completed","onHold":"On hold",
+                                 "planToRead":"Plan to read","dropped":"Dropped","none":"Not set"]
     let comic: TVComic
     let namespace: String
     @ObservedObject var store: TVCollections
@@ -253,9 +293,9 @@ struct TVBookSettings: View {
                 Button(added ? "Remove from Library" : "Add to Library") {
                     store.toggle(comic, in: namespace, \.books)
                 }
-                Menu("Reading Status · " + (collection.status[comic.id] ?? "Not set")) {
+                Menu("Reading Status · " + (Self.labels[collection.status[comic.id] ?? "none"] ?? "Not set")) {
                     ForEach(["reading","planToRead","completed","onHold","dropped","none"], id: \.self) { choice in
-                        Button(choice) {
+                        Button(Self.labels[choice] ?? choice) {
                             store.update(namespace) { value in
                                 value.status[comic.id] = choice
                                 if !value.books.contains(where: { $0.id == comic.id }) { value.books.append(comic) }
