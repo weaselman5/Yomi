@@ -65,3 +65,8 @@ if [[ ! -s "$file" ]]; then
 fi
 cat "$file"
 grep -q '^PASS' "$file"
+# Launch the normal Home path in a second process, with a fresh JVM.
+xcrun simctl terminate "$id" "$bundle" || true
+xcrun simctl launch --stderr="$ROOT/home.log" "$id" "$bundle"
+sleep 45
+xcrun simctl io "$id" screenshot "$ROOT/home.png"

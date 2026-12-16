@@ -56,6 +56,9 @@ actor TVEngine {
             if let handle { handles[ext] = handle }
             guard status == 200 else {
                 let msg = String(decoding: data.prefix(2048), as: UTF8.self)
+                if status == 401 || status == 403 {
+                    throw TVExtensionError(message: "\(ext.name) denied access (HTTP \(status)). Try another source in Settings.")
+                }
                 let denied = msg.localizedCaseInsensitiveContains("cloudflare") || msg.contains("403")
                 throw TVExtensionError(message: denied
                     ? "\(ext.name) requires website verification. Choose another source in Settings."
@@ -121,6 +124,11 @@ actor TVEngine {
     func pages(_ ext: TVExtension, _ issue: SuwayomiChapterItem) async throws -> [TVComicPage] {
         guard let path = issue.path else { throw TVSourceError.invalidResponse }
         let items: [Page] = try await call(ext, "getPageList", ["chapterData":["url":path,"name":issue.name]])
+        #if targetEnvironment(simulator)
+        if let first = items.first?.imageUrl, let url = URL(string: first) {
+            NSLog("Page delivery %@ %@ %@", url.scheme ?? "", url.scheme == "https" ? url.host ?? "" : "JNI", url.pathExtension)
+        }
+        #endif
         guard (1...5000).contains(items.count) else { throw TVSourceError.emptyIssue }
         return try items.enumerated().map { index, item in
             guard let raw = item.imageUrl, let url = URL(string: raw), ["https","keiyoushi-image"].contains(url.scheme) else {
@@ -163,7 +171,9 @@ enum TVEngineCheck {
                     let pages = try await source.pages(first.id, issue)
                     report += "\(ext.name) returned \(pages.count) pages\n"
                     step = "first image"
+                    report += "\(ext.name) image scheme \(pages[0].url.scheme ?? "missing")\n"
                     let bytes = try await source.request(pages[0].url, headers: pages[0].headers)
+                    report += "\(ext.name) first image bytes \(bytes.count)\n"
                     guard let input = CGImageSourceCreateWithData(bytes as CFData, nil),
                           CGImageSourceCreateImageAtIndex(input, 0, nil) != nil else { throw TVSourceError.invalidImage }
                     report += "\(ext.name) decoded first page\n"

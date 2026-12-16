@@ -38,7 +38,11 @@ private struct TVResume: Codable, Identifiable {
 private struct TVHome: View {
     @AppStorage("tv.source.address") private var address = ""
     @AppStorage("tv.source.username") private var username = ""
-    @AppStorage("tv.source.id") private var selectedSource = ""
+    @AppStorage("tv.source.id") private var serverSource = ""
+    private var selectedSource: String {
+        get { local?.sourceID ?? serverSource }
+        nonmutating set { if local == nil { serverSource = newValue } }
+    }
     @AppStorage("tv.reader.default") private var readingMode = TVReadingMode.full
     @AppStorage("tv.hero.rotate") private var rotate = true
     @AppStorage("ppPageTurnSound") private var pageTurnSound = false
@@ -58,6 +62,7 @@ private struct TVHome: View {
     @State private var draftUsername = ""
     @State private var route = Route.home
     @State private var catalogRefresh = 0
+    @State private var loadingCatalog = false
     @State private var presented: TVReaderPresentation?
     @State private var isOpening = false
     @State private var openError: String?
@@ -67,7 +72,7 @@ private struct TVHome: View {
     @AppStorage("tv.source.mode") private var mode = ""
     private var local: TVExtension? {
         guard TVExtension.available else { return nil }
-        if mode.isEmpty && address.isEmpty { return .batcave }
+        if mode.isEmpty && address.isEmpty { return .xoxocomics }
         return TVExtension(rawValue: mode)
     }
     private var source: TVComicSource? {
@@ -217,12 +222,21 @@ private struct TVHome: View {
 
     private var empty: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text(error ?? (source == nil ? "Connect a comic source" : "Find comics from your source"))
-                .font(.title2)
-            if source == nil { Button("Source Settings") { route = .settings } }
-            else { Button("Reload Catalog") { catalogRefresh += 1 } }
+            if let local {
+                Label(local.name, systemImage: "appletv").font(.headline).foregroundStyle(cream)
+            }
+            if loadingCatalog {
+                ProgressView("Loading catalog…")
+            } else {
+                Text(error ?? (source == nil ? "Connect a comic source" : "No comics to show yet"))
+                    .font(.title2)
+                if source != nil {
+                    Button("Reload Catalog") { catalogRefresh += 1 }.buttonStyle(TVCardStyle())
+                }
+            }
+            Button("Source Settings") { route = .settings }.buttonStyle(TVCardStyle())
         }
-        .padding(64)
+        .frame(maxWidth: 1050, alignment: .leading)
     }
 
     private var myLibrary: some View {
@@ -305,13 +319,15 @@ private struct TVHome: View {
                     ForEach(TVExtension.allCases, id: \.rawValue) { item in
                         Button {
                             mode = item.rawValue
-                            selectedSource = item.sourceID
                             catalogRefresh += 1
                         } label: {
                             Label(item.name, systemImage: local == item ? "checkmark.circle.fill" : "circle")
                         }
+                        .buttonStyle(TVCardStyle(selected: local == item))
                     }
-                    Button("Use Suwayomi") { mode = "server" }
+                    if local != nil {
+                        Button("Use Suwayomi") { mode = "server" }
+                    }
                 }
                 if local == nil {
                     TextField("Suwayomi HTTPS URL", text: $draftAddress)
@@ -354,13 +370,16 @@ private struct TVHome: View {
     }
 
     private func refresh() async {
+        loadingCatalog = false
+        error = nil
         guard let source else { sources = []; popular = []; latest = []; return }
         let captured = tag
         sources = []
         popular = []
         latest = []
         index = 0
-        error = nil
+        loadingCatalog = true
+        defer { if captured == tag { loadingCatalog = false } }
         do {
             let available = try await source.sources()
             guard !Task.isCancelled, captured == tag else { return }

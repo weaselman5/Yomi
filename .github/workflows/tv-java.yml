@@ -52,7 +52,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         id: cache
         with:
           path: ${{ runner.temp }}/probe/vm
@@ -60,12 +60,12 @@ jobs:
       - name: Cross-compile Zero and libffi
         if: steps.cache.outputs.cache-hit != 'true'
         run: bash TVJava/runtime.sh
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v5
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/probe/vm
           key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh', 'TVJava/no-subprocess.py') }}
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           name: tv-engine
           path: ${{ runner.temp }}/probe/engine

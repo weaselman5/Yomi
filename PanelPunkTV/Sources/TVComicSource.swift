@@ -144,7 +144,10 @@ struct TVComicSource: Sendable {
 
     func request(_ url: URL, accept: String? = nil, headers: [String: String]? = nil) async throws -> Data {
         if local != nil, url.scheme == "keiyoushi-image", let id = url.host {
-            let (status, _, bytes) = await KeiyoushiJVMHost.shared.image(withId: id)
+            let (status, type, bytes) = await KeiyoushiJVMHost.shared.image(withId: id)
+            #if targetEnvironment(simulator)
+            NSLog("Extension image status %d type %@ bytes %d", status, type ?? "unknown", bytes?.count ?? 0)
+            #endif
             guard status == 200, let bytes else { throw TVSourceError.invalidImage }
             return bytes
         }
@@ -166,6 +169,9 @@ struct TVComicSource: Sendable {
         }
         let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw TVSourceError.invalidResponse }
+        #if targetEnvironment(simulator)
+        if local != nil { NSLog("Direct image %@ status %d type %@ bytes %d", url.host ?? "", http.statusCode, http.mimeType ?? "", data.count) }
+        #endif
         guard (200..<300).contains(http.statusCode) else {
             throw TVSourceError.http(http.statusCode, http.value(forHTTPHeaderField: "Retry-After"))
         }
