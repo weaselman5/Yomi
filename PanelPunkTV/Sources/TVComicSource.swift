@@ -161,6 +161,12 @@ struct TVComicSource: Sendable {
                 where ["referer","origin","accept","accept-language"].contains(key.lowercased()) {
                 request.setValue(value, forHTTPHeaderField: key)
             }
+            if request.value(forHTTPHeaderField: "Referer") == nil {
+                request.setValue(local.home.absoluteString + "/", forHTTPHeaderField: "Referer")
+            }
+            if request.value(forHTTPHeaderField: "Accept") == nil {
+                request.setValue("image/*", forHTTPHeaderField: "Accept")
+            }
             request.setValue(TVEngine.agent, forHTTPHeaderField: "User-Agent")
         }
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
@@ -172,6 +178,15 @@ struct TVComicSource: Sendable {
         #if targetEnvironment(simulator)
         if local != nil { NSLog("Direct image %@ status %d type %@ bytes %d", url.host ?? "", http.statusCode, http.mimeType ?? "", data.count) }
         #endif
+        // XOXO's own extension accepts image bodies sent with a 404.
+        if local == .xoxocomics, http.statusCode == 404, http.mimeType?.hasPrefix("image/") == true { return data }
+        if local != nil, http.mimeType == "text/html" {
+            #if targetEnvironment(simulator)
+            NSLog("Unexpected HTML. Redirected %d. File suffix %@. Referer set %d", http.url != url ? 1 : 0,
+                  http.url?.pathExtension ?? "", request.value(forHTTPHeaderField: "Referer") == nil ? 0 : 1)
+            #endif
+            throw TVSourceError.invalidImage
+        }
         guard (200..<300).contains(http.statusCode) else {
             throw TVSourceError.http(http.statusCode, http.value(forHTTPHeaderField: "Retry-After"))
         }

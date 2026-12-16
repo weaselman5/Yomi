@@ -530,6 +530,18 @@ private struct TVPoster: View {
     }
 }
 
+private struct TVActionStyle: ButtonStyle {
+    @Environment(\.isFocused) private var focused
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(focused ? Color.black : Color.white)
+            .padding(.horizontal, 26).padding(.vertical, 16)
+            .background(focused ? Color.white : Color(white: 0.20), in: Capsule())
+            .scaleEffect(configuration.isPressed ? 0.96 : focused ? 1.06 : 1)
+    }
+}
+
 private struct TVHero<Controls: View>: View {
     let title: String
     let cover: String?
@@ -559,6 +571,7 @@ private struct TVHero<Controls: View>: View {
                     Text(title).font(.system(size: 60, weight: .bold)).lineLimit(3)
                     if let synopsis { Text(synopsis).font(.body).lineLimit(4) }
                     HStack(spacing: 18, content: controls)
+                        .buttonStyle(TVActionStyle())
                 }
                 .frame(maxWidth: geometry.size.width * 0.68, alignment: .leading)
                 .padding(40)

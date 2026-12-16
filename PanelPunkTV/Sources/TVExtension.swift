@@ -162,21 +162,25 @@ enum TVEngineCheck {
                     let source = TVComicSource(local: ext)
                     let catalog = try await source.catalog(ext.sourceID, page: 1)
                     report += "\(ext.name) returned \(catalog.mangaList.count) titles\n"
-                    guard let first = catalog.mangaList.first else { continue }
-                    step = "issues"
-                    let issues = try await source.issues(first.id, path: first.url)
-                    report += "\(ext.name) returned \(issues.count) issues\n"
-                    guard let issue = issues.first else { continue }
-                    step = "page list"
-                    let pages = try await source.pages(first.id, issue)
-                    report += "\(ext.name) returned \(pages.count) pages\n"
-                    step = "first image"
-                    report += "\(ext.name) image scheme \(pages[0].url.scheme ?? "missing")\n"
-                    let bytes = try await source.request(pages[0].url, headers: pages[0].headers)
-                    report += "\(ext.name) first image bytes \(bytes.count)\n"
-                    guard let input = CGImageSourceCreateWithData(bytes as CFData, nil),
-                          CGImageSourceCreateImageAtIndex(input, 0, nil) != nil else { throw TVSourceError.invalidImage }
-                    report += "\(ext.name) decoded first page\n"
+                    for (index, first) in catalog.mangaList.prefix(3).enumerated() {
+                        do {
+                            step = "issues"
+                            let issues = try await source.issues(first.id, path: first.url)
+                            report += "\(ext.name) sample \(index+1) returned \(issues.count) issues\n"
+                            guard let issue = issues.first else { continue }
+                            step = "page list"
+                            let pages = try await source.pages(first.id, issue)
+                            report += "\(ext.name) returned \(pages.count) pages\n"
+                            step = "first image"
+                            let bytes = try await source.request(pages[0].url, headers: pages[0].headers)
+                            guard let input = CGImageSourceCreateWithData(bytes as CFData, nil),
+                                  CGImageSourceCreateImageAtIndex(input, 0, nil) != nil else { throw TVSourceError.invalidImage }
+                            report += "\(ext.name) decoded first page (\(bytes.count) bytes)\n"
+                            break
+                        } catch {
+                            report += "\(ext.name) sample \(index+1) stopped at \(step). \(error.localizedDescription)\n"
+                        }
+                    }
                 } catch {
                     report += "\(ext.name) stopped at \(step). \(error.localizedDescription)\n"
                 }
