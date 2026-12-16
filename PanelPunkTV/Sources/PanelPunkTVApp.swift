@@ -53,6 +53,16 @@ struct TVResume: Codable, Identifiable {
 }
 
 @main struct PanelPunkTVApp: App {
+    @State private var showStartup = !ProcessInfo.processInfo.arguments.contains {
+        ["-homeCheck", "-checkExtensions"].contains($0)
+    }
+    private var home: some View {
+        TVHome()
+            .preferredColorScheme(.dark)
+            .modifier(PanelPunkStartup(isPresented: $showStartup))
+            .onOpenURL { _ in showStartup = false }
+    }
+
     var body: some Scene {
         WindowGroup {
             #if targetEnvironment(simulator)
@@ -63,10 +73,10 @@ struct TVResume: Codable, Identifiable {
             } else if ProcessInfo.processInfo.arguments.contains("-batCheck") {
                 BatCaveCheck {}
             } else {
-                TVHome().preferredColorScheme(.dark)
+                home
             }
             #else
-            TVHome().preferredColorScheme(.dark)
+            home
             #endif
         }
     }
