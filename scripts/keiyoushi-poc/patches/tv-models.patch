@@ -2,22 +2,16 @@ diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/Page.kt b/s
 index f1914a5..58147a8 100644
 --- a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/Page.kt
 +++ b/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/Page.kt
-@@ -10,6 +10,8 @@ open class Page(
-     var imageUrl: String? = null,
-     @Transient var uri: Uri? = null, // Deprecated but can't be deleted due to extensions
+@@ -12,2 +12,4 @@ open class Page(
  ) : ProgressListener {
 +    var musicKey: String? = null
 +
      val number: Int
-         get() = index + 1
- 
 diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SChapter.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SChapter.kt
 index 0fb8d83..3764598 100644
 --- a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SChapter.kt
 +++ b/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SChapter.kt
-@@ -6,6 +6,11 @@ import kotlinx.serialization.json.JsonObject
- import java.io.Serializable
- 
+@@ -8,2 +8,7 @@ import java.io.Serializable
  interface SChapter : Serializable {
 +    data class Thumbnail(val url: String, val aspectRatio: Double)
 +    var thumbnail: Thumbnail?
@@ -25,15 +19,11 @@ index 0fb8d83..3764598 100644
 +    var scanlators: List<String>
 +
      var url: String
- 
-     var name: String
 diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SChapterImpl.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SChapterImpl.kt
 index 9fdd65f..3af0935 100644
 --- a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SChapterImpl.kt
 +++ b/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SChapterImpl.kt
-@@ -5,6 +5,12 @@ package eu.kanade.tachiyomi.source.model
- import kotlinx.serialization.json.JsonObject
- 
+@@ -7,2 +7,8 @@ import kotlinx.serialization.json.JsonObject
  class SChapterImpl : SChapter {
 +    override var thumbnail: SChapter.Thumbnail? = null
 +    override var hasMusic: Boolean = false
@@ -42,19 +32,27 @@ index 9fdd65f..3af0935 100644
 +        set(value) { scanlator = value.joinToString(", ") }
 +
      override lateinit var url: String
- 
-     override lateinit var name: String
 diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SManga.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SManga.kt
-index 11bc621..6ebe531 100644
+index 11bc621..435c426 100644
 --- a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SManga.kt
 +++ b/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SManga.kt
-@@ -6,6 +6,16 @@ import kotlinx.serialization.json.JsonObject
- import java.io.Serializable
- 
+@@ -8,2 +8,24 @@ import java.io.Serializable
  interface SManga : Serializable {
 +    enum class ContentRating { Everyone, Teen, Mature, Adults }
 +    enum class ReadingMode { LeftToRight, RightToLeft, Webtoon, Vertical }
-+    enum class Tracker { AniList, AnimePlanet, Bangumi, Comick, Hikka, Kitsu, MangaBaka, MangaUpdates, MyAnimeList, NovelUpdates, Shikimori }
++    enum class Tracker {
++        AniList,
++        AnimePlanet,
++        Bangumi,
++        Comick,
++        Hikka,
++        Kitsu,
++        MangaBaka,
++        MangaUpdates,
++        MyAnimeList,
++        NovelUpdates,
++        Shikimori,
++    }
 +
 +    var contentRating: ContentRating?
 +    var readingMode: ReadingMode?
@@ -63,15 +61,11 @@ index 11bc621..6ebe531 100644
 +    var genres: List<String>
 +
      var url: String
- 
-     var title: String
 diff --git a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SMangaImpl.kt b/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SMangaImpl.kt
 index a4182d9..55de76a 100644
 --- a/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SMangaImpl.kt
 +++ b/server/src/main/kotlin/eu/kanade/tachiyomi/source/model/SMangaImpl.kt
-@@ -5,6 +5,14 @@ package eu.kanade.tachiyomi.source.model
- import kotlinx.serialization.json.JsonObject
- 
+@@ -7,2 +7,10 @@ import kotlinx.serialization.json.JsonObject
  class SMangaImpl : SManga {
 +    override var contentRating: SManga.ContentRating? = null
 +    override var readingMode: SManga.ReadingMode? = null
@@ -82,5 +76,3 @@ index a4182d9..55de76a 100644
 +        set(value) { genre = value.joinToString(", ") }
 +
      override lateinit var url: String
- 
-     override lateinit var title: String
