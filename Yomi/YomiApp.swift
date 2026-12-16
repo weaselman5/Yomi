@@ -186,10 +186,14 @@ struct YomiApp: App {
     /// False while the library couldn't be opened — every *Queries call force-unwraps `appDatabase`, so nothing that
     /// reads it may start until it is (S185: `DatabaseFailureView` replaces the old launch `fatalError`).
     @State private var databaseOpen: Bool
+    @State private var showStartup: Bool
 
     init() {
         let opened = DatabaseManager.shared.open()
         _databaseOpen = State(initialValue: opened)
+        // Never obscure authentication, database recovery or the reader test fixture.
+        _showStartup = State(initialValue: opened && !Self.readerFixture && !AppSettings.shared.appLockEnabled
+            && UIImage(named: "panelpunk-logo") != nil)
         // Start watching the network now, so the first download already knows whether it's on Wi-Fi.
         _ = NetworkMonitor.shared
         if opened { Self.startDatabaseServices() }
@@ -257,6 +261,7 @@ struct YomiApp: App {
             Group {
                 if databaseOpen {
                     rootView
+                        .modifier(PanelPunkStartup(isPresented: showOnboarding ? .constant(false) : $showStartup))
                 } else {
                     DatabaseFailureView(error: DatabaseManager.shared.openError) {
                         guard DatabaseManager.shared.open() else { return }
@@ -296,6 +301,7 @@ struct YomiApp: App {
                         AppLockView { isLocked = false }
                     } else {
                         OnboardingView()
+                            .modifier(PanelPunkStartup(isPresented: $showStartup))
                     }
                 }
                 .overlay {

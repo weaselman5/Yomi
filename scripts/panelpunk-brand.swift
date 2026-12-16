@@ -72,11 +72,7 @@ let info: [String:Any] = ["author":"xcode","version":1]
 try save(wordmark(true),"PanelPunkWordmark.imageset/light.png")
 try save(wordmark(false),"PanelPunkWordmark.imageset/dark.png")
 try json(["info":info,"images":[["idiom":"universal","filename":"light.png"],["idiom":"universal","filename":"dark.png","appearances":[["appearance":"luminosity","value":"dark"]]]]],"PanelPunkWordmark.imageset/Contents.json")
-let launch = render(300,150,background:nil) {
-    logo(x: 103, y: 53, size: 94)
-    label("PANEL",x:22,y:8,size:42,color:.white)
-    label("PUNK",x:158,y:8,size:42,color:red)
-}
-try save(launch,"PanelPunkLaunch.imageset/logo.png")
-try json(["info":info,"images":[["idiom":"universal","filename":"logo.png","scale":"1x"]]],"PanelPunkLaunch.imageset/Contents.json")
-try json(["info":info,"colors":[["idiom":"universal","color":["color-space":"srgb","components":["red":"0.035","green":"0.035","blue":"0.045","alpha":"1.000"]]]]],"PanelPunkLaunchBackground.colorset/Contents.json")
+// Start on the same black field as the first animation frame.
+try save(Data(contentsOf: URL(fileURLWithPath: "scripts/panelpunk-logo.png")), "panelpunk-logo.imageset/logo.png")
+try json(["info":info,"images":[["idiom":"universal","filename":"logo.png","scale":"1x"]]],"panelpunk-logo.imageset/Contents.json")
+try json(["info":info,"colors":[["idiom":"universal","color":["color-space":"srgb","components":["red":"0","green":"0","blue":"0","alpha":"1.000"]]]]],"PanelPunkLaunchBackground.colorset/Contents.json")
