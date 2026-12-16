@@ -25,3 +25,40 @@ for layout in ShelfLayout.allCases {
     precondition(ShelfSnapshot(layout: layout, resume: [issue], releases: more, resumeCount: -1, releaseCount: 0).cards.isEmpty)
 }
 print("PASS TV Top Shelf layouts, counts, progress, scoped links and privacy")
+
+let poster = URL(string: "https://batcave.biz/uploads/posts/hd/1234.webp")!
+let pullbox = URL(string: "https://s3.amazonaws.com/comicgeeks/comics/covers/medium-8133696.jpg?1797008852")!
+let local = URL(fileURLWithPath: "/tmp/cover.jpg")
+let localCard = ShelfCard(.resume, scope: "local-batcave", key: "1", title: "A",
+                          detail: "Page 2", imageKey: "v1", cover: poster)
+let releaseCard = ShelfCard(.releases, scope: "reader", key: "2", title: "B",
+                            detail: "", imageKey: "v1", cover: pullbox)
+for card in [localCard, releaseCard] {
+    let bytes = try JSONEncoder().encode(card)
+    let restored = try JSONDecoder().decode(ShelfCard.self, from: bytes)
+    let image = restored.imageURL { preconditionFailure("Public images must not touch the file cache") }
+    precondition(image == (card.section == .resume ? poster : pullbox))
+    precondition(card.itemIdentifier(image: image!) != card.id)
+    precondition(card.itemIdentifier(image: image!) != card.itemIdentifier(image: local))
+    precondition(restored.link == card.link)
+    var legacy = try JSONSerialization.jsonObject(with: bytes) as! [String:Any]
+    legacy.removeValue(forKey: "publicCover")
+    let old = try JSONDecoder().decode(ShelfCard.self, from: JSONSerialization.data(withJSONObject: legacy))
+    precondition(old.imageURL { local } == local && old.link == card.link)
+}
+let privateCard = ShelfCard(.resume, scope: "https://private.example", key: "1",
+                            title: "A", detail: "", imageKey: "v1", cover: poster)
+precondition(privateCard.publicCover == nil && privateCard.imageURL { local } == local)
+for value in ["https://xoxocomic.com/images/series/test.jpg", "https://metron.cloud/media/issue/abc.jpg",
+              "https://blogger.googleusercontent.com/img/b/test.png"] {
+    precondition(ShelfArtwork.publicURL(URL(string: value))?.absoluteString == value)
+}
+for value in ["https://user:pass@batcave.biz/uploads/posts/hd/test.jpg", "https://private.example/test.png",
+              "https://s3.amazonaws.com/other-bucket/cover.jpg", "https://batcave.biz.example/uploads/posts/hd/test.jpg",
+              "https://metron.cloud/api/private.jpg", "http://xoxocomic.com/images/test.jpg",
+              poster.absoluteString + "?token=secret", poster.absoluteString + "#private", local.absoluteString] {
+    let card = ShelfCard(.releases, scope: "test", key: "2", title: "B", detail: "", imageKey: value, cover: URL(string: value))
+    let bytes = try JSONEncoder().encode(card)
+    precondition(card.publicCover == nil && !String(decoding: bytes, as: UTF8.self).contains(value))
+}
+print("PASS TV public artwork, private fallback, cache identity and build 35 migration")

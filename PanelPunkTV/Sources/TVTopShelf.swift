@@ -46,8 +46,10 @@ actor TVShelfPublisher {
         var comics: [String: TVComic] = [:]
         func card(_ section: ShelfSection, comic: TVComic, key: String, detail: String, progress: Double = 0) -> ShelfCard {
             let imageKey = [job.layout.rawValue, comic.cover ?? "", String(job.revision)].joined(separator: "\n")
+            let custom = FileManager.default.fileExists(atPath: TVFiles.file("cover-" + comic.id).path)
+            let cover = custom ? nil : source?.artwork(comic.cover)
             let item = ShelfCard(section, scope: job.scope, key: key, title: comic.title,
-                                 detail: detail, progress: progress, imageKey: imageKey)
+                                 detail: detail, progress: progress, imageKey: imageKey, cover: cover)
             comics[item.id] = comic
             return item
         }
@@ -67,7 +69,7 @@ actor TVShelfPublisher {
         }
         // Publish privacy changes and usable links immediately, even if a
         // cover server is slow. A title card never masks a later successful fetch.
-        let missing = snapshot.cards.filter { !ShelfStorage.contains($0.artwork + ".jpg") }
+        let missing = snapshot.cards.filter { $0.publicCover == nil && !ShelfStorage.contains($0.artwork + ".jpg") }
         for item in missing where !ShelfStorage.contains(item.artwork + "-title.jpg") {
             let data = autoreleasepool { Self.render(nil, title: item.title, layout: job.layout) }
             if let data { try ShelfStorage.write(data, to: item.artwork + "-title.jpg") }
@@ -79,9 +81,9 @@ actor TVShelfPublisher {
         }
         if previous != snapshot {
             try ShelfStorage.write(JSONEncoder().encode(snapshot), to: "snapshot")
-            let active = Set(snapshot.cards.map(\.artwork))
+            let active = Set(snapshot.cards.filter { $0.publicCover == nil }.map(\.artwork))
             failedArtwork.formIntersection(active)
-            for old in previous?.cards ?? [] where !active.contains(old.artwork) {
+            for old in previous?.cards ?? [] where old.publicCover == nil && !active.contains(old.artwork) {
                 ShelfStorage.remove(old.artwork + ".jpg")
                 ShelfStorage.remove(old.artwork + "-title.jpg")
             }
@@ -167,7 +169,7 @@ struct TVTopShelfSettings: View {
                         }.buttonStyle(TVActionStyle(primary: layout == style))
                     }
                 }
-                Text(layout == .fullScreen ? "One carousel with full covers and a wide backdrop." :
+                Text(layout == .fullScreen ? "One carousel with a wide image. Apple TV may crop portrait covers." :
                      "Two groups with reading progress. Set either count to Off to hide that group.")
                     .foregroundStyle(.secondary)
                 count("Resume", $resume)
@@ -176,7 +178,7 @@ struct TVTopShelfSettings: View {
                     .foregroundStyle(.secondary)
                 Button("Refresh Top Shelf") { refresh += 1 }.buttonStyle(TVActionStyle())
                 Text(status)
-                Text(receipt.map { "Last Top Shelf request received \($0) covers." } ??
+                Text(receipt.map { "Last Top Shelf request · " + $0 } ??
                      "Waiting for Apple TV to request the shelf. The app and extension need shared storage.")
                     .foregroundStyle(.secondary)
             }.font(TVType.metadata).padding(70).frame(maxWidth: .infinity, alignment: .leading)
@@ -184,7 +186,7 @@ struct TVTopShelfSettings: View {
         .background(Color.black.ignoresSafeArea())
         .task {
             while !Task.isCancelled {
-                receipt = await Task.detached { ShelfStorage.read("received").flatMap { String(data: $0, encoding: .utf8) } }.value
+                receipt = await Task.detached { ShelfStorage.read("artwork-report").flatMap { String(data: $0, encoding: .utf8) } }.value
                 try? await Task.sleep(for: .seconds(5))
             }
         }

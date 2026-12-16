@@ -12,7 +12,9 @@ Cinematic keeps the hero visible as you move between rows. Classic scrolls the w
 
 Keep the embedded PanelPunkTopShelf extension when signing the IPA. The app and extension need the same App Group or shared Keychain access. Open PanelPunk once and move it to the first row of the Apple TV Home Screen. Highlight the icon to see **Resume** and **New Releases**. Resume opens the saved issue and New Releases opens details.
 
-In **Settings → Top Shelf**, choose Posters, Landscape or Full Screen and set each group to Off or 1–10 items. The defaults are two in progress and six releases. Full Screen uses a single carousel. Private Reading hides Resume. For releases, turn on Pullbox or configure Metron in **Metadata Providers**. If covers are missing, select **Refresh Top Shelf**, highlight the app again on Home, then check the last request count in Top Shelf settings.
+In **Settings → Top Shelf**, choose Posters, Landscape or Full Screen and set each group to Off or 1–10 items. The defaults are two in progress and six releases. Full Screen uses a single carousel. Private Reading hides Resume. For releases, turn on Pullbox or configure Metron in **Metadata Providers**. If covers are missing, select **Refresh Top Shelf**, highlight the app again on Home, then check the last request in Top Shelf settings.
+
+Apple TV fetches supported public artwork over HTTPS. Posters uses the original cover proportions. Apple TV may crop covers in Landscape or Full Screen. Custom covers, private servers and signed image URLs use locally prepared artwork. The request line counts the image links handed to Apple TV. Only the Home Screen can confirm that each image displayed.
 
 ## Copy a library to Apple TV
 
