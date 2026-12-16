@@ -48,7 +48,7 @@ fi
 SERVER_JAR=$(ls M-Extension-Server/server/build/MExtensionServer-*.jar | head -1)
 
 # 2. OpenJDK Mobile for iOS (Zero interpreter, java.base only). Device-only: there is no simulator slice.
-if [ ! -d openjdk-ios/OpenJDK.xcframework ]; then
+if [[ "${KEIYOUSHI_JARS_ONLY:-0}" != 1 && ! -d openjdk-ios/OpenJDK.xcframework ]]; then
   (cd openjdk-ios && gh release download "$OPENJDK_TAG" -R 1Selxo/Mangatan --clobber && \
    echo "$OPENJDK_XCF_SHA  OpenJDK.xcframework.zip" | shasum -a 256 -c - && \
    echo "$JAVA_BUNDLE_SHA  java_bundle-device.zip" | shasum -a 256 -c - && \
@@ -61,6 +61,8 @@ if [ ! -f harness/java-logging-shim.jar ]; then
   javac --patch-module java.logging="$HERE/jul-shim" -d harness/jul-classes "$HERE"/jul-shim/java/util/logging/*.java
   jar --create --file harness/java-logging-shim.jar -C harness/jul-classes .
 fi
+
+[[ "${KEIYOUSHI_JARS_ONLY:-0}" != 1 ]] || exit 0
 
 # 4. Mac harness: Launcher starts the bridge exactly like the iOS host will (EmbeddedBridge.start, no main()).
 javac --release 21 -proc:none -cp "$SERVER_JAR" -d harness "$HERE/Launcher.java"

@@ -8,7 +8,28 @@ concurrency:
   group: tv-java-experiment
   cancel-in-progress: true
 jobs:
+  engine:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v5
+        id: jars
+        with:
+          path: ${{ runner.temp }}/engine
+          key: tv-engine-${{ hashFiles('scripts/keiyoushi-poc/**', 'TVJava/engine.sh') }}
+      - if: steps.jars.outputs.cache-hit != 'true'
+        run: bash TVJava/engine.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tv-engine
+          path: ${{ runner.temp }}/engine/*.jar
+          if-no-files-found: error
+          retention-days: 1
   probe:
+    needs: engine
     runs-on: macos-26
     timeout-minutes: 75
     strategy:
@@ -44,6 +65,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/probe/vm
           key: tv-zero-${{ matrix.sdk }}-${{ hashFiles('TVJava/runtime.sh', 'TVJava/no-subprocess.py') }}
+      - uses: actions/download-artifact@v5
+        with:
+          name: tv-engine
+          path: ${{ runner.temp }}/probe/engine
       - name: Package and test
         run: bash TVJava/test.sh
       - uses: actions/upload-artifact@v6
