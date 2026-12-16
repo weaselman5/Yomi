@@ -96,8 +96,6 @@
 	<dict>
 		<key>UIColorName</key>
 		<string>PanelPunkLaunchBackground</string>
-		<key>UIImageName</key>
-		<string>PanelPunkLaunch</string>
 	</dict>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
