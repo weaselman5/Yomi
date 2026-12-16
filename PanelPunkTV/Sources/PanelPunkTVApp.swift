@@ -106,20 +106,8 @@ private struct TVHome: View {
 
     var body: some View {
         NavigationStack(path: $navigation) {
-            HStack(spacing: 44) {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let logo = Bundle.main.url(forResource: "panelpunk-logo", withExtension: "png"),
-                       let image = UIImage(contentsOfFile: logo.path) {
-                        Image(uiImage: image).resizable().scaledToFit().frame(width: 174, height: 92)
-                    } else { Text("PanelPunk").font(.title2.bold()) }
-                    ForEach(Route.allCases, id: \.self) { item in
-                        Button(item.rawValue) { route = item }
-                            .buttonStyle(TVCardStyle(selected: route == item))
-                    }
-                    Spacer()
-                }
-                .frame(width: 230)
-                .padding(.vertical, 56)
+            VStack(spacing: 0) {
+                if route != .home { topBar }
                 Group {
                     switch route {
                     case .home: home
@@ -134,7 +122,6 @@ private struct TVHome: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.leading, 55)
             .background(Color.black.ignoresSafeArea())
             .navigationDestination(for: TVComic.self) { comic in
                 if let source {
@@ -149,6 +136,12 @@ private struct TVHome: View {
         }
         .task(id: tag) {
             #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-homeCheck") {
+                latest = (1...10).map { TVComic(.init(id: $0, title: "Volume \($0)", thumbnailUrl: "test-cover", url: nil), sourceID: selectedSource) }
+                let samples = latest.prefix(6).map { TVResume(comic: $0, issue: .init(id: 1, index: 0, name: "Issue 1", chapterNumber: 1, pageCount: 24, uploadDate: nil, scanlator: nil, read: false), progress: .init(page: $0.remoteID * 3, mode: .full)) }
+                save(samples, into: &resumeData)
+                return
+            }
             if ProcessInfo.processInfo.arguments.contains("-checkExtensions") {
                 await TVEngineCheck.run()
                 return
@@ -200,22 +193,70 @@ private struct TVHome: View {
         .overlay { if isOpening { ProgressView("Opening issue").padding(45).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24)) } }
     }
 
+    private var topBar: some View {
+        HStack(spacing: 20) {
+            Button { route = .home } label: {
+                HStack(spacing: 6) {
+                    if let path = Bundle.main.path(forResource: "panelpunk-logo", ofType: "png"),
+                       let logo = UIImage(contentsOfFile: path) {
+                        Image(uiImage: logo).resizable().scaledToFit().frame(width: 64, height: 64)
+                    }
+                    (Text("PANEL").foregroundColor(.white) + Text("PUNK").foregroundColor(cream))
+                        .font(.system(size: 29, weight: .black, design: .rounded))
+                }
+            }.buttonStyle(TVCardStyle()).accessibilityLabel("PanelPunk Home")
+            Spacer()
+            ForEach([Route.discover, .library, .settings], id: \.self) { item in
+                Button { route = item } label: {
+                    Label(item == .discover ? "Search" : item.rawValue,
+                          systemImage: item == .discover ? "magnifyingglass" : item == .library ? "books.vertical" : "gearshape")
+                        .font(.system(size: 26, weight: .semibold))
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .background(route == item ? accent.opacity(0.65) : Color.white.opacity(0.12), in: Capsule())
+                }.buttonStyle(TVCardStyle())
+            }
+        }.padding(.horizontal, 22).focusSection()
+    }
+
+    @State private var tones: [String: Color] = [:]
+
+    private var ambient: some View {
+        let featured = tones["hero"] ?? .black
+        let posters = tones["focus"] ?? tones["poster"] ?? featured
+        return ZStack {
+            Color.black
+            RadialGradient(colors: [featured.opacity(0.64), .clear], center: UnitPoint(x: 0.78, y: 0.55),
+                           startRadius: 40, endRadius: 1100)
+            RadialGradient(colors: [posters.opacity(0.43), .clear], center: UnitPoint(x: 0.35, y: 0.94),
+                           startRadius: 0, endRadius: 880)
+        }.ignoresSafeArea().animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: tones)
+    }
+
     private var home: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 42) {
+            VStack(alignment: .leading, spacing: 20) {
+                topBar.zIndex(2)
                 if !heroComics.isEmpty, let source {
                     let comic = heroComics[index % heroComics.count]
-                    TVHero(title: comic.title, cover: comic.cover, source: source) {
-                        if let resume = history.first(where: { $0.comic.id == comic.id && !$0.progress.completed }) {
-                            Button("Resume") { Task { await open(comic, issue: resume.issue) } }
-                                .focused($interacting)
+                    let resume = history.first { $0.comic.id == comic.id && !$0.progress.completed }
+                    let saved = library.contains { $0.id == comic.id }
+                    let liked = favorites.contains { $0.id == comic.id }
+                    TVHero(title: comic.title, cover: comic.cover, source: source,
+                           eyebrow: resume.map { "RESUME   /   PAGE " + String($0.progress.page + 1) } ?? "FEATURED",
+                           position: index % heroComics.count, total: heroComics.count) {
+                        if let resume {
+                            Button { Task { await open(comic, issue: resume.issue) } } label: {
+                                Label("Resume", systemImage: "play.fill")
+                            }.focused($interacting)
                         }
-                        NavigationLink(value: comic) { Text("View Comic") }
+                        NavigationLink(value: comic) { Label("View Comic", systemImage: "book") }
                             .focused($interacting)
-                        Button(library.contains { $0.id == comic.id } ? "Remove from Watchlist" : "Watchlist") {
-                            toggle(comic, data: &libraryData)
-                        }
-                        .focused($interacting)
+                        Button { toggle(comic, data: &libraryData) } label: {
+                            Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                        }.accessibilityLabel(saved ? "Remove from Watchlist" : "Watchlist").focused($interacting)
+                        Button { toggle(comic, data: &favoritesData) } label: {
+                            Image(systemName: liked ? "heart.fill" : "heart")
+                        }.accessibilityLabel(liked ? "Remove from Favorites" : "Favorite").focused($interacting)
                     }
                     .id(comic.id)
                     .transition(.opacity)
@@ -229,7 +270,12 @@ private struct TVHome: View {
                 if !library.isEmpty { shelf("Watchlist", comics: library) }
             }
             .padding(.bottom, 70)
+            .padding(.top, 46)
+            .padding(.horizontal, 76)
         }
+        .background(ambient)
+        .ignoresSafeArea()
+        .onPreferenceChange(CoverTones.self) { tones = $0 }
     }
 
     private var dailyPicks: [TVComic] {
@@ -270,7 +316,7 @@ private struct TVHome: View {
 
     private var myLibrary: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 42) {
+            VStack(alignment: .leading, spacing: 20) {
                 Text("My Library").font(.largeTitle.bold())
                 resumeShelf
                 shelf("Watchlist", comics: library)
@@ -281,13 +327,19 @@ private struct TVHome: View {
         }
     }
 
+    private func railTitle(_ title: String) -> some View {
+        Text(title.uppercased()).font(.system(size: 21, weight: .heavy))
+            .tracking(2).foregroundStyle(cream).fixedSize()
+            .rotationEffect(.degrees(-90)).frame(width: 55, height: 245)
+    }
+
     @ViewBuilder private var resumeShelf: some View {
         let active = history.filter { !$0.progress.completed }
         if !active.isEmpty, let source {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Resume Reading").font(.title2.bold())
+            HStack(spacing: 10) {
+                railTitle("Resume")
                 ScrollView(.horizontal) {
-                    HStack(spacing: 35) {
+                    HStack(spacing: 28) {
                         ForEach(active) { item in
                             Button {
                                 Task { await open(item.comic, issue: item.issue) }
@@ -295,16 +347,16 @@ private struct TVHome: View {
                                 VStack {
                                     ZStack {
                                         TVArtwork(path: item.comic.cover, source: source, fill: true)
-                                            .frame(width: 180, height: 180).clipShape(Circle())
-                                        Circle().strokeBorder(accent, lineWidth: 5)
+                                            .frame(width: 204, height: 204).clipShape(Circle())
+                                        Circle().strokeBorder(cream, lineWidth: 3)
                                         if let count = item.issue.pageCount, count > 0 {
                                             Circle().trim(from: 0, to: min(1, CGFloat(item.progress.page + 1) / CGFloat(count)))
-                                                .stroke(cream, lineWidth: 5).rotationEffect(.degrees(-90)).padding(9)
+                                                .stroke(accent, lineWidth: 5).rotationEffect(.degrees(-90)).padding(9)
                                         }
                                         Text("Page \(item.progress.page + 1)").font(.caption.bold())
                                             .padding(9).background(.black.opacity(0.8), in: Capsule())
-                                    }.frame(width: 180, height: 180)
-                                    Text(item.comic.title).lineLimit(1).frame(width: 190)
+                                    }.frame(width: 204, height: 204)
+                                    Text(item.comic.title).font(.caption).lineLimit(1).frame(width: 210)
                                 }
                             }
                             .buttonStyle(TVCardStyle())
@@ -321,15 +373,15 @@ private struct TVHome: View {
                             }
                         }
                     }.padding(10)
-                }.scrollClipDisabled()
+                }
             }
         }
     }
 
     @ViewBuilder private func shelf(_ title: String, comics: [TVComic]) -> some View {
         if let source, !comics.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(title).font(.title2.bold())
+            HStack(spacing: 10) {
+                railTitle(title)
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 28) {
                         ForEach(comics) { comic in TVPoster(comic: comic, source: source) }
@@ -522,10 +574,41 @@ private struct TVCardBody<Label: View>: View {
     }
 }
 
+private struct CoverTones: PreferenceKey {
+    static var defaultValue: [String: Color] { [:] }
+    static func reduce(value: inout [String: Color], nextValue: () -> [String: Color]) {
+        value.merge(nextValue()) { first, _ in first }
+    }
+
+    // Prefer saturated midtones over paper, lettering and black panel borders.
+    static func sample(_ image: CGImage) -> Color {
+        guard let ctx = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let bytes = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return .black }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+        var score = -1.0
+        var color = Color.black
+        for i in stride(from: 0, to: 256, by: 4) {
+            let r = Double(bytes[i])/255, g = Double(bytes[i+1])/255, b = Double(bytes[i+2])/255
+            let strength = max(r,g,b) - min(r,g,b) - abs((r+g+b)/3 - 0.46) * 0.4
+            if strength > score {
+                score = strength
+                color = Color(red: r, green: g, blue: b)
+            }
+        }
+        return color
+    }
+}
+
 private struct TVArtwork: View {
     let path: String?
     let source: TVComicSource
     var fill = false
+    var featured = false
+    @Environment(\.isFocused) private var focused
+    @State private var tone: Color?
     @State private var image: UIImage?
 
     var body: some View {
@@ -540,8 +623,16 @@ private struct TVArtwork: View {
                 }
             }.clipped()
         }
+        .preference(key: CoverTones.self, value: tone.map { [featured ? "hero" : focused ? "focus" : "poster": $0] } ?? [:])
+        .onChange(of: image) { _, new in tone = new?.cgImage.map(CoverTones.sample) }
         .task(id: source.artwork(path)) {
             image = nil
+            #if targetEnvironment(simulator)
+            if path == "test-cover", ProcessInfo.processInfo.arguments.contains("-homeCheck") {
+                image = UIImage(cgImage: ReaderCheck.page())
+                return
+            }
+            #endif
             guard let url = source.artwork(path),
                   let bytes = try? await source.request(url), !Task.isCancelled else { return }
             let decoded = await Task.detached(priority: .utility) {
@@ -591,6 +682,9 @@ private struct TVHero<Controls: View>: View {
     let cover: String?
     let source: TVComicSource
     var synopsis: String? = nil
+    var eyebrow: String? = nil
+    var position = 0
+    var total = 0
     @ViewBuilder let controls: () -> Controls
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drift = false
@@ -598,35 +692,53 @@ private struct TVHero<Controls: View>: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Color.black
-                TVArtwork(path: cover, source: source, fill: true)
-                    .scaleEffect(drift ? 1.07 : 1)
-                    .frame(width: geometry.size.width * 0.68)
-                    .clipped()
-                    .mask(LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black.opacity(0.26), location: 0.22),
-                        .init(color: .black.opacity(0.73), location: 0.47),
-                        .init(color: .black, location: 0.70)
-                    ], startPoint: .leading, endPoint: .trailing))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                LinearGradient(colors: [.black, .black.opacity(0.75), .clear],
-                               startPoint: .leading, endPoint: UnitPoint(x: 0.72, y: 0.5))
-                LinearGradient(colors: [.clear, .black.opacity(0.83)], startPoint: .center, endPoint: .bottom)
+                ZStack {
+                    Color.black
+                    TVArtwork(path: cover, source: source, fill: true, featured: true)
+                        .scaleEffect(drift ? 1.07 : 1)
+                        .frame(width: geometry.size.width * 0.76)
+                        .clipped()
+                        .mask(LinearGradient(colors: [.clear, .black.opacity(0.4), .black, .black],
+                                             startPoint: .leading, endPoint: .trailing))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    LinearGradient(colors: [.black, .black.opacity(0.74), .clear],
+                                   startPoint: .leading, endPoint: UnitPoint(x: 0.68, y: 0.5))
+                    LinearGradient(colors: [.black.opacity(0.42), .clear, .clear, .black.opacity(0.54)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0.62),
+                                             .init(color: .clear, location: 1)],
+                                     startPoint: .top, endPoint: .bottom))
+                .padding(.horizontal, eyebrow == nil ? 0 : -76)
+                .padding(.top, eyebrow == nil ? 0 : -165)
+                .padding(.bottom, eyebrow == nil ? 0 : -315)
+                .allowsHitTesting(false)
                 VStack(alignment: .leading, spacing: 24) {
-                    Text(title).font(.system(size: 60, weight: .bold)).lineLimit(3)
+                    if let eyebrow {
+                        Text(eyebrow).font(.system(size: 23, weight: .bold)).tracking(3).foregroundStyle(cream)
+                    }
+                    Text(title).font(.system(size: 62, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.65)
+                        .frame(maxWidth: geometry.size.width * 0.56, alignment: .leading)
                     if let synopsis {
                         Text(synopsis).font(.callout).lineLimit(4)
                             .frame(maxWidth: geometry.size.width * 0.47, alignment: .leading)
                     }
                     HStack(spacing: 18, content: controls)
                         .buttonStyle(TVActionStyle())
+                    if total > 1 {
+                        HStack(spacing: 13) {
+                            ForEach(0..<total, id: \.self) { i in
+                                Capsule().fill(i == position ? cream : Color.white.opacity(0.45))
+                                    .frame(width: i == position ? 26 : 8, height: 8)
+                            }
+                        }
+                    }
                 }
                 .frame(maxWidth: geometry.size.width * 0.68, alignment: .leading)
-                .padding(40)
-            }.clipped()
+                .padding(.horizontal, 32)
+            }
         }
-        .frame(height: 580)
+        .frame(height: eyebrow == nil ? 540 : 390)
         .onAppear {
             if !reduceMotion {
                 withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) { drift = true }

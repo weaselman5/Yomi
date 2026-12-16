@@ -50,8 +50,10 @@ xcrun simctl bootstatus "$id" -b
 xcrun simctl install "$id" "$app"
 bundle=com.panelpunk.reader.tv
 if [[ "${BATCAVE_CHECK:-0}" == 1 ]]; then
-  for mode in full guided; do
-    xcrun simctl launch "$id" "$bundle" -readerCheck "-$mode"
+  for mode in full guided homeCheck; do
+    check=-readerCheck
+    if [[ "$mode" == homeCheck ]]; then check=-homeCheck; fi
+    xcrun simctl launch "$id" "$bundle" "$check" "-$mode"
     sleep 5
     xcrun simctl io "$id" screenshot "$ROOT/$mode.png"
     xcrun simctl terminate "$id" "$bundle"
