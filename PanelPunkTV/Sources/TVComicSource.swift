@@ -145,7 +145,7 @@ struct TVComicSource: Sendable {
         "\(base.absoluteString)\n\(username)"
     }
 
-    func request(_ url: URL, accept: String? = nil, headers: [String: String]? = nil) async throws -> Data {
+    func request(_ url: URL, accept: String? = nil, headers: [String: String]? = nil, fresh: Bool = false) async throws -> Data {
         if local != nil, url.scheme == "keiyoushi-image", let id = url.host {
             let (status, type, bytes) = await KeiyoushiJVMHost.shared.image(withId: id)
             #if targetEnvironment(simulator)
@@ -159,7 +159,7 @@ struct TVComicSource: Sendable {
         }
         var request = URLRequest(url: url, timeoutInterval: 25)
         // XOXO sometimes marks HTML error pages as cacheable for a month.
-        if local == .xoxocomics { request.cachePolicy = .reloadIgnoringLocalCacheData }
+        if fresh || local == .xoxocomics { request.cachePolicy = .reloadIgnoringLocalCacheData }
         if let local {
             let fields = try await TVEngine.shared.prepare(local)
             for (key,value) in fields.merging(headers ?? [:], uniquingKeysWith: { _, page in page })

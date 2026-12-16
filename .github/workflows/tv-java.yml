@@ -70,7 +70,7 @@ jobs:
           name: tv-engine
           path: ${{ runner.temp }}/probe/engine
       - name: Package and test
-        run: bash TVJava/reader.sh
+        run: BATCAVE_CHECK=1 bash TVJava/reader.sh
       - uses: actions/upload-artifact@v6
         if: always()
         with:

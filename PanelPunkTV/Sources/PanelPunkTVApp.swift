@@ -31,7 +31,17 @@ private struct TVResume: Codable, Identifiable {
 
 @main struct PanelPunkTVApp: App {
     var body: some Scene {
-        WindowGroup { TVHome().tint(accent).preferredColorScheme(.dark) }
+        WindowGroup {
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-batCheck") {
+                BatCaveCheck {}
+            } else {
+                TVHome().tint(accent).preferredColorScheme(.dark)
+            }
+            #else
+            TVHome().tint(accent).preferredColorScheme(.dark)
+            #endif
+        }
     }
 }
 
@@ -52,6 +62,7 @@ private struct TVHome: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navigation: [TVComic] = []
     @State private var sourcePicker = false
+    @State private var showBatCheck = false
     @State private var sources: [SuwayomiSource] = []
     @State private var popular: [TVComic] = []
     @State private var latest: [TVComic] = []
@@ -152,6 +163,13 @@ private struct TVHome: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: $showBatCheck) {
+            BatCaveCheck {
+                mode = TVExtension.batcave.rawValue
+                route = .home
+                catalogRefresh += 1
+            }
+        }
         .sheet(isPresented: $sourcePicker) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -227,12 +245,12 @@ private struct TVHome: View {
                 Label(local.name, systemImage: "appletv").font(.headline).foregroundStyle(cream)
             }
             if needsVerification && local == .batcave {
-                Text("BatCave needs a browser check").font(.title2.bold())
-                Text("Apple TV can’t display the CAPTCHA. Open batcave.biz in Safari on your iPhone or Mac, complete the check, then use Screen Mirroring to read on this TV. Verification stays in Safari.")
+                Text("BatCave denied access").font(.title2.bold())
+                Text("BatCave may need a browser check. Test whether verifying on your iPhone helps this TV.")
                     .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("Retry on Apple TV") { catalogRefresh += 1 }
-                    Button("Use XOXO Comics") { mode = TVExtension.xoxocomics.rawValue }
+                    Button("Test with iPhone") { showBatCheck = true }
                 }.buttonStyle(TVCardStyle())
             } else if loadingCatalog {
                 ProgressView("Loading catalog…")
@@ -324,6 +342,8 @@ private struct TVHome: View {
             VStack(alignment: .leading, spacing: 25) {
                 Text("Settings").font(.largeTitle.bold())
                 if TVExtension.available {
+                    Button("Test BatCave with iPhone") { showBatCheck = true }
+                        .buttonStyle(TVCardStyle())
                     Text("Read directly on Apple TV").font(.headline)
                     ForEach(TVExtension.allCases, id: \.rawValue) { item in
                         Button {
@@ -399,7 +419,16 @@ private struct TVHome: View {
                 else { error = "No comics sources are available on this server." }
                 return
             }
-            let items = try await source.catalog(selected.id, page: 1)
+            let items: SuwayomiMangaPage
+            do {
+                items = try await source.catalog(selected.id, page: 1)
+            } catch TVSourceError.verification where local == .batcave {
+                let feed = try await source.catalog(selected.id, page: 1, latest: true)
+                guard !Task.isCancelled, captured == tag else { return }
+                guard !feed.mangaList.isEmpty else { throw TVSourceError.verification }
+                latest = unique(feed.mangaList.map { TVComic($0, sourceID: selected.id) })
+                return
+            }
             guard !Task.isCancelled, captured == tag else { return }
             popular = unique(items.mangaList.map { TVComic($0, sourceID: selected.id) })
             if selected.supportsLatest {

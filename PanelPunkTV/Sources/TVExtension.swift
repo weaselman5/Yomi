@@ -56,7 +56,7 @@ actor TVEngine {
             if let handle { handles[ext] = handle }
             guard status == 200 else {
                 let msg = String(decoding: data.prefix(2048), as: UTF8.self)
-                if ext == .batcave && ([401,403].contains(status) || msg.localizedCaseInsensitiveContains("cloudflare")) {
+                if ext == .batcave && ([401,403].contains(status) || msg.localizedCaseInsensitiveContains("cloudflare") || msg.localizedCaseInsensitiveContains("Open in WebView")) {
                     throw TVSourceError.verification
                 }
                 if status == 401 || status == 403 {
