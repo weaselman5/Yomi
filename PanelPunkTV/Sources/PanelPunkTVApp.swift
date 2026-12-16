@@ -33,13 +33,15 @@ private struct TVResume: Codable, Identifiable {
     var body: some Scene {
         WindowGroup {
             #if targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("-batCheck") {
+            if ProcessInfo.processInfo.arguments.contains("-readerCheck") {
+                ReaderCheck()
+            } else if ProcessInfo.processInfo.arguments.contains("-batCheck") {
                 BatCaveCheck {}
             } else {
-                TVHome().tint(accent).preferredColorScheme(.dark)
+                TVHome().preferredColorScheme(.dark)
             }
             #else
-            TVHome().tint(accent).preferredColorScheme(.dark)
+            TVHome().preferredColorScheme(.dark)
             #endif
         }
     }
@@ -133,7 +135,7 @@ private struct TVHome: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .padding(.leading, 55)
-            .background(.black)
+            .background(Color.black.ignoresSafeArea())
             .navigationDestination(for: TVComic.self) { comic in
                 if let source {
                     TVComicDetail(comic: comic, source: source,
@@ -383,6 +385,8 @@ private struct TVHome: View {
                         }
                     }
                 }
+                Text("While reading, press Play/Pause for Guided View or Full Page. Use Left and Right to move between panels. Press Select for controls.")
+                    .font(.callout).foregroundStyle(.secondary)
                 Picker("Default Reading Mode", selection: $readingMode) {
                     ForEach(TVReadingMode.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -606,10 +610,15 @@ private struct TVHero<Controls: View>: View {
                         .init(color: .black, location: 0.70)
                     ], startPoint: .leading, endPoint: .trailing))
                     .frame(maxWidth: .infinity, alignment: .trailing)
+                LinearGradient(colors: [.black, .black.opacity(0.75), .clear],
+                               startPoint: .leading, endPoint: UnitPoint(x: 0.72, y: 0.5))
                 LinearGradient(colors: [.clear, .black.opacity(0.83)], startPoint: .center, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 24) {
                     Text(title).font(.system(size: 60, weight: .bold)).lineLimit(3)
-                    if let synopsis { Text(synopsis).font(.body).lineLimit(4) }
+                    if let synopsis {
+                        Text(synopsis).font(.callout).lineLimit(4)
+                            .frame(maxWidth: geometry.size.width * 0.47, alignment: .leading)
+                    }
                     HStack(spacing: 18, content: controls)
                         .buttonStyle(TVActionStyle())
                 }
@@ -663,7 +672,8 @@ private struct TVComicDetail: View {
                     Text("Issues").font(.title2.bold())
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 325), alignment: .leading)], alignment: .leading, spacing: 20) {
                         ForEach(issues) { issue in
-                            Button(issue.name) { Task { await open(issue) } }.lineLimit(1)
+                            Button(issue.name) { Task { await open(issue) } }
+                                .buttonStyle(TVActionStyle()).lineLimit(1).minimumScaleFactor(0.7)
                         }
                     }
                     if let error {
@@ -675,6 +685,7 @@ private struct TVComicDetail: View {
                 }.padding(.horizontal, 55)
             }.padding(.bottom, 55)
         }
+        .background(Color.black.ignoresSafeArea())
         .task { detail = try? await source.detail(comic.remoteID, path: comic.path) }
         .task(id: retry) {
             if let data = UserDefaults.standard.data(forKey: key),
@@ -729,6 +740,7 @@ private struct TVCatalog: View {
             }.frame(width: 350)
         }
         .padding(55)
+        .background(Color.black.ignoresSafeArea())
         .task(id: "\(query)\n\(page)\n\(attempt)") {
             let requestedPage = page
             loading = true

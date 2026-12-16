@@ -50,6 +50,12 @@ xcrun simctl bootstatus "$id" -b
 xcrun simctl install "$id" "$app"
 bundle=com.panelpunk.reader.tv
 if [[ "${BATCAVE_CHECK:-0}" == 1 ]]; then
+  for mode in full guided; do
+    xcrun simctl launch "$id" "$bundle" -readerCheck "-$mode"
+    sleep 5
+    xcrun simctl io "$id" screenshot "$ROOT/$mode.png"
+    xcrun simctl terminate "$id" "$bundle"
+  done
   xcrun simctl launch --stderr="$ROOT/batcheck.log" "$id" "$bundle" -batCheck
   file="$(xcrun simctl get_app_container "$id" "$bundle" data)/tmp/batcheck.txt"
   for i in {1..180}; do [[ -s "$file" ]] && break; sleep 1; done

@@ -40,6 +40,9 @@ private final class TVPageImage {
     func image(_ page: TVComicPage, source: TVComicSource) async throws -> CGImage {
         let key = (source.scope + page.url.absoluteString) as NSString
         if let cached = images.object(forKey: key) { return cached.image }
+        #if targetEnvironment(simulator)
+        if page.url == ReaderCheck.url { return ReaderCheck.page() }
+        #endif
         let data = try await source.request(page.url, headers: page.headers)
         let image = try await Task.detached(priority: .userInitiated) {
             guard let input = CGImageSourceCreateWithData(data as CFData, nil),
@@ -65,6 +68,11 @@ private final class TVPageImage {
         }
         return panels
     }
+}
+
+// A tvOS plain button can still draw a focused material over its entire bounds.
+private struct PageStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 struct TVComicReader: View {
@@ -111,24 +119,27 @@ struct TVComicReader: View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
                 Color.black
-                artwork(in: geometry.size).frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                if !controls {
-                    Button { showControls(true) } label: {
-                        Color.clear.frame(width: geometry.size.width, height: geometry.size.height)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                    .focused($focus, equals: .page)
-                    .accessibilityLabel("Show reader controls")
-                    .onMoveCommand { direction in move(direction, size: geometry.size) }
+                Button { showControls(true) } label: {
+                    artwork(in: geometry.size)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped().contentShape(Rectangle())
                 }
+                .buttonStyle(PageStyle())
+                .focusEffectDisabled()
+                .focusable(!controls)
+                .disabled(controls)
+                .focused($focus, equals: .page)
+                .accessibilityLabel("Show reader controls")
+                .onMoveCommand { direction in move(direction, size: geometry.size) }
                 if controls { overlay.padding(55) }
             }
         }
         .ignoresSafeArea()
         .onAppear { focus = .page }
-        .onPlayPauseCommand { showControls(!controls) }
+        .onPlayPauseCommand {
+            if controls { showControls(false) }
+            else if ready { changeMode(progress.mode == .guided ? .full : .guided) }
+        }
         .onExitCommand { if controls { showControls(false) } else { dismiss() } }
         .task(id: Load(page: progress.page, mode: progress.mode, attempt: attempt)) { await load() }
     }
@@ -163,7 +174,7 @@ struct TVComicReader: View {
     }
 
     private func picture(_ image: CGImage) -> some View {
-        Image(decorative: image, scale: 1).resizable().scaledToFit()
+        Image(decorative: image, scale: 1).renderingMode(.original).resizable().scaledToFit()
     }
 
     private func displayed(_ image: CGImage) -> CGImage {
@@ -182,7 +193,10 @@ struct TVComicReader: View {
 
     private var overlay: some View {
         VStack(spacing: 16) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).lineLimit(1)
+            if progress.mode == .guided && ready {
+                Text(panels.count > 1 ? "Panel \(progress.panel + 1) of \(panels.count)" : "Single panel · Showing full page")
+            }
             Text("\(issue) · Page \(progress.page + 1) of \(pages.count)")
             ProgressView(value: Double(progress.page + 1), total: Double(max(1, pages.count)))
                 .tint(Color(red: 1, green: 0.91, blue: 0.75))
@@ -192,21 +206,14 @@ struct TVComicReader: View {
                     Button("Retry") { attempt += 1; showControls(false) }.focused($focus, equals: .overlay)
                     if progress.page + 1 < pages.count { Button("Next Page") { step(1) } }
                     Button("Close") { dismiss() }
-                }.buttonStyle(.bordered).tint(.white)
+                }
             } else {
             HStack {
                 Button("Previous") { step(-1) }
                 Button("Next") { step(1) }
                 Menu(progress.mode.rawValue) {
                     ForEach(TVReadingMode.allCases) { mode in
-                        Button(mode.rawValue) {
-                            progress.mode = mode
-                            progress.panel = 0
-                            zoom = 1
-                            pan = .zero
-                            backward = false
-                            save()
-                        }
+                        Button(mode.rawValue) { changeMode(mode) }
                     }
                 }
                 Button(zoom > 1 ? "Reset Zoom" : "Zoom In") {
@@ -220,7 +227,19 @@ struct TVComicReader: View {
             }
         }
         .padding(30)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .buttonStyle(TVActionStyle())
+        .background(Color.black.opacity(0.94), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func changeMode(_ mode: TVReadingMode) {
+        showControls(false)
+        guard mode != progress.mode else { return }
+        ready = false
+        progress.mode = mode
+        progress.panel = 0
+        zoom = 1
+        pan = .zero
+        backward = false
     }
 
     private func showControls(_ shown: Bool) {
@@ -270,6 +289,7 @@ struct TVComicReader: View {
         let nextPanel = progress.panel + delta
         if progress.mode == .guided && panels.indices.contains(nextPanel) {
             progress.panel = nextPanel
+            save()
         } else {
             let next: Int
             if progress.mode == .spread && delta < 0 {
@@ -290,7 +310,6 @@ struct TVComicReader: View {
             progress.panel = 0
             pan = .zero
         }
-        save()
     }
 
     private func playPageTurn() {
