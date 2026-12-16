@@ -202,7 +202,7 @@ struct ICloudFolderError: LocalizedError {
         defer { isExporting = false }
 
         do {
-            let data = try await buildBackupData()
+            let data = try await buildBackupData(includeLibraryDates: true)
             let datePart = Date().formatted(.iso8601)
                 .replacingOccurrences(of: ":", with: "-")
             let filename = "yomi-backup-\(datePart).json"
@@ -253,18 +253,27 @@ struct ICloudFolderError: LocalizedError {
     }
 
     private nonisolated struct Snapshot: @unchecked Sendable {
+        var libraryDates: [String: Double] = [:]
         var mangas: [Manga] = [], chapters: [Chapter] = [], novels: [Novel] = [], novelChapters: [NovelChapter] = []
         var novelCatPairs: [[String: String]] = [], mangaCatPairs: [[String: String]] = []
         var categories: [Category] = [], termReplacements: [[String: Any]] = []
         var excludedScanlators: [String: [String]] = [:]
     }
 
-    private func buildBackupData() async throws -> Data {
+    private func buildBackupData(includeLibraryDates: Bool = false) async throws -> Data {
         // ONE read transaction (S190): eight separate reads could catch a delete half-way, and a chapter whose manga
         // was gone failed the foreign key on restore.
         let snap = try await appDatabase.read { db -> Snapshot in
             var s = Snapshot()
             s.mangas = try Manga.fetchAll(db)
+            if includeLibraryDates {
+                // Manual TV transfer only. Convert SQLite Julian days to Unix seconds in the same snapshot.
+                let sql = "SELECT id, (libraryAddedAt - 2440587.5) * 86400.0 AS added FROM manga WHERE inLibrary = 1 AND libraryAddedAt IS NOT NULL"
+                for row in try Row.fetchAll(db, sql: sql) {
+                    let id: String = row["id"]
+                    s.libraryDates[id] = row["added"] as Double
+                }
+            }
             s.chapters = try Chapter.fetchAll(db)
             s.novels = try Novel.fetchAll(db)
             s.novelChapters = try NovelChapter.fetchAll(db)
@@ -282,6 +291,7 @@ struct ICloudFolderError: LocalizedError {
             }
             return s
         }
+        let libraryDates = snap.libraryDates
         let (mangas, chapters, novels, novelChapters) = (snap.mangas, snap.chapters, snap.novels, snap.novelChapters)
         let (novelCatPairs, mangaCatPairs, categories) = (snap.novelCatPairs, snap.mangaCatPairs, snap.categories)
         let (termReplacements, excludedScanlators) = (snap.termReplacements, snap.excludedScanlators)
@@ -295,7 +305,7 @@ struct ICloudFolderError: LocalizedError {
                 "version":         3,
                 "exportedAt":      exportedAt,
                 "categories":      categories.map     { Self.encodeCategory($0) },
-                "mangas":          mangas.map         { Self.encodeManga($0) },
+                "mangas":          mangas.map         { Self.encodeManga($0, added: libraryDates[$0.id]) },
                 "chapters":        chapters.map       { Self.encodeChapter($0) },
                 "novels":          novels.map         { Self.encodeNovel($0) },
                 "novelChapters":   novelChapters.map  { Self.encodeNovelChapter($0) },
@@ -644,7 +654,7 @@ struct ICloudFolderError: LocalizedError {
         ["id": c.id, "name": c.name, "sort": c.sort]
     }
 
-    private nonisolated static func encodeManga(_ m: Manga) -> [String: Any] {
+    private nonisolated static func encodeManga(_ m: Manga, added: Double?) -> [String: Any] {
         var d: [String: Any] = [
             "id":             m.id,
             "path":           m.path,
@@ -656,6 +666,7 @@ struct ICloudFolderError: LocalizedError {
             "isLocal":        m.isLocal,
             "readingSeconds": m.readingSeconds
         ]
+        if let added, added.isFinite { d["libraryAddedAt"] = added }
         if let v = m.coverURL?.absoluteString { d["coverURL"]      = v }
         if let v = m.summary                  { d["summary"]       = v }
         if let v = m.author                   { d["author"]        = v }
