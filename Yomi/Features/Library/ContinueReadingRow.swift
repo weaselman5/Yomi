@@ -496,6 +496,9 @@ private struct ContinueReadingCell: View {
     @State private var readerBridge: JSBridge? = nil
     @State private var readerChapters: [Chapter] = []
     @State private var readerChapterIndex: Int = 0
+    @Environment(\.panelPunkCircularResume) private var circle
+    @State private var previewRevision = 0
+    @State private var pagePreview: PanelPunkReadingPreview.Entry?
     @State private var lastChapterName: String? = nil
     @State private var readProgress: Double = 0
 
@@ -511,12 +514,15 @@ private struct ContinueReadingCell: View {
                 chapterName: lastChapterName,
                 progress: readProgress,
                 isLoading: isLoading,
-                preview: PanelPunkReadingPreview.load(manga.id)?.image,
-                pageNumber: PanelPunkReadingPreview.load(manga.id)?.page
+                preview: pagePreview?.image,
+                pageNumber: pagePreview?.page
             )
         }
         .buttonStyle(.plain)
-        .task(id: manga.lastReadAt) {
+        .onReceive(NotificationCenter.default.publisher(for: .panelPunkReadingSaved)) { _ in
+            previewRevision += 1
+        }
+        .task(id: "\(manga.id)-\(String(describing: manga.lastReadAt))-\(previewRevision)-\(circle)") {
             // The list and rule the tap uses (ResumeReading.manga): hidden groups and other groups' copies left out,
             // so the card names the chapter that opens. "Newest readAt" picked at random among a bulk mark-read.
             let mangaId = manga.id
@@ -526,7 +532,16 @@ private struct ContinueReadingCell: View {
                         .sorted { ($0.chapterNumber ?? .greatestFiniteMagnitude) < ($1.chapterNumber ?? .greatestFiniteMagnitude) },
                     mangaId: mangaId)
             }.value
-            lastChapterName = PanelPunkReadingPreview.load(manga.id)?.chapterName ?? ResumeReading.mangaChapter(in: chapters)?.name
+            guard !Task.isCancelled else { return }
+            let saved = PanelPunkReadingPreview.load(manga.id)
+            let chapter = saved.flatMap { entry in chapters.first { $0.id == entry.chapterId } } ?? ResumeReading.mangaChapter(in: chapters)
+            lastChapterName = chapter?.name
+            pagePreview = saved?.chapterId == chapter?.id ? saved : nil
+            if circle, let chapter, pagePreview?.jpeg == nil {
+                let recovered = await PanelPunkReadingPreview.recover(manga: manga, chapter: chapter, saved: pagePreview)
+                guard !Task.isCancelled else { return }
+                if let recovered { pagePreview = recovered }
+            }
             if !chapters.isEmpty {
                 let readCount = chapters.filter { $0.isRead }.count
                 readProgress = Double(readCount) / Double(chapters.count)
@@ -648,7 +663,31 @@ extension Notification.Name {
         guard let data = try? Data(contentsOf: file(id)) else { return nil }
         return try? JSONDecoder().decode(Entry.self, from: data)
     }
-    static func save(id: String, chapterId: String, chapterName: String, page: Int, url: String) {
+    // Older reading positions have no preview file. Resolve the same source-page index
+    // as the reader, without initiating network requests while scrolling Home.
+    static func recover(manga: Manga, chapter: Chapter, saved: Entry?) async -> Entry? {
+        let index = saved.map { $0.page - 1 } ?? chapter.lastPageRead
+        guard index >= 0, saved != nil || index > 0 || chapter.progress > 0 else { return nil }
+        let address: String
+        if chapter.isDownloaded, let local = DownloadManager.shared.localPages(for: chapter) {
+            guard let i = local.sourcePages.firstIndex(of: index), local.urls.indices.contains(i) else { return nil }
+            address = local.urls[i].absoluteString
+        } else if manga.isLocal {
+            let path = chapter.path
+            let pages = await Task.detached(priority:.utility) { try? LocalLibrary.pageURLs(chapterPath:path) }.value
+            guard let pages, pages.indices.contains(index) else { return nil }
+            address = pages[index].absoluteString
+        } else {
+            let key = PageListCache.Key(sourceId:manga.sourceId,chapterId:chapter.id,path:chapter.path)
+            let pages = await Task.detached(priority:.utility) { PageListCache.pages(for:key) }.value
+            guard let pages, pages.indices.contains(index) else { return nil }
+            address = PageNames.scoped(pages,to:key)[index]
+        }
+        guard !Task.isCancelled, let jpeg = thumbnail(address) else { return nil }
+        return Entry(chapterId:chapter.id,chapterName:chapter.name,page:index + 1,jpeg:jpeg)
+    }
+
+    private static func thumbnail(_ url: String) -> Data? {
         var jpeg: Data?
         if let u = URL(string: url) {
             let path = u.isFileURL ? u.path : ImageCache.default.cachePath(forKey: PageNames.cacheKey(url) ?? u.cacheKey)
@@ -661,6 +700,15 @@ extension Notification.Name {
                 jpeg = UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.78)
             }
         }
+        if jpeg == nil, let source = PageNames.source(url),
+           let image = ImageCache.default.retrieveImageInMemoryCache(forKey: source.cacheKey) {
+            jpeg = image.preparingThumbnail(of: CGSize(width:640,height:640))?.jpegData(compressionQuality:0.78)
+        }
+        return jpeg
+    }
+
+    static func save(id: String, chapterId: String, chapterName: String, page: Int, url: String) {
+        let jpeg = thumbnail(url)
         let entry = Entry(chapterId: chapterId, chapterName: chapterName, page: page, jpeg: jpeg)
         if let data = try? JSONEncoder().encode(entry) { try? data.write(to: file(id), options: .atomic) }
     }
