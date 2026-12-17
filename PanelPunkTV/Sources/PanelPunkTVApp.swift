@@ -103,7 +103,7 @@ private struct TVShelf: Identifiable {
     }
     var circular: Bool { id == .resume || id == .discover || id == .books }
     var cardsHeight: CGFloat { circular ? 286 : 364 }
-    var advance: CGFloat { cardsHeight + 66 }
+
 }
 
 private struct TVCardFocus: Hashable {
@@ -112,6 +112,18 @@ private struct TVCardFocus: Hashable {
 }
 
 struct TVHome: View {
+    @AppStorage("home.row.sizes.v1") private var savedSizes = Data()
+    private func rowScale(_ row: TVShelf) -> CGFloat {
+        HomeSizing(saved: $savedSizes, classic: layout == .classic).size(row.id.rawValue).scale
+    }
+    private func advance(_ row: TVShelf) -> CGFloat {
+        row.cardsHeight * rowScale(row) + 66
+    }
+    private func heroScale(_ row: TVShelf) -> CGFloat {
+        // Reserve space for the focused card, its heading and the bottom inset.
+        min(1, (880 - advance(row)) / 390)
+    }
+
     @AppStorage("tv.home.layout") private var layout = TVHomeLayout.cinematic
     @State private var browsing: TVRow?
     @State private var returningToHero = false
@@ -570,7 +582,10 @@ struct TVHome: View {
             if pinned, !rows.isEmpty, let source {
                 VStack(alignment: .leading, spacing: 20) {
                     topBar.padding(.horizontal, 76).disabled(current != nil).zIndex(2)
+                    let factor = heroScale(rows[current ?? 0])
                     homeHero(spotlight, rows: rows, current: current, source: source)
+                        .scaleEffect(factor, anchor: .leading)
+                        .frame(height: 390 * factor)
                         .disabled(current != nil)
                     cinematicRows(rows, selected: current ?? 0, source: source)
                         .disabled(returningToHero)
@@ -705,7 +720,7 @@ struct TVHome: View {
                             } : nil)
                             .opacity(i < selected ? 0 : 1)
                             .transition(.opacity)
-                            .offset(y: i < selected ? -row.advance : (enabled ? 0 : active.advance))
+                            .offset(y: i < selected ? -advance(row) : (enabled ? 0 : advance(active)))
                     }
                 }
             }
@@ -880,15 +895,18 @@ struct TVHome: View {
     @ViewBuilder private func shelf(_ row: TVShelf, source: TVComicSource) -> some View {
         if !row.comics.isEmpty {
             let samples = row.id == .discover ? wallCovers(for: .discover) : []
+            let scale = rowScale(row)
             let inset: CGFloat = route == .home ? 76 : 0
             VStack(alignment: .leading, spacing: 10) {
                 shelfHeading(row.id).padding(.leading, inset)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 28) {
+                        LazyHStack(alignment: .top, spacing: 28 * scale) {
                             if row.id == .resume {
                                 ForEach(row.reading) { item in
                                     resumeCard(item, source: source)
+                                        .scaleEffect(scale, anchor: .top)
+                                        .frame(width: (storyboard ? 362 : 231) * scale, height: (row.cardsHeight - 20) * scale, alignment: .top)
                                         .focused($cardFocus, equals: TVCardFocus(row: row.id, id: item.id))
                                         .id(item.id)
                                 }
@@ -901,22 +919,26 @@ struct TVHome: View {
                                             TVPoster(comic: comic, source: source)
                                         }
                                     }
+                                    .scaleEffect(scale, anchor: .top)
+                                    .frame(width: (row.circular ? 231 : 204) * scale, height: (row.cardsHeight - 20) * scale, alignment: .top)
                                     .focused($cardFocus, equals: TVCardFocus(row: row.id, id: comic.id))
                                     .id(comic.id)
                                 }
                                 if row.hasViewAll {
                                     TVViewAllPoster(row: row.id)
+                                        .scaleEffect(scale, anchor: .top)
+                                        .frame(width: (204) * scale, height: (row.cardsHeight - 20) * scale, alignment: .top)
                                         .focused($cardFocus, equals: TVCardFocus(row: row.id, id: row.id.viewAllID))
                                         .id(row.id.viewAllID)
                                 }
                             }
                         }
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 10 * scale)
                     }
                     .scrollIndicators(.hidden)
                     .contentMargins(.leading, inset, for: .scrollContent)
                     .contentMargins(.trailing, inset + 16, for: .scrollContent)
-                    .frame(height: row.cardsHeight)
+                    .frame(height: row.cardsHeight * scale)
                     .task(id: pinned && browsing == row.id) {
                         guard pinned, browsing == row.id, cardFocus?.row != row.id,
                               let first = row.ids.first else { return }
@@ -963,6 +985,9 @@ struct TVHome: View {
             VStack(alignment: .leading, spacing: 25) {
                 Text("Settings").font(TVType.heading)
                 appearance
+                NavigationLink("Home Row Sizes") {
+                    PanelSizeEditor(classic: layout == .classic)
+                }.buttonStyle(TVActionStyle())
                 Toggle("Storyboard Resume Cards", isOn: $storyboard)
                 HStack {
                     NavigationLink("Home Rows") { TVRowsEditor() }
@@ -1720,5 +1745,84 @@ private struct TVCatalog: View {
         query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         page = 1
         attempt += 1
+    }
+}
+
+private enum HomeCardSize: String, CaseIterable {
+    case compact = "Compact", standard = "Standard", large = "Large", wide = "Wide"
+    var scale: CGFloat {
+        switch self {
+        case .compact: return 220 / 280
+        case .standard: return 1
+        case .large: return 340 / 280
+        case .wide: return 420 / 280
+        }
+    }
+}
+
+private struct HomeSizing {
+    @Binding var saved: Data
+    var classic: Bool
+    private var prefix: String { classic ? "Classic/" : "Cinematic/" }
+    private var values: [String:String] {
+        (try? JSONDecoder().decode([String:String].self, from: saved)) ?? [:]
+    }
+    private func choice(_ id: String) -> HomeCardSize? {
+        values[prefix + id].flatMap(HomeCardSize.init(rawValue:))
+    }
+    func size(_ id: String) -> HomeCardSize {
+        choice(id) ?? choice("") ?? .standard
+    }
+    func control(_ id: String, _ title: String) -> some View {
+        let current = choice(id)
+        let effective = size(id)
+        return Button {
+            var options: [HomeCardSize?] = HomeCardSize.allCases.map { Optional($0) }
+            if !id.isEmpty { options.insert(nil, at: 0) }
+            let index = options.firstIndex(of: id.isEmpty ? effective : current) ?? 0
+            var changed = values
+            changed[prefix + id] = options[(index + 1) % options.count]?.rawValue
+            if let data = try? JSONEncoder().encode(changed) { saved = data }
+        } label: {
+            HStack {
+                Text(title).lineLimit(1)
+                Spacer()
+                Text((!id.isEmpty && current == nil ? "Default · " : "") + effective.rawValue)
+                Image(systemName: "arrow.triangle.2.circlepath")
+            }
+        }
+    }
+}
+
+private struct HomeSizeEditor: View {
+    let classic: Bool
+    let rows: [(id:String, title:String)]
+    let exit: () -> Void
+    @AppStorage("home.row.sizes.v1") private var saved = Data()
+    var body: some View {
+        let sizing = HomeSizing(saved: $saved, classic: classic)
+        VStack {
+            HStack {
+                Text((classic ? "Classic" : "Cinematic") + " Home Row Sizes").font(.title2)
+                Spacer()
+                Button("Done", action: exit)
+            }
+            List {
+                sizing.control("", "Default Size")
+                ForEach(rows, id: \.id) { row in
+                    sizing.control(row.id, row.title)
+                }
+            }
+        }.padding(60).onExitCommand(perform: exit)
+    }
+}
+
+private struct PanelSizeEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let classic: Bool
+    var body: some View {
+        HomeSizeEditor(classic: classic, rows: TVRow.allCases.map {
+            ($0.rawValue, $0 == .resume ? "Continue Reading" : $0.rawValue)
+        }) { dismiss() }
     }
 }
