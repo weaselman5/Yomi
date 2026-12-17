@@ -11,6 +11,17 @@
     },
     {
       "idiom": "tv",
+      "filename": "art-1x-light.png",
+      "scale": "1x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "light"
+        }
+      ]
+    },
+    {
+      "idiom": "tv",
       "filename": "art-1x-dark.png",
       "scale": "1x",
       "appearances": [
