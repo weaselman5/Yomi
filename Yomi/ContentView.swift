@@ -8,7 +8,12 @@
 import SwiftUI
 
 struct ContentView: View {
-    var startup: Binding<Bool> = .constant(false)
+    private let startup: Binding<Bool>
+
+    init(startup: Binding<Bool> = .constant(false)) {
+        self.startup = startup
+    }
+
     @Bindable var router = appRouter
     @State private var settings = AppSettings.shared
     @State private var updatesVM = UpdatesViewModel.shared
