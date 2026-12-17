@@ -11,8 +11,6 @@ struct PanelPunkStartup: ViewModifier {
     @Binding var isPresented: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
-    @State private var started = false
-    @State private var elapsed: TimeInterval = 0
 
     @MainActor static let artwork: Image? = {
         #if canImport(UIKit)
@@ -28,31 +26,46 @@ struct PanelPunkStartup: ViewModifier {
     }()
 
     func body(content: Content) -> some View {
-        content
-            .overlay {
-                if isPresented, let logo = Self.artwork {
-                    GeometryReader { proxy in
-                        let size = min(maxSize, min(proxy.size.width, proxy.size.height) * 0.78)
-                        ZStack {
-                            Color.black
-                            if reduceMotion {
-                                logo.resizable().scaledToFit().frame(width: size, height: size)
-                            } else {
-                                PanelPunkIntroFrame(logo: logo, elapsed: elapsed)
-                                    .frame(width: size, height: size)
-                            }
-                        }
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                    }
-                    .ignoresSafeArea()
-                    .accessibilityHidden(true)
+        Group {
+            if isPresented, let logo = Self.artwork {
+                // Mount the shelves only after the intro. Initial library layout,
+                // cover decoding and discovery must not compete with the animation.
+                IntroScreen(logo: logo, reduceMotion: reduceMotion, isPresented: $isPresented)
                     .transition(.opacity)
-                    .onAppear { startOnce() }
+            } else {
+                content
+            }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { isPresented = false }
+        }
+    }
+}
+
+private struct IntroScreen: View {
+    let logo: Image
+    let reduceMotion: Bool
+    @Binding var isPresented: Bool
+    @State private var started = false
+    @State private var elapsed: TimeInterval = 0
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = min(maxSize, min(proxy.size.width, proxy.size.height) * 0.78)
+            ZStack {
+                Color.black
+                if reduceMotion {
+                    logo.resizable().scaledToFit().frame(width: size, height: size)
+                } else {
+                    PanelPunkIntroFrame(logo: logo, elapsed: elapsed)
+                        .frame(width: size, height: size)
                 }
             }
-            .onChange(of: phase) { _, phase in
-                if phase == .background { isPresented = false }
-            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+        .onAppear { startOnce() }
     }
 
     // Use a fixed deadline independent of the animation and of cancellable

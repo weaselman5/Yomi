@@ -170,9 +170,9 @@ struct YomiApp: App {
     /// The app, or the UI-test reader fixture when launched with `-yomiReaderFixture` (Debug only).
     @ViewBuilder private var rootView: some View {
         #if DEBUG
-        if Self.readerFixture { if ReaderFixture.isManga { ReaderFixture.MangaRootView() } else { ReaderFixture.RootView() } } else { ContentView() }
+        if Self.readerFixture { if ReaderFixture.isManga { ReaderFixture.MangaRootView() } else { ReaderFixture.RootView() } } else { ContentView(startup: showOnboarding ? .constant(false) : $showStartup) }
         #else
-        ContentView()
+        ContentView(startup: showOnboarding ? .constant(false) : $showStartup)
         #endif
     }
     @Environment(\.scenePhase) private var scenePhase
@@ -255,7 +255,6 @@ struct YomiApp: App {
             Group {
                 if databaseOpen {
                     rootView
-                        .modifier(PanelPunkStartup(isPresented: showOnboarding ? .constant(false) : $showStartup))
                 } else {
                     DatabaseFailureView(error: DatabaseManager.shared.openError) {
                         guard DatabaseManager.shared.open() else { return }
