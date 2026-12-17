@@ -6,6 +6,10 @@ private let punkRed = Color(red: 1, green: 0.09, blue: 0.14)
 private let paper = Color(red: 245/255, green: 230/255, blue: 200/255)
 
 extension TVResume {
+    @MainActor func previewKey(_ source: TVComicSource) -> String {
+        TVIssueCache.key(issue, comic: comic, source: source, page: progress.page)
+    }
+
     var fraction: CGFloat {
         if progress.completed { return 1 }
         if let count = issue.pageCount, count > 0 {
@@ -32,6 +36,9 @@ struct TVRoundCard: View {
     let comic: TVComic
     let source: TVComicSource
     var resume: TVResume? = nil
+    var showPage = false
+    @State private var preview: (key: String, image: UIImage)?
+    private var previewID: String? { showPage ? resume?.previewKey(source) : nil }
     var covers: [TVComic] = []
     var symbol: String? = nil
     @Environment(\.isFocused) private var focused
@@ -48,6 +55,9 @@ struct TVRoundCard: View {
             ZStack {
                 if comic.hub != nil {
                     collage
+                } else if let preview, preview.key == previewID {
+                    Image(uiImage: preview.image).resizable().scaledToFill()
+                        .frame(width: 204, height: 204).clipped()
                 } else {
                     TVArtwork(path: comic.cover, source: source, fill: true, comicID: comic.id)
                 }
@@ -76,6 +86,14 @@ struct TVRoundCard: View {
                 .foregroundStyle(focused ? paper : .white).shadow(color: .black, radius: 4)
         }
         .foregroundStyle(.white).accessibilityElement(children: .combine)
+        .task(id: previewID) {
+            preview = nil
+            guard let resume, let key = previewID else { return }
+            guard let image = await TVIssueCache.shared.image(resume.issue, comic: comic, source: source,
+                                                             index: resume.progress.page),
+                  !Task.isCancelled else { return }
+            preview = (key, image)
+        }
     }
 
     private var collage: some View {

@@ -390,6 +390,10 @@ struct TVHome: View {
         }) { item in
             TVComicReader(title: item.comic.title, issue: item.issue.name, pages: item.pages,
                           source: item.source, progress: item.progress) { state in
+                if item.pages.indices.contains(state.page), !state.completed {
+                    let saved = TVResume(comic: item.comic, issue: item.issue, progress: state)
+                    TVReaderCache.shared.remember(item.pages[state.page], for: saved.previewKey(item.source))
+                }
                 record(item.comic, issue: item.issue, progress: state)
             }
         }
@@ -845,7 +849,7 @@ struct TVHome: View {
                     Text(item.comic.title).font(TVType.metadata).lineLimit(1).frame(width: 346, alignment: .leading)
                 }
             } else {
-                TVRoundCard(comic: item.comic, source: source, resume: item)
+                TVRoundCard(comic: item.comic, source: source, resume: item, showPage: presented == nil && !incognito)
             }
         }
         .buttonStyle(TVCardStyle(round: !storyboard))

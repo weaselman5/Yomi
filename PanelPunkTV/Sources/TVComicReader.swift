@@ -27,7 +27,7 @@ private final class TVPageImage {
     init(_ image: CGImage) { self.image = image }
 }
 
-@MainActor private final class TVReaderCache {
+@MainActor final class TVReaderCache {
     static let shared = TVReaderCache()
     private let images = NSCache<NSString, TVPageImage>()
     private let geometry = NSCache<NSString, NSArray>()
@@ -37,11 +37,31 @@ private final class TVPageImage {
         geometry.countLimit = 250
     }
 
+    // Keep only a reference to the saved page in the existing, bounded reader cache.
+    // The reader can prefetch page N+1, so "most recently loaded" is not a bookmark.
+    private var lastRead: (key: String, page: TVComicPage)?
+
+    func remember(_ page: TVComicPage, for key: String) {
+        lastRead = (key, page)
+    }
+
+    func thumbnail(for key: String, source: TVComicSource) async -> UIImage? {
+        guard let lastRead, lastRead.key == key,
+              let item = images.object(forKey: (source.scope + lastRead.page.url.absoluteString) as NSString)
+        else { return nil }
+        let image = UIImage(cgImage: item.image)
+        return await image.byPreparingThumbnail(ofSize: CGSize(width: 510, height: 510))
+    }
+
     func image(_ page: TVComicPage, source: TVComicSource) async throws -> CGImage {
         let key = (source.scope + page.url.absoluteString) as NSString
         if let cached = images.object(forKey: key) { return cached.image }
         #if targetEnvironment(simulator)
-        if page.url == ReaderCheck.url { return ReaderCheck.page() }
+        if page.url == ReaderCheck.url {
+            let fixture = ReaderCheck.page()
+            images.setObject(TVPageImage(fixture), forKey: key)
+            return fixture
+        }
         #endif
         let data = try await source.request(page.url, headers: page.headers)
         let image = try await Task.detached(priority: .userInitiated) {

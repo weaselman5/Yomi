@@ -60,21 +60,34 @@ import SwiftUI
 }
 
 // Background previews serialize source lookups. Selecting an issue still opens the normal reader directly.
-@MainActor private final class TVIssueCache {
+@MainActor final class TVIssueCache {
     static let shared = TVIssueCache()
     private var fetching = false
     private var failures: [String:Date] = [:]
     private let images = NSCache<NSString, UIImage>()
     private init() { images.countLimit = 36 }
 
-    func image(_ issue: SuwayomiChapterItem, comic: TVComic, source: TVComicSource) async -> UIImage? {
-        let key = [source.scope, comic.id, String(issue.id), issue.path ?? ""].joined(separator: "|")
+    static func key(_ issue: SuwayomiChapterItem, comic: TVComic, source: TVComicSource, page: Int) -> String {
+        let base = [source.scope, comic.id, String(issue.id), issue.path ?? ""].joined(separator: "|")
+        return page == 0 ? base : "reading:\(page):" + base
+    }
+
+    func image(_ issue: SuwayomiChapterItem, comic: TVComic, source: TVComicSource, index: Int = 0) async -> UIImage? {
+        guard index >= 0 else { return nil }
+        let key = Self.key(issue, comic: comic, source: source, page: index)
         let file = TVFiles.file("preview:" + key)
         if let image = images.object(forKey: key as NSString) { return image }
         if let image = UIImage(contentsOfFile: file.path) {
             images.setObject(image, forKey: key as NSString)
             return image
         }
+        if let loaded = await TVReaderCache.shared.thumbnail(for: key, source: source) {
+            store(loaded, key: key, file: file)
+            return loaded
+        }
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-homeCheck") { return nil }
+        #endif
         while fetching {
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return nil }
         }
@@ -82,17 +95,22 @@ import SwiftUI
         if let image = images.object(forKey: key as NSString) { return image }
         fetching = true
         defer { fetching = false }
-        guard let list = try? await source.pages(comic.remoteID, issue), let page = list.first,
-              !Task.isCancelled, let bytes = try? await source.request(page.url, headers: page.headers),
+        guard let list = try? await source.pages(comic.remoteID, issue), list.indices.contains(index),
+              !Task.isCancelled, let bytes = try? await source.request(list[index].url, headers: list[index].headers),
               let image = await TVCoverCache.thumbnail(bytes, pixels: 510) else {
             if !Task.isCancelled { failures[key] = .now }
             return nil
         }
+        store(image, key: key, file: file)
+        return image
+    }
+
+    private func store(_ image: UIImage, key: String, file: URL) {
+        failures[key] = nil
         images.setObject(image, forKey: key as NSString)
         Task.detached(priority: .utility) {
             try? image.jpegData(compressionQuality: 0.88)?.write(to: file, options: .atomic)
         }
-        return image
     }
 }
 

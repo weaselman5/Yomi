@@ -35,6 +35,21 @@ struct TVParityCheck: View {
               library[key]?.recentlyAdded == [first.comic],
               library["local-xoxocomics"]?.recentlyAdded.isEmpty == true,
               library["local-xoxocomics"]?.books.count == 1 else { throw Check.mapping }
+        // Issue previews use page zero. A resumed page must never alias the issue
+        // preview, another source, or the following page prefetched by the reader.
+        let previewSource = TVComicSource(local: .batcave)
+        let savedKey = first.previewKey(previewSource)
+        let fixturePage = TVComicPage(id: "saved", url: ReaderCheck.url)
+        let readerCache = TVReaderCache.shared
+        _ = try await readerCache.image(fixturePage, source: previewSource)
+        readerCache.remember(fixturePage, for: savedKey)
+        var following = first
+        following.progress.page += 1
+        guard savedKey != following.previewKey(previewSource),
+              savedKey != first.previewKey(TVComicSource(local: .xoxocomics)),
+              savedKey != TVIssueCache.key(first.issue, comic: first.comic, source: previewSource, page: 0),
+              let preview = await TVIssueCache.shared.image(first.issue, comic: first.comic, source: previewSource, index: first.progress.page),
+              preview.size.height > preview.size.width, preview.size.height <= 510 else { throw Check.artwork }
         library[key]?.progress[0].progress.page = 10
         library[key]?.favorites = [first.comic]
         let b = backup.merge(into: &library, mode: .full)
