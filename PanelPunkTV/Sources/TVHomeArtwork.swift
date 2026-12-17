@@ -44,19 +44,15 @@ struct TVRoundCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: resume == nil ? 10 : 5) {
             ZStack {
                 if comic.hub != nil {
                     collage
                 } else {
                     TVArtwork(path: comic.cover, source: source, fill: true, comicID: comic.id)
                 }
-                Circle().strokeBorder(punkRed, lineWidth: resume == nil ? 5 : 7)
-                if let resume {
-                    Circle().strokeBorder(.black.opacity(0.38), lineWidth: 7).padding(7)
-                    Circle().trim(from: 0, to: resume.fraction)
-                        .stroke(paper, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                        .rotationEffect(.degrees(-90)).padding(10)
+                Circle().strokeBorder(punkRed, lineWidth: resume == nil ? 5 : 3)
+                if resume != nil {
                     Image(systemName: "play.fill").font(.system(size: 25, weight: .semibold))
                         .frame(width: 58, height: 58).background(.black.opacity(0.66), in: Circle())
                     Text(badge).font(.system(size: 21, weight: .bold)).lineLimit(1).minimumScaleFactor(0.75)
@@ -65,8 +61,16 @@ struct TVRoundCard: View {
                 }
             }
             .frame(width: 204, height: 204).clipShape(Circle())
-            .overlay { if focused { Circle().strokeBorder(paper, lineWidth: 4).padding(-7) } }
-            .shadow(color: focused ? punkRed.opacity(0.7) : .black.opacity(0.42), radius: focused ? 13 : 6)
+            .overlay { if focused && resume == nil { Circle().strokeBorder(paper, lineWidth: 4).padding(-7) } }
+            .shadow(color: focused ? punkRed.opacity(0.7) : .black.opacity(0.42), radius: focused ? (resume == nil ? 13 : 10) : 6)
+            if let resume {
+                Capsule().fill(.black.opacity(0.55))
+                    .frame(width: 144, height: 4)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(punkRed).frame(width: 144 * resume.fraction, height: 4)
+                    }
+                    .accessibilityHidden(true)
+            }
             Text(comic.title).font(TVType.caption)
                 .lineLimit(1).minimumScaleFactor(0.82).frame(width: 215, height: 32)
                 .foregroundStyle(focused ? paper : .white).shadow(color: .black, radius: 4)

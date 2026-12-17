@@ -896,12 +896,13 @@ struct TVHome: View {
         if !row.comics.isEmpty {
             let samples = row.id == .discover ? wallCovers(for: .discover) : []
             let scale = rowScale(row)
+            let readingCircles = row.id == .resume && !storyboard
             let inset: CGFloat = route == .home ? 76 : 0
             VStack(alignment: .leading, spacing: 10) {
                 shelfHeading(row.id).padding(.leading, inset)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 28 * scale) {
+                        LazyHStack(alignment: .top, spacing: (readingCircles ? 14 : 28) * scale) {
                             if row.id == .resume {
                                 ForEach(row.reading) { item in
                                     resumeCard(item, source: source)
@@ -935,6 +936,8 @@ struct TVHome: View {
                         }
                         .padding(.vertical, 10 * scale)
                     }
+                    // Let the focused circle's shadow extend into the gap below the heading.
+                    .scrollClipDisabled(readingCircles)
                     .scrollIndicators(.hidden)
                     .contentMargins(.leading, inset, for: .scrollContent)
                     .contentMargins(.trailing, inset + 16, for: .scrollContent)
