@@ -54,7 +54,7 @@ for y in stride(from: 0, to: 1024, by: 16) {
     }
 }
 guard bright > 100 else { fatalError("App icon is blank or too dark") }
-try save(icon,"AppIcon.appiconset/AppIcon-Ink-1024.png")
+// The primary iOS AppIcon set contains the checked-in light and dark artwork.
 try save(icon,"AppIcon-Paper.appiconset/AppIcon-Paper-1024.png")
 try save(icon,"OnboardingIcon.imageset/AppIcon-Ink-1024.png")
 func wordmark(_ light: Bool) -> Data {
