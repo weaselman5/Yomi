@@ -102,7 +102,8 @@ private struct TVShelf: Identifiable {
         return comics.map(\.id) + (hasViewAll ? [id.viewAllID] : [])
     }
     var circular: Bool { id == .resume || id == .discover || id == .books }
-    var advance: CGFloat { circular ? 306 : 384 }
+    var cardsHeight: CGFloat { circular ? 286 : 364 }
+    var advance: CGFloat { cardsHeight + 66 }
 }
 
 private struct TVCardFocus: Hashable {
@@ -779,9 +780,40 @@ struct TVHome: View {
         }
     }
 
-    private func railTitle(_ title: String) -> some View {
-        TVCaption(title: title, symbol: title == "Resume" ? "book" : title == "Discover" ? "safari" : "books.vertical")
-            .rotationEffect(.degrees(-90)).frame(width: 55, height: 245)
+    private func shelfHeading(_ row: TVRow) -> some View {
+        let title = row == .resume ? "Continue Reading" : row.rawValue
+        let words = title.uppercased().split(whereSeparator: { $0.isWhitespace })
+        let icon: String = switch row {
+        case .resume: "book"
+        case .discover: "safari"
+        case .books: "books.vertical"
+        case .releases: "calendar"
+        case .soon: "calendar.badge.clock"
+        case .anticipated: "clock"
+        case .newSeries: "sparkles"
+        case .rated: "star"
+        case .essentials: "checkmark.seal"
+        case .arcs: "square.stack"
+        case .creator: "person.crop.circle"
+        case .latest: "plus.circle"
+        case .popular: "flame"
+        case .daily: "shuffle"
+        case .watchlist: "bookmark"
+        case .favorites: "heart"
+        case .history: "clock.arrow.circlepath"
+        case .uploads: "icloud.and.arrow.up"
+        }
+        return HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 25, weight: .semibold)).foregroundStyle(accent)
+            if words.count == 2 {
+                (Text(String(words[0]) + " ").foregroundColor(.white) + Text(String(words[1])).foregroundColor(accent))
+            } else {
+                Text(title.uppercased()).foregroundStyle(.white)
+            }
+        }
+        .font(TVType.brand).tracking(0.4).lineLimit(1).minimumScaleFactor(0.8)
+        .frame(height: 36).accessibilityElement(children: .ignore)
+        .accessibilityLabel(title).accessibilityAddTraits(.isHeader)
     }
 
     private func resumeCard(_ item: TVResume, source: TVComicSource) -> some View {
@@ -849,7 +881,8 @@ struct TVHome: View {
         if !row.comics.isEmpty {
             let samples = row.id == .discover ? wallCovers(for: .discover) : []
             let inset: CGFloat = route == .home ? 76 : 0
-            Group {
+            VStack(alignment: .leading, spacing: 10) {
+                shelfHeading(row.id).padding(.leading, inset)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         LazyHStack(alignment: .top, spacing: 28) {
@@ -878,17 +911,12 @@ struct TVHome: View {
                                 }
                             }
                         }
-                        .overlay(alignment: .leading) {
-                            railTitle(row.id.rawValue)
-                                .offset(x: -75, y: row.circular ? -14 : -18)
-                                .allowsHitTesting(false)
-                        }
                         .padding(.vertical, 10)
                     }
                     .scrollIndicators(.hidden)
-                    .contentMargins(.leading, inset + 75, for: .scrollContent)
+                    .contentMargins(.leading, inset, for: .scrollContent)
                     .contentMargins(.trailing, inset + 16, for: .scrollContent)
-                    .frame(height: row.advance - 20)
+                    .frame(height: row.cardsHeight)
                     .task(id: pinned && browsing == row.id) {
                         guard pinned, browsing == row.id, cardFocus?.row != row.id,
                               let first = row.ids.first else { return }
