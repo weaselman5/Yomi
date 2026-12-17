@@ -407,6 +407,8 @@ private struct ContinueShelfLabel: View {
             }
             #if targetEnvironment(macCatalyst)
             .modifier(MacShelfCircle())
+            #endif
+            #if targetEnvironment(macCatalyst)
             Capsule().fill(.black.opacity(0.55))
                 .frame(width: diameter * 0.70, height: 3)
                 .overlay(alignment: .leading) {
