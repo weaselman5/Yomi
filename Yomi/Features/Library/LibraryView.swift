@@ -1948,8 +1948,16 @@ private struct PanelPunkInlineCollections: View {
     @ViewBuilder private func shelf(_ heading: String, publisher: Bool) -> some View {
         let entries = groups(publisher: publisher)
         if !entries.isEmpty {
-            HStack(alignment: .center, spacing: 4) {
+            #if targetEnvironment(macCatalyst)
+            let layout = AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            #else
+            let layout = AnyLayout(HStackLayout(alignment: .center, spacing: 4))
+            #endif
+            layout {
                 PanelPunkVerticalShelfLabel(title: heading, icon: publisher ? "books.vertical" : "square.grid.2x2", height: publisher ? 112 : 84)
+                #if targetEnvironment(macCatalyst)
+                .padding(.leading, YomiTokens.Layout.screenMargin)
+                #endif
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
                         ForEach(entries, id: \.name) { entry in

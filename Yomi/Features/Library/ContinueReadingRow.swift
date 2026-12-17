@@ -126,8 +126,16 @@ struct ContinueReadingRow: View {
                             }
                         }
                     } else {
-                        HStack(alignment: .top, spacing: 4) {
+                        #if targetEnvironment(macCatalyst)
+                        let layout = AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                        #else
+                        let layout = AnyLayout(HStackLayout(alignment: .top, spacing: 4))
+                        #endif
+                        layout {
                             PanelPunkVerticalShelfLabel(title: "Resume", icon: "book", height: 150, branded: false)
+                            #if targetEnvironment(macCatalyst)
+                            .padding(.leading, YomiTokens.Layout.screenMargin)
+                            #endif
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(alignment: .top, spacing: YomiTokens.Layout.coverGutter) {
                                     ForEach(visibleItems) { item in resumeCell(item) }
@@ -650,6 +658,21 @@ struct PanelPunkVerticalShelfLabel: View {
     let height: CGFloat
     var branded = false
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        let label = title == "Resume" ? "Continue Reading" : title
+        let words = label.uppercased().split(whereSeparator: { $0.isWhitespace })
+        HStack(spacing: 7) {
+            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.red)
+            if words.count == 2 {
+                (Text(String(words[0]) + " ").foregroundColor(.primary) + Text(String(words[1])).foregroundColor(.red))
+            } else {
+                Text(label.uppercased())
+            }
+        }
+        .font(.system(size: 18, weight: .black)).lineLimit(1).minimumScaleFactor(0.75)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityAddTraits(.isHeader)
+        #else
         HStack(spacing: 5) {
             Text(title.uppercased())
                 .font(.system(size: 11, weight: .black).italic())
@@ -667,6 +690,7 @@ struct PanelPunkVerticalShelfLabel: View {
         .frame(width: 48, height: height, alignment: .top)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
+        #endif
     }
 }
 

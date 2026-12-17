@@ -176,6 +176,14 @@ struct PanelPunkShelf<Rail: View, Content: View>: View {
     @State private var atStart = true
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        VStack(alignment: .leading, spacing: 10) {
+            rail.padding(.horizontal, YomiTokens.Layout.screenMargin)
+            ScrollView(.horizontal, showsIndicators: false) {
+                content.padding(.horizontal, YomiTokens.Layout.screenMargin)
+            }
+        }
+        #else
         ZStack(alignment: .topLeading) {
             rail.opacity(atStart ? 1 : 0)
                 .allowsHitTesting(atStart)
@@ -189,6 +197,7 @@ struct PanelPunkShelf<Rail: View, Content: View>: View {
                 geometry.contentOffset.x + geometry.contentInsets.leading <= 0.5
             } action: { _, value in atStart = value }
         }
+        #endif
     }
 }
 
