@@ -819,14 +819,14 @@ struct TVHome: View {
         case .uploads: "icloud.and.arrow.up"
         }
         return HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 25, weight: .semibold)).foregroundStyle(accent)
+            Image(systemName: icon).font(.system(size: 28, weight: .semibold)).foregroundStyle(accent)
             if words.count == 2 {
                 (Text(String(words[0]) + " ").foregroundColor(.white) + Text(String(words[1])).foregroundColor(accent))
             } else {
                 Text(title.uppercased()).foregroundStyle(.white)
             }
         }
-        .font(TVType.brand).tracking(0.4).lineLimit(1).minimumScaleFactor(0.8)
+        .font(.system(size: 28, weight: .black)).tracking(0.4).lineLimit(1).minimumScaleFactor(0.8)
         .frame(height: 36).accessibilityElement(children: .ignore)
         .accessibilityLabel(title).accessibilityAddTraits(.isHeader)
     }
