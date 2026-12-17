@@ -1,18 +1,36 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#else
+import AppKit
+#endif
 
-/// The app owns this flag so returning to the foreground never replays the intro.
+/// Keep the intro outside Home's scrolling and loading tasks. The app owns
+/// isPresented so foregrounding or refreshing the library cannot replay it.
 struct PanelPunkStartup: ViewModifier {
     @Binding var isPresented: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
-    @State private var start = Date()
+    @State private var started = false
+    @State private var elapsed: TimeInterval = 0
+
+    @MainActor static let artwork: Image? = {
+        #if canImport(UIKit)
+        let file = Bundle.main.path(forResource: "panelpunk-logo", ofType: "png")
+        guard let image = file.flatMap({ UIImage(contentsOfFile: $0) }) ?? UIImage(named: "panelpunk-logo")
+        else { return nil }
+        return Image(uiImage: image).renderingMode(.original)
+        #else
+        guard let url = Bundle.main.url(forResource: "panelpunk-logo", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        return Image(nsImage: image).renderingMode(.original)
+        #endif
+    }()
 
     func body(content: Content) -> some View {
         content
-            .disabled(isPresented)
-            .accessibilityHidden(isPresented)
             .overlay {
-                if isPresented {
+                if isPresented, let logo = Self.artwork {
                     GeometryReader { proxy in
                         let size = min(maxSize, min(proxy.size.width, proxy.size.height) * 0.78)
                         ZStack {
@@ -20,10 +38,8 @@ struct PanelPunkStartup: ViewModifier {
                             if reduceMotion {
                                 logo.resizable().scaledToFit().frame(width: size, height: size)
                             } else {
-                                TimelineView(.animation) { tick in
-                                    PanelPunkIntroFrame(logo: logo, elapsed: tick.date.timeIntervalSince(start))
-                                        .frame(width: size, height: size)
-                                }
+                                PanelPunkIntroFrame(logo: logo, elapsed: elapsed)
+                                    .frame(width: size, height: size)
                             }
                         }
                         .frame(width: proxy.size.width, height: proxy.size.height)
@@ -31,12 +47,7 @@ struct PanelPunkStartup: ViewModifier {
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
                     .transition(.opacity)
-                    .task(id: reduceMotion) {
-                        start = Date()
-                        do { try await Task.sleep(for: .milliseconds(reduceMotion ? 500 : 2080)) }
-                        catch { return }
-                        withAnimation(.easeOut(duration: 0.22)) { isPresented = false }
-                    }
+                    .onAppear { startOnce() }
                 }
             }
             .onChange(of: phase) { _, phase in
@@ -44,7 +55,24 @@ struct PanelPunkStartup: ViewModifier {
             }
     }
 
-    private var logo: Image { Image("panelpunk-logo") }
+    // Use a fixed deadline independent of the animation and of cancellable
+    // SwiftUI view tasks. Only the five stage changes need main-thread work.
+    private func startOnce() {
+        guard !started else { return }
+        started = true
+        let start = DispatchTime.now()
+        DispatchQueue.main.asyncAfter(deadline: start + (reduceMotion ? 0.5 : 2.08)) {
+            guard isPresented else { return }
+            withAnimation(.easeOut(duration: 0.22)) { isPresented = false }
+        }
+        guard !reduceMotion else { return }
+        for time in PanelPunkIntroFrame.stages {
+            DispatchQueue.main.asyncAfter(deadline: start + time) {
+                guard isPresented else { return }
+                elapsed = time
+            }
+        }
+    }
 
     private var maxSize: CGFloat {
         #if os(tvOS)
@@ -55,67 +83,63 @@ struct PanelPunkStartup: ViewModifier {
     }
 }
 
-/// All positions are in the approved 1024-point logo's coordinate system.
-/// A single clock keeps the stages in sync when launch work drops a frame.
 struct PanelPunkIntroFrame: View {
     let logo: Image
     let elapsed: TimeInterval
 
-    private func ramp(_ start: Double, _ duration: Double) -> Double {
-        min(1, max(0, (elapsed - start) / duration))
-    }
-
-    private func pop(_ start: Double, _ duration: Double) -> Double {
-        let t = ramp(start, duration)
-        return 1 - pow(1 - t, 3) * cos(8 * t)
-    }
+    static let bubbleTime = 0.12, skullTime = 0.54, firstBolt = 1.06, secondBolt = 1.21, finish = 1.46
+    static let stages = [bubbleTime, skullTime, firstBolt, secondBolt, finish]
 
     var body: some View {
+        GeometryReader { proxy in
+            let unit = proxy.size.width / 1024
+            let open = elapsed >= Self.bubbleTime
+            let complete = elapsed >= Self.finish
+            ZStack {
+                ZStack {
+                    Capsule().fill(.white)
+                        .frame(width: 560 * unit, height: 6 * unit)
+                        .shadow(color: .red, radius: 16 * unit)
+                        .opacity(open ? 0 : 1)
+                        .animation(.easeOut(duration: 0.13), value: open)
+                    backgroundArt
+                        .scaleEffect(x: open ? 1 : 0.04, y: open ? 1 : 0.008)
+                        .opacity(open ? 1 : 0)
+                        .animation(.easeOut(duration: 0.36), value: open)
+                    reveal(Self.skull, at: Self.skullTime, x: 481, y: 532, unit: unit, skull: true)
+                    reveal(Self.boltA, at: Self.firstBolt, x: 673, y: 245, unit: unit)
+                    reveal(Self.boltB, at: Self.secondBolt, x: 735, y: 239, unit: unit)
+                }
+                .opacity(complete ? 0 : 1)
+                // The final image never depends on the bubble or a mask.
+                logo.resizable().opacity(complete ? 1 : 0)
+            }
+            .animation(.easeOut(duration: 0.12), value: complete)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+    }
+
+    private func reveal(_ outline: Path, at time: Double, x: CGFloat, y: CGFloat,
+                        unit: CGFloat, skull: Bool = false) -> some View {
+        let visible = elapsed >= time
+        return logo.resizable()
+            .clipShape(outline.applying(CGAffineTransform(scaleX: unit, y: unit)))
+            .scaleEffect(visible ? 1 : 0.22, anchor: UnitPoint(x: x / 1024, y: y / 1024))
+            .offset(y: skull && !visible ? 88 * unit : 0)
+            .opacity(visible ? 1 : 0)
+            .animation(.spring(duration: skull ? 0.42 : 0.22, bounce: 0.24), value: visible)
+    }
+
+    // Draw the static halftone once and animate its transform. The skull
+    // and lightning are native image layers, independent of Canvas textures.
+    private var backgroundArt: some View {
         Canvas { context, size in
             context.scaleBy(x: size.width / 1024, y: size.height / 1024)
-            let bounds = CGRect(x: 0, y: 0, width: 1024, height: 1024)
-            let image = context.resolve(logo.resizable())
-            let finish = ramp(1.46, 0.12)
-            if finish < 1 {
-                let power = 1 - pow(1 - ramp(0.12, 0.36), 3)
-                var balloon = context
-                balloon.opacity = ramp(0.12, 0.09)
-                balloon.translateBy(x: 512, y: 512)
-                balloon.scaleBy(x: 0.04 + 0.96 * power, y: 0.008 + 0.992 * power)
-                balloon.translateBy(x: -512, y: -512)
-                balloon.stroke(Self.bubble, with: .color(.white), lineWidth: 74)
-                balloon.stroke(Self.bubble, with: .color(.black), lineWidth: 32)
-                balloon.fill(Self.bubble, with: .color(Color(red: 1, green: 0, blue: 0.04)))
-                balloon.clip(to: Self.bubble)
-                balloon.fill(Self.dots, with: .color(.black))
-
-                let width = 12 + 560 * ramp(0, 0.2)
-                var beam = context
-                beam.opacity = 1 - ramp(0.12, 0.13)
-                beam.addFilter(.shadow(color: .red, radius: 16))
-                beam.fill(Path(roundedRect: CGRect(x: 512 - width / 2, y: 509, width: width, height: 6),
-                               cornerRadius: 3), with: .color(.white))
-
-                func reveal(_ path: Path, at time: Double, pivot: CGPoint, skull: Bool = false) {
-                    guard elapsed > time else { return }
-                    let amount = pop(time, skull ? 0.42 : 0.22)
-                    let scale = skull ? 0.22 + 0.78 * amount : 0.1 + 0.9 * amount
-                    var layer = context
-                    layer.opacity = ramp(time, 0.09)
-                    layer.translateBy(x: pivot.x, y: pivot.y + (skull ? 88 * (1 - amount) : 0))
-                    layer.scaleBy(x: scale, y: scale)
-                    layer.translateBy(x: -pivot.x, y: -pivot.y)
-                    layer.clip(to: path)
-                    layer.draw(image, in: bounds)
-                }
-                reveal(Self.skull, at: 0.54, pivot: CGPoint(x: 481, y: 532), skull: true)
-                reveal(Self.boltA, at: 1.06, pivot: CGPoint(x: 673, y: 245))
-                reveal(Self.boltB, at: 1.21, pivot: CGPoint(x: 735, y: 239))
-            }
-            if finish > 0 {
-                context.opacity = finish
-                context.draw(image, in: bounds)
-            }
+            context.stroke(Self.bubble, with: .color(.white), lineWidth: 74)
+            context.stroke(Self.bubble, with: .color(.black), lineWidth: 32)
+            context.fill(Self.bubble, with: .color(Color(red: 1, green: 0, blue: 0.04)))
+            context.clip(to: Self.bubble)
+            context.fill(Self.dots, with: .color(.black))
         }
     }
 
