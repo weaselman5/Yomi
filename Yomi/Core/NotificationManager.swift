@@ -45,17 +45,23 @@ final class NotificationManager {
 
     // MARK: - Schedule
 
+    // The notification service can block on its first IPC call at launch.
+    // Keep reminder mutations ordered across quick background/foreground changes.
+    private static let reminderQueue = DispatchQueue(label: "PanelPunk.readingReminders", qos: .utility)
+    private static let reminderID = "yomi.readingReminder"
+
+    @MainActor
     func checkAuthorizationStatus() async {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        await MainActor.run {
-            isAuthorized = settings.authorizationStatus == .authorized
-            isDenied = settings.authorizationStatus == .denied
-        }
+        let status = await Task.detached(priority: .utility) {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            return settings.authorizationStatus
+        }.value
+        isAuthorized = status == .authorized
+        isDenied = status == .denied
     }
 
     func scheduleReadingReminder(lastReadTitle: String?, afterDays: Int) {
         guard isAuthorized else { return }
-        cancelReadingReminder()
 
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Time to read")
@@ -76,16 +82,21 @@ final class NotificationManager {
 
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         let request = UNNotificationRequest(
-            identifier: "yomi.readingReminder",
+            identifier: Self.reminderID,
             content: content,
             trigger: trigger
         )
-        UNUserNotificationCenter.current().add(request)
+        // The same identifier replaces the previous pending reminder.
+        Self.reminderQueue.async {
+            UNUserNotificationCenter.current().add(request)
+        }
     }
 
     func cancelReadingReminder() {
-        UNUserNotificationCenter.current()
-            .removePendingNotificationRequests(withIdentifiers: ["yomi.readingReminder"])
+        let id = Self.reminderID
+        Self.reminderQueue.async {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+        }
     }
 
     func scheduleChapterNotification(mangaTitle: String, newCount: Int,

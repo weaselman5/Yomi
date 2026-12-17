@@ -8,12 +8,6 @@
 import SwiftUI
 
 struct ContentView: View {
-    private let startup: Binding<Bool>
-
-    init(startup: Binding<Bool> = .constant(false)) {
-        self.startup = startup
-    }
-
     @Bindable var router = appRouter
     @State private var settings = AppSettings.shared
     @State private var updatesVM = UpdatesViewModel.shared
@@ -64,8 +58,6 @@ struct ContentView: View {
                 ListenMiniPlayer(onOpen: { showListenPlayer = true }, inTabBar: false)
             }
         }
-        // Keep URL and file handling active even while the first screen is deferred.
-        .modifier(PanelPunkStartup(isPresented: startup))
         .sheet(isPresented: $showListenPlayer) {
             ListenPlayerView(onOpenReader: { listenReader = ListenReaderTarget.current() })
         }
