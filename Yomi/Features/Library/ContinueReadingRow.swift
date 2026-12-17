@@ -380,12 +380,14 @@ private struct ContinueShelfLabel: View {
                 }
                 .frame(width: diameter, height: diameter)
                 .clipShape(Circle())
+                #if !targetEnvironment(macCatalyst)
                 Circle().strokeBorder(Color.red, lineWidth: 5)
                 Circle().trim(from: 0, to: min(max(progress, 0), 1))
                     .stroke(cream, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .padding(4)
                 Circle().strokeBorder(Color.red, lineWidth: 1.5)
+                #endif
                 if isLoading {
                     ProgressView().padding(12).background(.ultraThinMaterial, in: Circle())
                 } else {
@@ -403,6 +405,16 @@ private struct ContinueShelfLabel: View {
                         .frame(maxWidth: diameter * 0.78).padding(.bottom, diameter * 0.13)
                 }
             }
+            #if targetEnvironment(macCatalyst)
+            .modifier(MacShelfCircle())
+            Capsule().fill(.black.opacity(0.55))
+                .frame(width: diameter * 0.70, height: 3)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Color.red)
+                        .frame(width: diameter * 0.70 * CGFloat(min(max(progress, 0), 1)), height: 3)
+                }
+                .accessibilityHidden(true)
+            #endif
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(.white)
                 .lineLimit(1).truncationMode(.tail).frame(height: 17)
                 .frame(maxWidth: .infinity).multilineTextAlignment(.center)

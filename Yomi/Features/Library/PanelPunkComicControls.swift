@@ -181,7 +181,7 @@ struct PanelPunkShelf<Rail: View, Content: View>: View {
             rail.padding(.horizontal, YomiTokens.Layout.screenMargin)
             ScrollView(.horizontal, showsIndicators: false) {
                 content.padding(.horizontal, YomiTokens.Layout.screenMargin)
-            }
+            }.scrollClipDisabled()
         }
         #else
         ZStack(alignment: .topLeading) {
@@ -326,3 +326,19 @@ struct PanelPunkComicMenu: ViewModifier {
 extension Notification.Name {
     static let panelPunkLibraryChanged = Notification.Name("PanelPunkLibraryChanged")
 }
+
+#if targetEnvironment(macCatalyst)
+struct MacShelfCircle: ViewModifier {
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .overlay { Circle().strokeBorder(Color.red, lineWidth: 2).allowsHitTesting(false) }
+            .shadow(color: hovering ? Color.red.opacity(0.7) : .clear, radius: 6)
+            .scaleEffect(hovering && !reduceMotion ? 1.035 : 1, anchor: .bottom)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovering)
+            .onHover { hovering = $0 }
+    }
+}
+#endif

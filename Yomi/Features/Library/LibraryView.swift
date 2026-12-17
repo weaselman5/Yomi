@@ -2824,7 +2824,11 @@ struct PanelPunkHubCircle<Artwork: View>: View {
                     .clipShape(Circle())
             }
             .frame(width: diameter, height: diameter)
+            #if targetEnvironment(macCatalyst)
+            .modifier(MacShelfCircle())
+            #else
             .overlay { Circle().strokeBorder(Color.red, lineWidth: 3) }
+            #endif
             Text(name)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(canvas.textPrimary)
