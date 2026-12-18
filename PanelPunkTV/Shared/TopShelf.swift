@@ -10,6 +10,9 @@ enum ShelfLayout: String, CaseIterable, Codable {
 enum ShelfSection: String, Codable, CaseIterable {
     case resume = "Resume"
     case releases = "New Releases"
+
+    // Keep the serialized value stable for saved snapshots and deep-link tokens.
+    var displayTitle: String { self == .resume ? "Continue Reading" : rawValue }
 }
 
 // Home fetches images without the app's cookies, headers or file access.

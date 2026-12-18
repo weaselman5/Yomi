@@ -172,9 +172,9 @@ struct TVTopShelfSettings: View {
                 Text(layout == .fullScreen ? "One carousel with a wide image. Apple TV may crop portrait covers." :
                      "Two groups with reading progress. Set either count to Off to hide that group.")
                     .foregroundStyle(.secondary)
-                count("Resume", $resume)
+                count("Continue Reading", $resume)
                 count("New Releases", $releases)
-                Text("Private Reading hides Resume. New Releases uses Pullbox or Metron from Metadata Providers.")
+                Text("Private Reading hides Continue Reading. New Releases uses Pullbox or Metron from Metadata Providers.")
                     .foregroundStyle(.secondary)
                 Button("Refresh Top Shelf") { refresh += 1 }.buttonStyle(TVActionStyle())
                 Text(status)

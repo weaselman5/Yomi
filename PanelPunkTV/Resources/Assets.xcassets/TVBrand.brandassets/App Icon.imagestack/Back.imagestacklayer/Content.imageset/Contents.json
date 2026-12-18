@@ -11,52 +11,8 @@
     },
     {
       "idiom": "tv",
-      "filename": "art-1x-light.png",
-      "scale": "1x",
-      "appearances": [
-        {
-          "appearance": "luminosity",
-          "value": "light"
-        }
-      ]
-    },
-    {
-      "idiom": "tv",
-      "filename": "art-1x-dark.png",
-      "scale": "1x",
-      "appearances": [
-        {
-          "appearance": "luminosity",
-          "value": "dark"
-        }
-      ]
-    },
-    {
-      "idiom": "tv",
       "filename": "art-2x.png",
       "scale": "2x"
-    },
-    {
-      "idiom": "tv",
-      "filename": "art-2x-light.png",
-      "scale": "2x",
-      "appearances": [
-        {
-          "appearance": "luminosity",
-          "value": "light"
-        }
-      ]
-    },
-    {
-      "idiom": "tv",
-      "filename": "art-2x-dark.png",
-      "scale": "2x",
-      "appearances": [
-        {
-          "appearance": "luminosity",
-          "value": "dark"
-        }
-      ]
     }
   ]
 }

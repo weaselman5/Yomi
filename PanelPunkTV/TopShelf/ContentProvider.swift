@@ -47,7 +47,7 @@ final class ContentProvider: TVTopShelfContentProvider {
             let items = entries.map { card, image in
                 let item = TVTopShelfCarouselItem(identifier: card.itemIdentifier(image: image))
                 configure(item, card, image)
-                item.contextTitle = card.section.rawValue
+                item.contextTitle = card.section.displayTitle
                 item.summary = card.detail
                 return item
             }
@@ -65,7 +65,7 @@ final class ContentProvider: TVTopShelfContentProvider {
             }
             if items.isEmpty { continue }
             let section = TVTopShelfItemCollection(items: items)
-            section.title = category.rawValue
+            section.title = category.displayTitle
             sections.append(section)
         }
         return TVTopShelfSectionedContent(sections: sections)

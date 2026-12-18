@@ -5,6 +5,8 @@ func make(_ section: ShelfSection, _ key: String, progress: Double = 0) -> Shelf
               progress: progress, imageKey: "https://private-image")
 }
 
+precondition(ShelfSection(rawValue: "Resume")?.displayTitle == "Continue Reading")
+precondition(ShelfSection.releases.displayTitle == "New Releases")
 let issue = make(.resume, "issue", progress: 0.42)
 let release = make(.releases, "issue")
 let more = (0..<15).map { make(.releases, String($0)) }
