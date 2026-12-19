@@ -127,6 +127,11 @@ struct TVHome: View {
     @AppStorage("tv.home.layout") private var layout = TVHomeLayout.cinematic
     @State private var browsing: TVRow?
     @State private var returningToHero = false
+    @State private var restoringCard: TVCardFocus?
+    @State private var nextRowMove = ContinuousClock.now
+    private var homeCanFocus: Bool {
+        pinned && navigation.isEmpty && presented == nil && !returningToHero
+    }
     @State private var layoutNotice: TVHomeLayout?
     @State private var remembered: [TVRow: String] = [:]
     #if targetEnvironment(simulator)
@@ -332,14 +337,17 @@ struct TVHome: View {
         }
         .onChange(of: layout) { _, _ in
             browsing = nil
+            restoringCard = nil
             returningToHero = false
         }
         .onChange(of: tag) { _, _ in
             browsing = nil
+            restoringCard = nil
             remembered.removeAll()
         }
         .onChange(of: route) { _, _ in
             browsing = nil
+            restoringCard = nil
             layoutNotice = nil
         }
         .task(id: rotating) { await rotateHero() }
@@ -463,6 +471,9 @@ struct TVHome: View {
             try? await Task.sleep(for: .seconds(1))
             guard browsing == .resume else { report("Cannot enter Resume"); return }
             moveShelf(.down, rows: homeShelves, selected: 0)
+            // A second event from the same swipe must not skip Latest.
+            moveShelf(.down, rows: homeShelves, selected: 0)
+            moveShelf(.down, rows: homeShelves, selected: 1)
             try? await Task.sleep(for: .seconds(1))
             guard cardFocus?.row == .latest else { report("Cannot enter Latest"); return }
             moveShelf(.up, rows: homeShelves, selected: 1)
@@ -604,10 +615,18 @@ struct TVHome: View {
                     returningToHero = false
                 }
                 .onChange(of: rows.map(\.id)) { _, available in
-                    if let browsing, !available.contains(browsing) { self.browsing = nil }
+                    if let browsing, !available.contains(browsing) {
+                        restoringCard = nil
+                        self.browsing = nil
+                        returningToHero = true
+                    }
                 }
                 .onChange(of: cardFocus) { _, focus in
-                    guard let focus else { return }
+                    // Ignore late callbacks from a disappearing shelf or a temporary
+                    // first-card selection while the remembered card is mounting.
+                    guard homeCanFocus, let focus,
+                          focus.row == (browsing ?? rows.first?.id),
+                          restoringCard == nil || restoringCard == focus else { return }
                     remembered[focus.row] = focus.id
                     browsing = focus.row
                 }
@@ -737,13 +756,21 @@ struct TVHome: View {
     }
 
     private func moveShelf(_ direction: MoveCommandDirection, rows: [TVShelf], selected: Int) {
-        guard direction == .up || direction == .down else { return }
+        guard direction == .up || direction == .down, homeCanFocus,
+              rows.indices.contains(selected), browsing == rows[selected].id,
+              cardFocus?.row == browsing, restoringCard == nil,
+              ContinuousClock.now >= nextRowMove else { return }
         let next = selected + (direction == .up ? -1 : 1)
         if next < 0 {
             browsing = nil
+            restoringCard = nil
             returningToHero = true
         } else if rows.indices.contains(next) {
-            browsing = rows[next].id
+            let destination = rows[next]
+            guard let target = preferredCard(in: destination) else { return }
+            nextRowMove = ContinuousClock.now.advanced(by:.milliseconds(reduceMotion ? 80 : 280))
+            restoringCard = target
+            browsing = destination.id
         }
     }
 
@@ -897,6 +924,13 @@ struct TVHome: View {
         }.buttonStyle(TVCardStyle(round: true))
     }
 
+    private func preferredCard(in row: TVShelf) -> TVCardFocus? {
+        let ids = row.ids
+        guard let first = ids.first else { return nil }
+        let id = remembered[row.id].flatMap { ids.contains($0) ? $0 : nil } ?? first
+        return TVCardFocus(row:row.id,id:id)
+    }
+
     @ViewBuilder private func shelf(_ row: TVShelf, source: TVComicSource) -> some View {
         if !row.comics.isEmpty {
             let samples = row.id == .discover ? wallCovers(for: .discover) : []
@@ -947,14 +981,30 @@ struct TVHome: View {
                     .contentMargins(.leading, inset, for: .scrollContent)
                     .contentMargins(.trailing, inset + 16, for: .scrollContent)
                     .frame(height: row.cardsHeight * scale)
-                    .task(id: pinned && browsing == row.id) {
-                        guard pinned, browsing == row.id, cardFocus?.row != row.id,
-                              let first = row.ids.first else { return }
-                        let target = remembered[row.id].flatMap { row.ids.contains($0) ? $0 : nil } ?? first
-                        proxy.scrollTo(target, anchor: target == first ? .leading : .center)
-                        do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
-                        guard browsing == row.id else { return }
-                        cardFocus = TVCardFocus(row: row.id, id: target)
+                    .task(id: homeCanFocus && browsing == row.id ? row.ids : []) {
+                        guard homeCanFocus, browsing == row.id, let target = preferredCard(in:row) else { return }
+                        restoringCard = target
+                        defer { if restoringCard == target { restoringCard = nil } }
+                        if cardFocus != target {
+                            proxy.scrollTo(target.id, anchor: target.id == row.ids.first ? .leading : .center)
+                            // The incoming shelf begins outside the viewport. Retry after
+                            // the slide only if the focus engine missed the first request.
+                            for delay in [60, 235] {
+                                do { try await Task.sleep(for:.milliseconds(delay)) } catch { return }
+                                guard !Task.isCancelled, homeCanFocus, browsing == row.id else { return }
+                                if cardFocus == target { break }
+                                cardFocus = target
+                                do { try await Task.sleep(for:.milliseconds(24)) } catch { return }
+                                if cardFocus == target { break }
+                            }
+                        }
+                        guard !Task.isCancelled, homeCanFocus, browsing == row.id else { return }
+                        if let actual = cardFocus, actual.row == row.id {
+                            remembered[row.id] = actual.id
+                        } else {
+                            browsing = nil
+                            returningToHero = true
+                        }
                     }
                 }
             }
