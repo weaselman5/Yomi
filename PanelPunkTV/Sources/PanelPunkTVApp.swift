@@ -217,7 +217,7 @@ struct TVHome: View {
     private var homeNavigation: some View {
         NavigationStack(path: $navigation) {
             VStack(spacing: 0) {
-                if route != .home { topBar }
+                if route != .home && route != .settings { topBar }
                 Group {
                     switch route {
                     case .home: home
@@ -362,6 +362,7 @@ struct TVHome: View {
         .fullScreenCover(isPresented: $showBatCheck) {
             BatCaveCheck {
                 mode = TVExtension.batcave.rawValue
+                navigation = NavigationPath()
                 route = .home
                 catalogRefresh += 1
             }
@@ -988,87 +989,95 @@ struct TVHome: View {
     }
 
     private var settings: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 25) {
-                Text("Settings").font(TVType.heading)
+        PunkSettingsIndex(name:"PanelPunk",logo:UIImage(named:"panelpunk-logo") ?? UIImage(),
+                          stats:["\(library.count.formatted()) saved comics",
+                                 "\(favorites.count.formatted()) favorites",
+                                 "\(history.count.formatted()) in history"]) {
+            settingsPage("General") {
+                Toggle("Punk Roulette Sound", isOn: $rouletteSound)
+                Toggle("Private Reading · Do not save progress", isOn: $incognito)
+            }
+            settingsPage("Customize Home") {
                 appearance
-                NavigationLink("Home Row Sizes") {
-                    PanelSizeEditor(classic: layout == .classic)
-                }.buttonStyle(TVActionStyle())
+                Toggle("Rotate Spotlight", isOn: $rotate)
                 Toggle("Storyboard Resume Cards", isOn: $storyboard)
-                HStack {
-                    NavigationLink("Home Rows") { TVRowsEditor() }
-                    NavigationLink("Top Shelf") {
-                        TVTopShelfSettings(layout: $shelfLayout, resume: $shelfResume, releases: $shelfReleases,
-                                           refresh: $shelfRefresh, status: $shelfStatus)
-                    }
-                    NavigationLink("Metadata Providers") { TVProviderSettings(feeds: feeds) }
-                }.buttonStyle(TVActionStyle())
-                Button("Import from iPhone") { importing = true }.buttonStyle(TVActionStyle())
-                Text("Import a fresh JSON backup to include library dates in Recently Added. Older backups still work. Keep your backup because Apple TV may reclaim cached data.")
-                    .font(TVType.metadata).foregroundStyle(.secondary)
-                if let failure = store.failure { Text(failure) }
-                if TVExtension.available {
-                    Button("Test BatCave with iPhone") { showBatCheck = true }
-                        .buttonStyle(TVCardStyle())
-                    Text("Read directly on Apple TV").font(TVType.title)
-                    ForEach(TVExtension.allCases, id: \.rawValue) { item in
-                        Button {
-                            mode = item.rawValue
-                            catalogRefresh += 1
-                        } label: {
-                            Label(item.name, systemImage: local == item ? "checkmark.circle.fill" : "circle")
-                        }
-                        .buttonStyle(TVCardStyle(selected: local == item))
-                    }
-                    if local != nil {
-                        Button("Use Suwayomi") { mode = "server" }
-                    }
-                }
-                if local == nil {
-                    TextField("Suwayomi HTTPS URL", text: $draftAddress)
-                    TextField("HTTP Basic username", text: $draftUsername)
-                    SecureField("HTTP Basic password", text: $password)
-                    Button("Save Source Credentials") {
-                        guard let source = try? TVComicSource(address: draftAddress, username: draftUsername) else {
-                            error = TVSourceError.configuration.localizedDescription
-                            return
-                        }
-                        let account = TVComicSource.account(base: source.base, username: draftUsername)
-                        if !password.isEmpty, !TVSourceCredentials.save(password, for: account) {
-                            error = "Could not save the password to Keychain."
-                            return
-                        }
-                        address = source.base.absoluteString
-                        username = draftUsername
-                        password = ""
-                        catalogRefresh += 1
-                    }
-                    if !sources.isEmpty {
-                        Button("Comic Source · " + (sources.first { $0.id == selectedSource }?.name ?? "Choose")) {
-                            sourcePicker = true
-                        }
-                    }
-                }
+                NavigationLink("Home Row Sizes") { PanelSizeEditor(classic: layout == .classic) }
+                NavigationLink("Home Rows") { TVRowsEditor() }
+            }
+            settingsLink("Top Shelf") {
+                TVTopShelfSettings(layout: $shelfLayout, resume: $shelfResume, releases: $shelfReleases,
+                                   refresh: $shelfRefresh, status: $shelfStatus)
+            }
+            settingsPage("Connections & Sources") {
+                sourceOptions
+                if let error { Text(error).foregroundStyle(.secondary) }
+            }
+            settingsLink("Metadata & Artwork") { TVProviderSettings(feeds: feeds) }
+            settingsPage("Reading") {
                 Text("While reading, press Play/Pause for Guided View or Full Page. Use Left and Right to move between panels. Press Select for controls.")
                     .font(TVType.metadata).foregroundStyle(.secondary)
                 Picker("Default Reading Mode", selection: $readingMode) {
                     ForEach(TVReadingMode.allCases) { Text($0.rawValue).tag($0) }
                 }
-                Toggle("Rotate Spotlight", isOn: $rotate)
-                Toggle("Punk Roulette Sound", isOn: $rouletteSound)
                 Toggle("Page Turn Sound", isOn: $pageTurnSound)
                 Toggle("Right-to-Left Navigation", isOn: $rtl)
                 Toggle("Show Page Numbers", isOn: $pageNumbers)
-                Toggle("Private Reading · Do not save progress", isOn: $incognito)
-                Text("tvOS build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")")
-                    .foregroundStyle(.secondary)
-                if let error { Text(error).foregroundStyle(.secondary) }
             }
-            .frame(maxWidth: 950, alignment: .leading)
-            .padding(60)
+            settingsPage("Sync & Backup") {
+                Button("Import from iPhone") { importing = true }.buttonStyle(TVActionStyle())
+                Text("Import a fresh JSON backup to include library dates in Recently Added. Older backups still work. Keep your backup because Apple TV may reclaim cached data.")
+                    .font(TVType.metadata).foregroundStyle(.secondary)
+                if let failure = store.failure { Text(failure) }
+            }
+            settingsPage("About") { settingsAbout("PanelPunk") }
         }
         .onAppear { draftAddress = address; draftUsername = username }
+        .onExitCommand { route = .home }
+    }
+
+    @ViewBuilder private var sourceOptions: some View {
+        if TVExtension.available {
+            Button("Test BatCave with iPhone") { showBatCheck = true }
+                .buttonStyle(TVCardStyle())
+            Text("Read directly on Apple TV").font(TVType.title)
+            ForEach(TVExtension.allCases, id: \.rawValue) { item in
+                Button {
+                    mode = item.rawValue
+                    catalogRefresh += 1
+                } label: {
+                    Label(item.name, systemImage: local == item ? "checkmark.circle.fill" : "circle")
+                }
+                .buttonStyle(TVCardStyle(selected: local == item))
+            }
+            if local != nil {
+                Button("Use Suwayomi") { mode = "server" }
+            }
+        }
+        if local == nil {
+            TextField("Suwayomi HTTPS URL", text: $draftAddress)
+            TextField("HTTP Basic username", text: $draftUsername)
+            SecureField("HTTP Basic password", text: $password)
+            Button("Save Source Credentials") {
+                guard let source = try? TVComicSource(address: draftAddress, username: draftUsername) else {
+                    error = TVSourceError.configuration.localizedDescription
+                    return
+                }
+                let account = TVComicSource.account(base: source.base, username: draftUsername)
+                if !password.isEmpty, !TVSourceCredentials.save(password, for: account) {
+                    error = "Could not save the password to Keychain."
+                    return
+                }
+                address = source.base.absoluteString
+                username = draftUsername
+                password = ""
+                catalogRefresh += 1
+            }
+            if !sources.isEmpty {
+                Button("Comic Source · " + (sources.first { $0.id == selectedSource }?.name ?? "Choose")) {
+                    sourcePicker = true
+                }
+            }
+        }
     }
 
     private func refresh() async {
@@ -1831,5 +1840,99 @@ private struct PanelSizeEditor: View {
         HomeSizeEditor(classic: classic, rows: TVRow.allCases.map {
             ($0.rawValue, $0 == .resume ? "Continue Reading" : $0.rawValue)
         }) { dismiss() }
+    }
+}
+
+// Match StreamPunk's TV settings geometry and remote focus treatment.
+private struct PunkSettingsIndex<Rows: View>: View {
+    let name: String
+    let logo: UIImage
+    let stats: [String]
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        GeometryReader { geometry in
+            let gutter: CGFloat = 72
+            let profileWidth: CGFloat = 400
+            VStack(spacing:36) {
+                Text("Settings").font(.system(size:56,weight:.semibold))
+                HStack(spacing:gutter) {
+                    VStack(spacing:12) {
+                        Image(uiImage:logo).resizable().scaledToFit().frame(width:350,height:350)
+                            .accessibilityHidden(true)
+                        Text(name.uppercased()).font(.system(size:32,weight:.black)).italic().foregroundStyle(accent)
+                        ForEach(stats.indices,id:\.self) { index in
+                            Text(stats[index]).font(.system(size:30)).foregroundStyle(.secondary)
+                                .lineLimit(1).minimumScaleFactor(0.76)
+                        }
+                    }.frame(width:profileWidth)
+                    VStack(spacing:16) { rows() }
+                        .frame(width:max(0,geometry.size.width-profileWidth-gutter*3)).focusSection()
+                }
+            }.padding(.horizontal,gutter).frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.background(PunkSettingsCanvas()).toolbar(.hidden,for:.navigationBar)
+    }
+}
+
+private struct PunkSettingsCanvas: View {
+    var body: some View {
+        ZStack {
+            Color(white:0.035)
+            RadialGradient(colors:[accent.opacity(0.19),.clear],center:UnitPoint(x:0.19,y:0.52),
+                           startRadius:10,endRadius:960)
+        }.ignoresSafeArea()
+    }
+}
+
+private struct PunkSettingsPill: ButtonStyle {
+    func makeBody(configuration:Configuration) -> some View {
+        Face(label:configuration.label,pressed:configuration.isPressed).focusEffectDisabled()
+    }
+    private struct Face: View {
+        let label: ButtonStyleConfiguration.Label
+        let pressed: Bool
+        @Environment(\.isFocused) private var focused
+        @Environment(\.accessibilityReduceMotion) private var still
+        var body: some View {
+            label.foregroundStyle(focused ? Color.white : Color.white)
+                .background(focused ? accent : Color.white.opacity(0.22),in:Capsule())
+                .shadow(color:.black.opacity(focused ? 0.22 : 0),radius:10,y:5)
+                .scaleEffect(still ? 1 : pressed ? 0.99 : focused ? 1.025 : 1)
+                .animation(still ? nil : .easeInOut(duration:0.18),value:focused)
+        }
+    }
+}
+
+private func settingsLink<Page: View>(_ title:String,@ViewBuilder page:@escaping () -> Page) -> some View {
+    NavigationLink {
+        page().frame(maxWidth:.infinity,maxHeight:.infinity)
+            .background(PunkSettingsCanvas()).toolbar(.hidden,for:.navigationBar)
+    } label: {
+        HStack {
+            Text(title)
+            Spacer()
+            Image(systemName:"chevron.right").opacity(0.72)
+        }.font(.system(size:36)).padding(.horizontal,26).frame(height:68)
+    }.buttonStyle(PunkSettingsPill())
+}
+
+private func settingsPage<Content: View>(_ title:String,@ViewBuilder content:@escaping () -> Content) -> some View {
+    settingsLink(title) {
+        ScrollView {
+            VStack(alignment:.leading,spacing:24) {
+                Text(title).font(.largeTitle.bold())
+                content()
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(80)
+        }
+    }
+}
+
+private func settingsAbout(_ name:String) -> some View {
+    VStack(alignment:.leading,spacing:16) {
+        Text(name + " for Apple TV")
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let build = info?["CFBundleVersion"] as? String ?? "—"
+        Text("Version " + version + " · Build " + build).foregroundStyle(.secondary)
     }
 }
