@@ -63,6 +63,8 @@ actor TVShelfPublisher {
                                      resumeCount: job.resumeCount, releaseCount: job.releaseCount)
         try Task.checkCancellation()
         let previous = ShelfStorage.snapshot()
+        // Clear hidden history even if a later artwork or disk write fails.
+        if job.reading.isEmpty { try? LaunchReading.publish(snapshot) }
         if lastRefresh != job.refresh {
             failedArtwork.removeAll()
             lastRefresh = job.refresh
@@ -87,6 +89,9 @@ actor TVShelfPublisher {
                 ShelfStorage.remove(old.artwork + ".jpg")
                 ShelfStorage.remove(old.artwork + "-title.jpg")
             }
+        }
+        do { try LaunchReading.publish(snapshot) } catch {
+            NSLog("LaunchPunk reading sync unavailable. Check activity signing.")
         }
         await MainActor.run { TVTopShelfContentProvider.topShelfContentDidChange() }
         var added = 0

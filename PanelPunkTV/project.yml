@@ -42,6 +42,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDisplayName: PanelPunk
+        PunkActivityVersion: 1
+        PunkActivityGroup: $(AppIdentifierPrefix)personal.punk.activity.panel
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Connect to PanelPunk on your network to transfer your library.
         CFBundleURLTypes:
