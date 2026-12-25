@@ -1181,12 +1181,26 @@ struct TVHome: View {
         return TVShelfJob(scope: namespace, layout: shelfLayout, resumeCount: count, releaseCount: newCount,
                           revision: coverRevision, refresh: shelfRefresh,
                           reading: readingShelf.reading.prefix(count).map(TVShelfJob.Reading.init),
-                          releases: feeds.shelves[.releases].map { Array($0.prefix(newCount)) })
+                          releases: feeds.shelves[.releases].map { Array($0.prefix(newCount > 0 ? 10 : 0)) })
     }
 
     private func openShelf(_ url: URL) async {
-        guard let item = ShelfStorage.snapshot()?.card(for: url), source != nil else { return }
+        guard source != nil else { return }
         let scope = namespace
+        // The launcher can show more releases than our own Top Shelf.
+        guard let item = ShelfStorage.snapshot()?.card(for: url) else {
+            guard shelfReleases > 0, url.host == "shelf" else { return }
+            let cached = await TVShelfPublisher.shared.cached(scope)
+            guard namespace == scope, shelfReleases > 0, let comic = cached.first(where: {
+                let token = ShelfCard.token(.releases, scope: scope, key: $0.id)
+                return url.absoluteString == "panelpunktv://shelf/" + token
+            }) else { return }
+            sourcePicker = false
+            route = .home
+            navigation = NavigationPath()
+            navigation.append(comic)
+            return
+        }
         sourcePicker = false
         route = .home
         navigation = NavigationPath()

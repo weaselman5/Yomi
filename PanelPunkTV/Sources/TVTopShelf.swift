@@ -42,7 +42,7 @@ actor TVShelfPublisher {
     func publish(_ job: TVShelfJob, source: TVComicSource?) async throws -> String {
         // While providers are refreshing, keep the last successful release
         // selection available, including for a cold launch from a shelf link.
-        let releases = job.releaseCount == 0 ? [] : Array((job.releases ?? cached(job.scope)).prefix(job.releaseCount))
+        let releases = job.releaseCount == 0 ? [] : Array((job.releases ?? cached(job.scope)).prefix(10))
         var comics: [String: TVComic] = [:]
         func card(_ section: ShelfSection, comic: TVComic, key: String, detail: String, progress: Double = 0) -> ShelfCard {
             let imageKey = [job.layout.rawValue, comic.cover ?? "", String(job.revision)].joined(separator: "\n")
@@ -90,6 +90,10 @@ actor TVShelfPublisher {
                 ShelfStorage.remove(old.artwork + "-title.jpg")
             }
         }
+        // A positive release count enables the launcher's independent Top 10.
+        do { try LaunchReading.write(newCards, account: "releases") } catch {
+            NSLog("LaunchPunk release sync unavailable. Check activity signing.")
+        }
         do { try LaunchReading.publish(snapshot) } catch {
             NSLog("LaunchPunk reading sync unavailable. Check activity signing.")
         }
@@ -109,7 +113,7 @@ actor TVShelfPublisher {
         }
         if added > 0 { await MainActor.run { TVTopShelfContentProvider.topShelfContentDidChange() } }
         if snapshot.cards.isEmpty { return "No titles to show on Top Shelf." }
-        return "Prepared \(snapshot.cards.filter { $0.section == .resume }.count) to resume and \(releases.count) new releases."
+        return "Prepared \(snapshot.cards.filter { $0.section == .resume }.count) to resume and \(min(job.releaseCount, releases.count)) new releases."
     }
 
     // Keep the comic intact. On wide canvases use a darkened bleed of the
