@@ -2,6 +2,12 @@ import Foundation
 
 /// The JVM issues temporary image handles. Only original cover URLs belong in saved comics.
 struct TVCoverRoutes {
+    static func belongsToSource(_ url: URL, home: URL) -> Bool {
+        guard url.scheme == "https", url.port == home.port,
+              let host = url.host?.lowercased(), let domain = home.host?.lowercased() else { return false }
+        return host == domain || host.hasSuffix("." + domain)
+    }
+
     private let routes = NSCache<NSString, NSURL>()
 
     init() { routes.countLimit = 2048 }

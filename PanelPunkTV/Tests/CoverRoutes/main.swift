@@ -17,3 +17,10 @@ let newer = "keiyoushi-image://abcd"
 routes.remember(scope: scope, path: cover, comicID: "book", proxy: newer)
 precondition(routes.fallback(scope: scope, path: cover, comicID: "book")?.absoluteString == newer)
 print("Cover route tests passed")
+let home = URL(string: "https://batcave.biz")!
+for host in ["batcave.biz", "cdn.batcave.biz"] {
+    precondition(TVCoverRoutes.belongsToSource(URL(string: "https://"+host+"/a")!, home: home))
+}
+for host in ["comicvine.gamespot.com", "notbatcave.biz", "batcave.biz.example.org", "batcave.biz:8443"] {
+    precondition(!TVCoverRoutes.belongsToSource(URL(string: "https://"+host+"/a")!, home: home))
+}

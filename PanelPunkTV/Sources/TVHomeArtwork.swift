@@ -249,7 +249,7 @@ struct TVCaption: View {
             let file = comicID.map { TVFiles.file("cover-" + $0) }
             let local = file.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
             if let local, let image = await Self.thumbnail(local, pixels: pixels) { return image }
-            if let url = source.artwork(path), let data = try? await source.request(url),
+            if let url = source.artwork(path), let data = try? await source.request(url, cover: true),
                let image = await Self.thumbnail(data, pixels: pixels) { return image }
             // A successful HTTP response may still contain an undecodable image.
             guard !Task.isCancelled,

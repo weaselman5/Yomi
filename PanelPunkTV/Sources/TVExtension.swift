@@ -72,6 +72,8 @@ actor TVEngine {
         throw TVSourceError.invalidResponse
     }
 
+    func cachedHeaders(_ ext: TVExtension) -> [String: String] { headers[ext] ?? [:] }
+
     func prepare(_ ext: TVExtension) async throws -> [String: String] {
         if let ready = headers[ext] { return ready }
         let flat: [String] = try await call(ext, "headersManga")
