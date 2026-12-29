@@ -25,7 +25,7 @@ struct ReaderCheck: View {
         TVComicReader(title: "Reader check", issue: "1",
                       pages: [TVComicPage(id: "1", url: Self.url)],
                       source: TVComicSource(local: .batcave),
-                      progress: TVReadingProgress(panel: guided ? 1 : 0, mode: guided ? .guided : .full)) { _ in }
+                      progress: TVReadingProgress(panel: guided ? 1 : 0, mode: guided ? .guided : .full)) { _, _ in }
             .preferredColorScheme(.dark)
     }
 }

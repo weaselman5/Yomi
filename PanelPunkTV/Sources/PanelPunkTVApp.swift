@@ -368,7 +368,9 @@ struct TVHome: View {
     var body: some View {
         configuredHome
         .fullScreenCover(isPresented: $showBatCheck) {
-            BatCaveCheck {
+            BatCaveCheck(target: local == .batcave && !incognito
+                         ? readingShelf.reading.first(where: { $0.comic.sourceID == TVExtension.batcave.sourceID })
+                         : nil) {
                 mode = TVExtension.batcave.rawValue
                 navigation = NavigationPath()
                 route = .home
@@ -398,10 +400,11 @@ struct TVHome: View {
             }
         }) { item in
             TVComicReader(title: item.comic.title, issue: item.issue.name, pages: item.pages,
-                          source: item.source, progress: item.progress) { state in
-                if item.pages.indices.contains(state.page), !state.completed {
+                          source: item.source, progress: item.progress,
+                          resume: TVResume(comic: item.comic, issue: item.issue, progress: item.progress)) { state, page in
+                if !state.completed {
                     let saved = TVResume(comic: item.comic, issue: item.issue, progress: state)
-                    TVReaderCache.shared.remember(item.pages[state.page], for: saved.previewKey(item.source))
+                    TVReaderCache.shared.remember(page, for: saved.previewKey(item.source))
                 }
                 record(item.comic, issue: item.issue, progress: state)
             }
@@ -791,11 +794,11 @@ struct TVHome: View {
             }
             if needsVerification && local == .batcave {
                 Text("BatCave denied access").font(TVType.section)
-                Text("BatCave may need a browser check. Test whether verifying on your iPhone helps this TV.")
+                Text("Retry a page on this TV and check the preview.")
                     .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("Retry on Apple TV") { catalogRefresh += 1 }
-                    Button("Test with iPhone") { showBatCheck = true }
+                    Button("Verify BatCave") { showBatCheck = true }
                 }.buttonStyle(TVCardStyle())
             } else if loadingCatalog {
                 ProgressView("Loading catalog…")
@@ -1087,7 +1090,7 @@ struct TVHome: View {
 
     @ViewBuilder private var sourceOptions: some View {
         if TVExtension.available {
-            Button("Test BatCave with iPhone") { showBatCheck = true }
+            Button("Verify BatCave") { showBatCheck = true }
                 .buttonStyle(TVCardStyle())
             Text("Read directly on Apple TV").font(TVType.title)
             ForEach(TVExtension.allCases, id: \.rawValue) { item in

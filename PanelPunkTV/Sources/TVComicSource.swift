@@ -119,6 +119,7 @@ struct TVComicSource: Sendable {
     }()
 
     private var local: TVExtension? = nil
+    var isBatCave: Bool { local == .batcave }
     init(local: TVExtension) {
         self.local = local
         base = local.home

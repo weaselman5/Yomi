@@ -53,9 +53,23 @@ private final class TVPageImage {
         return await image.byPreparingThumbnail(ofSize: CGSize(width: 510, height: 510))
     }
 
-    func image(_ page: TVComicPage, source: TVComicSource) async throws -> CGImage {
+    private var revision = 0
+
+    func accept(_ image: CGImage, at index: Int, pages: [TVComicPage], source: TVComicSource) {
+        revision += 1
+        for page in pages {
+            let key = (source.scope + page.url.absoluteString) as NSString
+            images.removeObject(forKey: key)
+            geometry.removeObject(forKey: key)
+        }
+        let key = (source.scope + pages[index].url.absoluteString) as NSString
+        images.setObject(TVPageImage(image), forKey: key, cost: image.bytesPerRow * image.height)
+    }
+
+    func image(_ page: TVComicPage, source: TVComicSource, previewOnly: Bool = false) async throws -> CGImage {
         let key = (source.scope + page.url.absoluteString) as NSString
-        if let cached = images.object(forKey: key) { return cached.image }
+        let started = revision
+        if !previewOnly, let cached = images.object(forKey: key) { return cached.image }
         #if targetEnvironment(simulator)
         if page.url == ReaderCheck.url {
             let fixture = ReaderCheck.page()
@@ -63,7 +77,7 @@ private final class TVPageImage {
             return fixture
         }
         #endif
-        let data = try await source.request(page.url, headers: page.headers)
+        let data = try await source.request(page.url, headers: page.headers, fresh: previewOnly || source.isBatCave)
         let image = try await Task.detached(priority: .userInitiated) {
             guard let input = CGImageSourceCreateWithData(data as CFData, nil),
                   let decoded = CGImageSourceCreateThumbnailAtIndex(input, 0, [
@@ -75,6 +89,7 @@ private final class TVPageImage {
             return decoded
         }.value
         try Task.checkCancellation()
+        guard !previewOnly, started == revision else { return image }
         images.setObject(TVPageImage(image), forKey: key, cost: image.bytesPerRow * image.height)
         return image
     }
@@ -82,8 +97,9 @@ private final class TVPageImage {
     func panels(_ image: CGImage, url: URL, source: TVComicSource) async -> [CGRect] {
         let key = (source.scope + url.absoluteString) as NSString
         if let cached = geometry.object(forKey: key) as? [NSValue] { return cached.map(\.cgRectValue) }
+        let started = revision
         let panels = await Task.detached(priority: .userInitiated) { TVPanelDetection.detect(image) }.value
-        if !Task.isCancelled {
+        if !Task.isCancelled, started == revision {
             geometry.setObject(panels.map { NSValue(cgRect: $0) } as NSArray, forKey: key)
         }
         return panels
@@ -98,9 +114,11 @@ private struct PageStyle: ButtonStyle {
 struct TVComicReader: View {
     let title: String
     let issue: String
-    let pages: [TVComicPage]
+    @State private var pages: [TVComicPage]
+    @State private var verification: TVResume?
+    let resume: TVResume?
     let source: TVComicSource
-    let onProgress: (TVReadingProgress) -> Void
+    let onProgress: (TVReadingProgress, TVComicPage) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: Focus?
@@ -127,10 +145,11 @@ struct TVComicReader: View {
     private struct Load: Hashable { let page: Int; let mode: TVReadingMode; let attempt: Int }
 
     init(title: String, issue: String, pages: [TVComicPage], source: TVComicSource,
-         progress: TVReadingProgress, onProgress: @escaping (TVReadingProgress) -> Void) {
+         progress: TVReadingProgress, resume: TVResume? = nil, onProgress: @escaping (TVReadingProgress, TVComicPage) -> Void) {
         self.title = title
         self.issue = issue
-        self.pages = pages
+        _pages = State(initialValue: pages)
+        self.resume = resume
         self.source = source
         self.onProgress = onProgress
         var initial = progress
@@ -170,6 +189,13 @@ struct TVComicReader: View {
             else if ready { changeMode(progress.mode == .guided ? .full : .guided) }
         }
         .onExitCommand { if controls { showControls(false) } else { dismiss() } }
+        .fullScreenCover(item: $verification) { target in
+            BatCaveCheck(target: target, expectedCount: pages.count, onAccept: { refreshed in
+                pages = refreshed
+                attempt += 1
+                showControls(false)
+            }, useBatCave: {})
+        }
         .task(id: Load(page: progress.page, mode: progress.mode, attempt: attempt)) { await load() }
     }
 
@@ -229,6 +255,11 @@ struct TVComicReader: View {
             Text("\(issue) · Page \(progress.page + 1) of \(pages.count)")
             ProgressView(value: Double(progress.page + 1), total: Double(max(1, pages.count)))
                 .tint(Color(red: 1, green: 0.91, blue: 0.75))
+            if source.isBatCave, let resume {
+                Button("Verify BatCave") {
+                    verification = TVResume(comic: resume.comic, issue: resume.issue, progress: progress)
+                }
+            }
             if error != nil {
                 HStack(spacing: 22) {
                     if progress.page > 0 { Button("Previous Page") { step(-1) } }
@@ -367,7 +398,7 @@ struct TVComicReader: View {
     private func save() {
         guard !incognito else { return }
         progress.updated = Date()
-        onProgress(progress)
+        if pages.indices.contains(progress.page) { onProgress(progress, pages[progress.page]) }
     }
 
     private func load() async {
