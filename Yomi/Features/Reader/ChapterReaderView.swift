@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 import StoreKit
 import Kingfisher
 import AVFoundation
@@ -163,7 +164,27 @@ struct ChapterReaderView: View {
 
     // MARK: - Body
 
+    @State private var useNativeReader = false
+
+    private var websiteIssue: URL? {
+        guard !useNativeReader, !manga.isLocal, !activeChapter.isDownloaded,
+              let url = KeiyoushiMapping.chapterWebURL(from: activeChapter.path),
+              BatCaveSiteReader.accepts(url) else { return nil }
+        return url
+    }
+
     var body: some View {
+        if let url = websiteIssue {
+            // Do not start the native downloader or save a fictitious page position.
+            BatCaveSiteReader(issue: url, incognito: settings.isIncognito,
+                              close: { dismiss() }, native: { useNativeReader = true })
+                .id(activeChapter.id)
+        } else {
+            nativeReader
+        }
+    }
+
+    private var nativeReader: some View {
         ZStack {
             ReaderBackdrop.base(settings.readerBackground).ignoresSafeArea()
 
@@ -1131,5 +1152,95 @@ private extension ChapterReaderView {
         append(UInt32(rate)); append(UInt32(rate * 2)); append(UInt16(2)); append(UInt16(16))
         data.append(contentsOf: "data".utf8); append(UInt32(pcm.count)); data.append(pcm)
         return data
+    }
+}
+
+/// The site controls navigation, authentication and page rendering inside WebKit.
+private struct BatCaveSiteReader: View {
+    let issue: URL
+    let incognito: Bool
+    let close: () -> Void
+    let native: () -> Void
+    @State private var browser: WKWebView?
+    @State private var error: String?
+
+    nonisolated static func accepts(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return false }
+        return host == "batcave.biz" || host.hasSuffix(".batcave.biz")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 20) {
+                Button("Done", action: close)
+                Spacer()
+                Text("BatCave").font(.headline)
+                Spacer()
+                Button { browser?.reload() } label: { Image(systemName: "arrow.clockwise") }
+                    .accessibilityLabel("Reload website")
+                Menu {
+                    Button("Return to issue") { browser?.load(URLRequest(url: issue)) }
+                    if !incognito { Link("Open in Safari", destination: issue) }
+                    Button("Use PanelPunk reader", action: native)
+                } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("Reading options")
+            }.padding()
+            if let error {
+                Text(error).font(.callout).padding(.horizontal)
+                Button("Try again") { browser?.load(URLRequest(url: issue)) }.padding()
+            }
+            Site(issue: issue, incognito: incognito, browser: $browser, error: $error)
+        }
+        .preferredColorScheme(.dark)
+        .toolbar(.hidden, for: .navigationBar, .tabBar)
+    }
+
+    private struct Site: UIViewRepresentable {
+        let issue: URL
+        let incognito: Bool
+        @Binding var browser: WKWebView?
+        @Binding var error: String?
+
+        func makeCoordinator() -> Delegate { Delegate(error: $error) }
+        func makeUIView(context: Context) -> WKWebView {
+            let config = WKWebViewConfiguration()
+            if incognito { config.websiteDataStore = .nonPersistent() }
+            let view = WKWebView(frame: .zero, configuration: config)
+            view.navigationDelegate = context.coordinator
+            view.allowsBackForwardNavigationGestures = true
+            DispatchQueue.main.async { self.browser = view }
+            view.load(URLRequest(url: issue))
+            return view
+        }
+        func updateUIView(_ view: WKWebView, context: Context) {}
+        static func dismantleUIView(_ view: WKWebView, coordinator: Delegate) {
+            view.navigationDelegate = nil
+            view.stopLoading()
+        }
+
+        @MainActor final class Delegate: NSObject, WKNavigationDelegate {
+            let error: Binding<String?>
+            init(error: Binding<String?>) { self.error = error }
+            func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                guard let target = action.targetFrame else { decisionHandler(.cancel); return }
+                if target.isMainFrame && action.request.url.map(BatCaveSiteReader.accepts) != true {
+                    decisionHandler(.cancel)
+                } else { decisionHandler(.allow) }
+            }
+            func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+                error.wrappedValue = nil
+            }
+            func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError e: Error) {
+                if (e as NSError).code != NSURLErrorCancelled { error.wrappedValue = e.localizedDescription }
+            }
+            func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError e: Error) {
+                if (e as NSError).code != NSURLErrorCancelled { error.wrappedValue = e.localizedDescription }
+            }
+            func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+                error.wrappedValue = "The website stopped responding."
+            }
+        }
     }
 }
