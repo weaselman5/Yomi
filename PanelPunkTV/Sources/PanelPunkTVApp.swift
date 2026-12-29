@@ -1266,7 +1266,11 @@ struct TVHome: View {
         }
     }
 
-    private func open(_ comic: TVComic, issue: SuwayomiChapterItem, issueCover: String? = nil) async {
+    private func open(_ comic: TVComic, issue: SuwayomiChapterItem) async {
+        await open(comic, issue: issue, issueCover: nil)
+    }
+
+    private func open(_ comic: TVComic, issue: SuwayomiChapterItem, issueCover: String?) async {
         guard !isOpening, websiteIssue == nil else { return }
         if source?.isBatCave == true, BatCaveIssueLink.resolve(issue.path) != nil {
             let saved = history.first { $0.comic.id == comic.id && $0.issue.id == issue.id }
