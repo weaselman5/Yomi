@@ -34,6 +34,8 @@ struct ChapterReaderView: View {
     @State private var isLoading = true
     @State private var isReloadingSource = false
     @State private var reloadGeneration = 0
+    @State private var batCaveReview = false
+
     @State private var pageListStatus: [String: String] = [:]
     @State private var failedImageURL: String?
     @State private var errorMessage: String? = nil
@@ -126,6 +128,36 @@ struct ChapterReaderView: View {
         switch readerMode {
         case .verticalScroll, .continuousRTL, .continuousLTR: return true
         default: return false
+        }
+    }
+
+    private var isBatCave: Bool {
+        guard let host = sourceURL?.host?.lowercased() else { return false }
+        return host == "batcave.biz" || host.hasSuffix(".batcave.biz")
+    }
+
+    @ViewBuilder private var batCaveRecovery: some View {
+        if isBatCave && (showOverlay || batCaveReview || errorMessage != nil) && !isLoading {
+            VStack(spacing: 8) {
+                if isReloadingSource {
+                    ProgressView("Refreshing page…")
+                } else if batCaveReview {
+                    Text("Is page \(sourcePage(currentPage) + 1) readable?").font(.subheadline)
+                    HStack {
+                        Button("Looks right") { batCaveReview = false }
+                        Button("Still scrambled") { showPageWebView = true }
+                    }
+                    .buttonStyle(.bordered)
+                    Button("Retry page") { Task { await reloadFromSource() } }
+                } else {
+                    Button("Verify BatCave") { showPageWebView = true }
+                        .disabled(!canReloadSource)
+                }
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .padding(.top, 104)
         }
     }
 
@@ -275,6 +307,9 @@ struct ChapterReaderView: View {
                 }
             }
         }
+        .overlay(alignment: .top) { batCaveRecovery }
+        .onChange(of: activeChapter.id) { _, _ in batCaveReview = false }
+        .onChange(of: currentPage) { _, _ in batCaveReview = false }
         .environment(\.readerCanOpenWebView, sourceURL != nil)
         .onReceive(NotificationCenter.default.publisher(for: PageRetry.openWebViewNote)) { _ in showPageWebView = true }
         .navigationBarHidden(true)
@@ -835,14 +870,23 @@ struct ChapterReaderView: View {
         defer { isReloadingSource = false }
         let chapter = activeChapter
         let key = cacheKey(for: chapter)
-        let result = await Self.readerPages(bridge: bridge, key: key, bypassCache: true)
+        let checkingBatCave = isBatCave
+        let position = sourcePage(currentPage)
+        let result = await Self.readerPages(bridge: bridge, key: key, bypassCache: true,
+                                            requiredPage: checkingBatCave ? position : nil)
         guard !Task.isCancelled, activeChapter.id == chapter.id else { return }
+        if checkingBatCave && !result.pages.indices.contains(position) {
+            pageListStatus[chapter.id] = "Requested page unavailable"
+            infoMessage = "BatCave didn’t return page \(position + 1). Kept existing pages."
+            return
+        }
         guard !result.pages.isEmpty else {
             pageListStatus[chapter.id] = "Reload failed · kept existing pages"
             infoMessage = String(localized: "The source returned no pages.")
             return
         }
-        let position = sourcePage(currentPage)
+        let restorePage = sourcePage(currentPage)
+        guard !checkingBatCave || restorePage == position else { return }
         let previousPages = pages
         pagePrefetcher.stop()
         isLoading = true
@@ -865,9 +909,10 @@ struct ChapterReaderView: View {
         failureDetails = [:]
         errorMessage = nil
         pageSources = nil
-        currentPage = min(position, result.pages.count - 1)
+        currentPage = min(restorePage, result.pages.count - 1)
         pages = result.pages
         isLoading = false
+        batCaveReview = checkingBatCave
         prefetchAhead()
     }
 
@@ -925,7 +970,7 @@ struct ChapterReaderView: View {
 
     /// Cached lists are scoped to the selected source, and keep the original, untagged URLs.
     static func readerPages(bridge: JSBridge?, key: PageListCache.Key,
-                            bypassCache: Bool = false) async -> (pages: [String], fromCache: Bool) {
+                            bypassCache: Bool = false, requiredPage: Int? = nil) async -> (pages: [String], fromCache: Bool) {
         let path = key.path
         let chapterSource = KeiyoushiMapping.chapterRef(from: path)?.sourceId
         if KeiyoushiMapping.isKeiyoushiSourceId(key.sourceId) {
@@ -943,6 +988,7 @@ struct ChapterReaderView: View {
             bridge?.clearCFBlock()
             fetched = await fetchPages(bridge: bridge, path: path)
         }
+        if let requiredPage, !fetched.indices.contains(requiredPage) { return ([], false) }
         let rawPages = fetched
         await Task.detached(priority: .utility) { PageListCache.store(rawPages, for: key) }.value
         return (PageNames.scoped(rawPages, to: key), false)
