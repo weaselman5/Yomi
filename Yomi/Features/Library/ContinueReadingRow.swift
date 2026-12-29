@@ -615,9 +615,34 @@ extension Notification.Name {
         let chapterId: String
         let chapterName: String
         let page: Int
-        let jpeg: Data?
+        private let originalJPEG: Data?
+        let renderedPage: Bool?
+        private enum CodingKeys: String, CodingKey {
+            case chapterId, chapterName, page, originalJPEG = "jpeg", renderedPage
+        }
+
+        init(chapterId: String, chapterName: String, page: Int, jpeg: Data?, renderedPage: Bool = false) {
+            self.chapterId = chapterId
+            self.chapterName = chapterName
+            self.page = page
+            self.originalJPEG = jpeg
+            self.renderedPage = renderedPage
+        }
+
+        // Old BatCave previews and the Home cache recovery path both used raw image
+        // responses. Preserve their bookmarks, but never show those bytes on Home or widgets.
+        var jpeg: Data? {
+            if chapterId.hasPrefix("keiyoushi_7422099479605463706_"), renderedPage != true { return nil }
+            return originalJPEG
+        }
         var image: UIImage? { jpeg.flatMap { UIImage(data: $0) } }
     }
+    static func saveWebsite(id: String, chapter: Chapter, page: Int, jpeg: Data?) {
+        let entry = Entry(chapterId: chapter.id, chapterName: chapter.name, page: page,
+                          jpeg: jpeg, renderedPage: true)
+        if let data = try? JSONEncoder().encode(entry) { try? data.write(to: file(id), options: .atomic) }
+    }
+
     private static func file(_ id: String) -> URL {
         let key = Data(id.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
         return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("PanelPunkPreview-" + key + ".json")

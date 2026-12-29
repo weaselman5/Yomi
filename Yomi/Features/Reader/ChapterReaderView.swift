@@ -176,7 +176,7 @@ struct ChapterReaderView: View {
     var body: some View {
         if let url = websiteIssue {
             // Do not start the native downloader or save a fictitious page position.
-            BatCaveSiteReader(issue: url, incognito: settings.isIncognito,
+            BatCaveSiteReader(issue: url, chapter: activeChapter, incognito: settings.isIncognito,
                               close: { dismiss() }, native: { useNativeReader = true })
                 .id(activeChapter.id)
         } else {
@@ -1158,10 +1158,15 @@ private extension ChapterReaderView {
 /// The site controls navigation, authentication and page rendering inside WebKit.
 private struct BatCaveSiteReader: View {
     let issue: URL
+    let chapter: Chapter
     let incognito: Bool
     let close: () -> Void
     let native: () -> Void
     @State private var browser: WKWebView?
+    @Environment(\.scenePhase) private var phase
+    @State private var lastSavedPage: Int?
+    @State private var restored = false
+    @AppStorage("ppBatCaveFrames") private var startInFrames = true
     @State private var error: String?
 
     nonisolated static func accepts(_ url: URL) -> Bool {
@@ -1175,11 +1180,13 @@ private struct BatCaveSiteReader: View {
             HStack(spacing: 20) {
                 Button("Done", action: close)
                 Spacer()
-                Text("BatCave").font(.headline)
+                Text(lastSavedPage.map { "BatCave · Pg \($0 + 1)" } ?? "BatCave")
+                    .font(.headline).lineLimit(1).minimumScaleFactor(0.75)
                 Spacer()
                 Button { browser?.reload() } label: { Image(systemName: "arrow.clockwise") }
                     .accessibilityLabel("Reload website")
                 Menu {
+                    Toggle("Start issues in Frames", isOn: $startInFrames)
                     Button("Return to issue") { browser?.load(URLRequest(url: issue)) }
                     if !incognito { Link("Open in Safari", destination: issue) }
                     Button("Use PanelPunk reader", action: native)
@@ -1190,15 +1197,185 @@ private struct BatCaveSiteReader: View {
                 Text(error).font(.callout).padding(.horizontal)
                 Button("Try again") { browser?.load(URLRequest(url: issue)) }.padding()
             }
-            Site(issue: issue, incognito: incognito, browser: $browser, error: $error)
+            Site(issue: issue, incognito: incognito, startInFrames: startInFrames, browser: $browser, error: $error)
+                .task(id: browser != nil && phase == .active && !incognito) {
+                    guard let browser, phase == .active, !incognito else { return }
+                    await track(browser)
+                }
+                .onDisappear {
+                    if !incognito, lastSavedPage != nil {
+                        NotificationCenter.default.post(name: .panelPunkReadingSaved, object: nil)
+                    }
+                }
         }
         .preferredColorScheme(.dark)
         .toolbar(.hidden, for: .navigationBar, .tabBar)
     }
 
+    // Only inspect the current issue's layout. WebKit remains responsible for loading
+    // and displaying the pages. Never use the underlying image URLs for Home.
+    private static let pageLayout = """
+    if (document.visibilityState !== 'visible' || document.querySelector('input[type=password],iframe:focus')) return null;
+    const elements = Array.from(document.querySelectorAll('img,canvas'));
+    const pages = elements.filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width >= Math.min(innerWidth * .55, 360) && r.height >= r.width * .9
+            && r.height >= 240 && !el.closest('header,footer,nav,aside,form,[role=dialog]');
+    });
+    if (!pages.length || pages.length > 5000) return null;
+    // Single-page mode can expose a numbered page selector instead of stacked panels.
+    const picker = Array.from(document.querySelectorAll('select')).find(s =>
+        /page/i.test([s.name,s.id,s.className,s.getAttribute('aria-label')].join(' ')) &&
+        s.options.length >= 2 && s.options.length <= 5000 && s.selectedIndex >= 0 &&
+        Array.from(s.options).every((o,i) => o.text.trim().replace(/^page */i,'') === String(i+1)));
+    if (pages.length === 1 && !picker) return null;
+    if (pages.length === 1 && resume > 0 && picker.selectedIndex === 0 && resume < picker.options.length) {
+        picker.selectedIndex = resume;
+        picker.dispatchEvent(new Event('change',{bubbles:true}));
+        return {restoring:true};
+    }
+    if (pages.length > 1 && resume > 0 && scrollY < 8) {
+        if (resume >= pages.length) return null;
+        pages[resume].scrollIntoView({block:'start',behavior:'instant'});
+        return {restoring:true};
+    }
+    let best = null, area = 0;
+    for (const [index,el] of pages.entries()) {
+        const r = el.getBoundingClientRect();
+        const left = Math.max(0,r.left), right = Math.min(innerWidth,r.right);
+        const top = Math.max(0,r.top), bottom = Math.min(innerHeight,r.bottom);
+        const visible = (right-left)*(bottom-top);
+        if (bottom-top < innerHeight*.25 || right-left < innerWidth*.33 || visible <= area) continue;
+        if (el.tagName === 'IMG' && (!el.complete || el.naturalWidth < 200)) continue;
+        if (document.elementFromPoint((left+right)/2,(top+bottom)/2) !== el) continue;
+        area = visible;
+        best = {index, count:pages.length, x:left/innerWidth, y:top/innerHeight,
+                w:(right-left)/innerWidth, h:(bottom-top)/innerHeight};
+    }
+    if (best && pages.length === 1) {
+        best.index = picker.selectedIndex;
+        best.count = picker.options.length;
+    }
+    return best;
+    """
+
+    private func onIssue(_ view: WKWebView) -> Bool {
+        guard !incognito, !AppSettings.shared.isIncognito, !view.isLoading,
+              let url = view.url, Self.accepts(url) else { return false }
+        return url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ==
+               issue.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) && url.query == issue.query
+    }
+
+    private func track(_ view: WKWebView) async {
+        let current = (try? ChapterQueries.fetchOne(id: chapter.id)) ?? chapter
+        let saved = PanelPunkReadingPreview.load(chapter.mangaId)
+        let resume = current.isRead ? 0 : max(0, current.lastPageRead)
+        var started = Date()
+        var announced = false
+        var candidate: Int?
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            guard onIssue(view), !view.scrollView.isDragging, !view.scrollView.isDecelerating,
+                  !view.scrollView.isZooming, view.scrollView.zoomScale <= view.scrollView.minimumZoomScale + 0.01
+            else { candidate = nil; continue }
+            let result = try? await view.callAsyncJavaScript(Self.pageLayout,
+                arguments: ["resume": restored ? 0 : resume], in: nil, contentWorld: .defaultClient)
+            guard !Task.isCancelled, onIssue(view), let state = result as? [String: Any] else { continue }
+            if state["restoring"] as? Bool == true { restored = true; continue }
+            guard let index = state["index"] as? Int, let count = state["count"] as? Int,
+                  (2...5000).contains(count), (0..<count).contains(index) else { continue }
+            restored = true
+            guard candidate == index else { candidate = index; continue }
+            guard lastSavedPage != index else { continue }
+            let bounds = view.bounds
+            guard let x = state["x"] as? Double, let y = state["y"] as? Double,
+                  let w = state["w"] as? Double, let h = state["h"] as? Double else { continue }
+            let rect = CGRect(x: x * bounds.width, y: y * bounds.height,
+                              width: w * bounds.width, height: h * bounds.height).intersection(bounds)
+            guard !rect.isEmpty else { continue }
+            let options = WKSnapshotConfiguration()
+            options.rect = rect
+            options.snapshotWidth = NSNumber(value: Double(min(260,rect.width)))
+            let offset = view.scrollView.contentOffset
+            let image = try? await view.takeSnapshot(configuration: options)
+            guard !Task.isCancelled, onIssue(view), view.scrollView.contentOffset == offset else { continue }
+            let fallback = saved?.chapterId == chapter.id && saved?.page == index+1 ? saved?.jpeg : nil
+            let jpeg = image?.jpegData(compressionQuality: 0.8) ?? fallback
+            let elapsed = max(0,Int(Date().timeIntervalSince(started)))
+            let id = chapter.id
+            do {
+                try await Task.detached {
+                    try ChapterQueries.updateProgress(id: id, progress: Double(index+1)/Double(count),
+                                                      addingSeconds: elapsed, lastPageRead: index)
+                }.value
+            } catch { continue }
+            started = Date()
+            lastSavedPage = index
+            PanelPunkReadingPreview.saveWebsite(id: chapter.mangaId, chapter: chapter, page: index+1, jpeg: jpeg)
+            if !announced {
+                announced = true
+                NotificationCenter.default.post(name: .panelPunkReadingSaved, object: nil)
+            }
+        }
+    }
+
+    private static let framesScript = #"""
+    (() => {
+      if (window !== top || !['https://batcave.biz','https://www.batcave.biz'].includes(location.origin)) return;
+      const path = location.pathname;
+      if (!/^\/reader\/\d+\/\d+(?:\/|$)/.test(path)) return;
+      const clean = text => (text || '').trim().toLowerCase();
+      const matches = e => [e.textContent, e.title, e.getAttribute('aria-label')].some(s => clean(s) === 'frames');
+      function selectFrames() {
+        if (location.pathname !== path) return true;
+        for (const picker of document.querySelectorAll('select')) {
+          const option = Array.from(picker.options).find(matches);
+          if (!option || option.disabled || picker.disabled) continue;
+          if (!option.selected) {
+            picker.selectedIndex = option.index;
+            picker.dispatchEvent(new Event('input',{bubbles:true}));
+            picker.dispatchEvent(new Event('change',{bubbles:true}));
+          }
+          return true;
+        }
+        for (const e of document.querySelectorAll('label,button,[role="option"],[role="menuitemradio"],[role="radio"],[role="switch"],[role="tab"]')) {
+          if (!matches(e)) continue;
+          if (e.disabled || e.getAttribute('aria-disabled') === 'true') continue;
+          const input = e.control || e.querySelector('input');
+          if (input && ['checkbox','radio'].includes(input.type)) {
+            if (input.disabled) continue;
+            if (!input.checked) input.click();
+            return true;
+          }
+          const status = e.getAttribute('aria-checked') ?? e.getAttribute('aria-selected') ?? e.getAttribute('aria-pressed');
+          if (status === 'true' || e.classList.contains('active')) return true;
+          // Some mode pickers mark only the current option.
+          const group = e.closest('[role="radiogroup"],[role="tablist"],[role="listbox"],.btn-group');
+          if (status === 'false' || (group && e.parentElement === group &&
+              group.querySelector(':scope > .active,:scope > [aria-selected="true"],:scope > [aria-checked="true"],:scope > [aria-pressed="true"]'))) {
+            e.click();
+            return true;
+          }
+        }
+        return false;
+      }
+      // Give the reader time to attach handlers and restore its saved mode.
+      let tries = 0;
+      function start() {
+        if (selectFrames()) return;
+        const timer = setInterval(() => {
+          if (++tries >= 50 || selectFrames()) clearInterval(timer);
+        }, 400);
+      }
+      if (document.readyState === 'complete') start();
+      else window.addEventListener('load', start, {once:true});
+    })();
+    """#
+
     private struct Site: UIViewRepresentable {
         let issue: URL
         let incognito: Bool
+        let startInFrames: Bool
         @Binding var browser: WKWebView?
         @Binding var error: String?
 
@@ -1206,6 +1383,11 @@ private struct BatCaveSiteReader: View {
         func makeUIView(context: Context) -> WKWebView {
             let config = WKWebViewConfiguration()
             if incognito { config.websiteDataStore = .nonPersistent() }
+            if startInFrames {
+                config.userContentController.addUserScript(WKUserScript(
+                    source: BatCaveSiteReader.framesScript, injectionTime: .atDocumentEnd,
+                    forMainFrameOnly: true, in: .defaultClient))
+            }
             let view = WKWebView(frame: .zero, configuration: config)
             view.navigationDelegate = context.coordinator
             view.allowsBackForwardNavigationGestures = true
@@ -1213,7 +1395,17 @@ private struct BatCaveSiteReader: View {
             view.load(URLRequest(url: issue))
             return view
         }
-        func updateUIView(_ view: WKWebView, context: Context) {}
+        func updateUIView(_ view: WKWebView, context: Context) {
+            let controller = view.configuration.userContentController
+            guard controller.userScripts.isEmpty == startInFrames else { return }
+            // This reader owns its controller. Update future loads without losing the current page.
+            controller.removeAllUserScripts()
+            if startInFrames {
+                controller.addUserScript(WKUserScript(
+                    source: BatCaveSiteReader.framesScript, injectionTime: .atDocumentEnd,
+                    forMainFrameOnly: true, in: .defaultClient))
+            }
+        }
         static func dismantleUIView(_ view: WKWebView, coordinator: Delegate) {
             view.navigationDelegate = nil
             view.stopLoading()
