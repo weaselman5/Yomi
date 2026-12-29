@@ -194,6 +194,8 @@ struct TVHome: View {
     @State private var loadingCatalog = false
     @State private var needsVerification = false
     @State private var presented: TVReaderPresentation?
+    @State private var websiteIssue: TVResume?
+    @State private var nativeIssue: TVResume?
     @State private var isOpening = false
     @State private var openError: String?
 
@@ -279,7 +281,10 @@ struct TVHome: View {
         return homeNavigation
         .onOpenURL { url in
             guard url.scheme == "panelpunktv" else { return }
-            if presented != nil {
+            if websiteIssue != nil {
+                pendingShelfLink = url
+                websiteIssue = nil
+            } else if presented != nil {
                 pendingShelfLink = url
                 presented = nil
             } else { Task { await openShelf(url) } }
@@ -358,7 +363,7 @@ struct TVHome: View {
         while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(12)) } catch { return }
             guard heroFocus == nil, navigation.isEmpty else { continue }
-            guard presented == nil, !sourcePicker else { continue }
+            guard presented == nil, websiteIssue == nil, !sourcePicker else { continue }
             let count = heroComics.count
             guard count > 1 else { continue }
             withAnimation(.easeInOut(duration: 0.7)) { index = (index + 1) % count }
@@ -391,6 +396,23 @@ struct TVHome: View {
                     }
                     Button("Close") { sourcePicker = false }
                 }.padding(70)
+            }
+        }
+        .fullScreenCover(item: $websiteIssue, onDismiss: {
+            let next = nativeIssue
+            nativeIssue = nil
+            if let url = pendingShelfLink {
+                pendingShelfLink = nil
+                Task { await openShelf(url) }
+            } else if let next {
+                Task { await openNative(next.comic, issue: next.issue) }
+            }
+        }) { item in
+            if let url = BatCaveIssueLink.resolve(item.issue.path) {
+                BatCaveWebsite(item: item, url: url) {
+                    nativeIssue = item
+                    websiteIssue = nil
+                }
             }
         }
         .fullScreenCover(item: $presented, onDismiss: {
@@ -1224,6 +1246,17 @@ struct TVHome: View {
     }
 
     private func open(_ comic: TVComic, issue: SuwayomiChapterItem) async {
+        guard !isOpening, websiteIssue == nil else { return }
+        if source?.isBatCave == true, BatCaveIssueLink.resolve(issue.path) != nil {
+            let saved = history.first { $0.comic.id == comic.id && $0.issue.id == issue.id }
+            websiteIssue = TVResume(comic: comic, issue: issue,
+                                    progress: saved?.progress ?? TVReadingProgress(mode: readingMode))
+            return
+        }
+        await openNative(comic, issue: issue)
+    }
+
+    private func openNative(_ comic: TVComic, issue: SuwayomiChapterItem) async {
         guard let source, !isOpening else { return }
         isOpening = true
         defer { isOpening = false }

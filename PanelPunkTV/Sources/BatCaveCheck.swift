@@ -15,6 +15,7 @@ struct BatCaveCheck: View {
     @State private var attempt = 0
     @State private var running = true
     @State private var showHelp = false
+    private var issueLink: URL? { BatCaveIssueLink.resolve(target?.issue.path) }
     private var index: Int { target?.progress.page ?? 0 }
 
     var body: some View {
@@ -40,7 +41,9 @@ struct BatCaveCheck: View {
                         Button("Still scrambled") { showHelp = true }
                     }
                     if showHelp {
-                        Text("You can check batcave.biz on your phone. The QR opens the website only. It doesn’t sign in this TV. Retry here to check the TV’s own copy.")
+                        Text(issueLink == nil
+                             ? "Scan to open batcave.biz on your phone. This won’t sign in your Apple TV."
+                             : "Scan to open this issue on your phone. In Control Center, choose Screen Mirroring and select this Apple TV.")
                             .font(.callout)
                     }
                     Button("Retry on Apple TV") {
@@ -54,7 +57,10 @@ struct BatCaveCheck: View {
             }.frame(width: 790, alignment: .leading).buttonStyle(TVActionStyle())
             ZStack {
                 if showHelp {
-                    if let path = Bundle.main.path(forResource: "BatCaveLink", ofType: "png"),
+                    if let issueLink, let code = TVReceiver.makeQR(issueLink.absoluteString) {
+                        Image(uiImage: code).resizable().interpolation(.none).frame(width: 380, height: 380)
+                            .padding(44).background(.white)
+                    } else if let path = Bundle.main.path(forResource: "BatCaveLink", ofType: "png"),
                        let code = UIImage(contentsOfFile: path) {
                         Image(uiImage: code).resizable().interpolation(.none).frame(width: 380, height: 380)
                     }
@@ -109,5 +115,35 @@ struct BatCaveCheck: View {
         try? message.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("batcheck.txt"),
                            atomically: true, encoding: .utf8)
         #endif
+    }
+}
+
+struct BatCaveWebsite: View {
+    let item: TVResume
+    let url: URL
+    let native: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(spacing: 96) {
+            VStack(alignment: .leading, spacing: 28) {
+                Text("BatCave").font(.headline).foregroundStyle(.secondary)
+                Text(item.comic.title).font(.largeTitle.bold()).lineLimit(2)
+                Text(item.issue.name).font(.title2).lineLimit(2)
+                Text("Scan this code with your iPhone or iPad to open the issue. In Control Center, choose Screen Mirroring and select this Apple TV.")
+                if item.progress.page > 0 {
+                    Text("Saved in PanelPunk · Page \(item.progress.page + 1)").foregroundStyle(.secondary)
+                }
+                Button("Use PanelPunk reader", action: native)
+                Button("Close") { dismiss() }
+            }.frame(width: 820).buttonStyle(TVActionStyle())
+            if let code = TVReceiver.makeQR(url.absoluteString) {
+                Image(uiImage: code).resizable().interpolation(.none).frame(width: 430, height: 430)
+                    .padding(48).background(.white).accessibilityLabel("Open issue on batcave.biz")
+            } else {
+                Text("Unable to create the issue link.").frame(width: 440)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(white: 0.045)).preferredColorScheme(.dark)
     }
 }
