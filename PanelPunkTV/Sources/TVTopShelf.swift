@@ -11,7 +11,7 @@ struct TVShelfJob: Equatable {
         init(_ entry: TVResume) {
             comic = entry.comic
             key = entry.id
-            detail = "\(entry.issue.issueLabel) · Page \(entry.progress.page + 1)"
+            detail = entry.issueOnly ? entry.issue.issueLabel : "\(entry.issue.issueLabel) · \(entry.resumeLabel)"
             progress = Double(entry.fraction)
         }
     }

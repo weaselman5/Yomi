@@ -10,7 +10,12 @@ extension TVResume {
         TVIssueCache.key(issue, comic: comic, source: source, page: progress.page)
     }
 
+    var resumeLabel: String {
+        issueOnly ? issue.issueLabel : "Page " + String(progress.page + 1)
+    }
+
     var fraction: CGFloat {
+        if issueOnly { return 0 }
         if progress.completed { return 1 }
         if let count = issue.pageCount, count > 0 {
             return min(1, max(0, (CGFloat(progress.page) + 1) / CGFloat(count)))
@@ -38,7 +43,11 @@ struct TVRoundCard: View {
     var resume: TVResume? = nil
     var showPage = false
     @State private var preview: (key: String, image: UIImage)?
-    private var previewID: String? { showPage ? resume?.previewKey(source) : nil }
+    private var previewID: String? {
+        // Never fetch or reuse a raw BatCave page, even for pre-browser history.
+        guard showPage, !source.isBatCave, let resume, !resume.issueOnly else { return nil }
+        return resume.previewKey(source)
+    }
     var covers: [TVComic] = []
     var symbol: String? = nil
     @Environment(\.isFocused) private var focused
@@ -46,6 +55,7 @@ struct TVRoundCard: View {
     private var badge: String {
         guard let resume else { return "" }
         let label = resume.issue.issueLabel
+        if resume.issueOnly { return label }
         let page = "Pg \(resume.progress.page + 1)"
         return label.hasPrefix("#") ? "\(label) · \(page)" : page
     }
@@ -59,7 +69,7 @@ struct TVRoundCard: View {
                     Image(uiImage: preview.image).resizable().scaledToFill()
                         .frame(width: 204, height: 204).clipped()
                 } else {
-                    TVArtwork(path: comic.cover, source: source, fill: true, comicID: comic.id)
+                    TVArtwork(path: resume?.issueCover ?? comic.cover, source: source, fill: true, comicID: comic.id, fallback: comic.cover)
                 }
                 Circle().strokeBorder(punkRed, lineWidth: resume == nil ? 5 : 3)
                 if resume != nil {
@@ -75,6 +85,7 @@ struct TVRoundCard: View {
             .shadow(color: focused ? punkRed.opacity(0.7) : .black.opacity(0.42), radius: focused ? (resume == nil ? 13 : 10) : 6)
             if let resume {
                 Capsule().fill(.black.opacity(0.55))
+                    .opacity(resume.issueOnly ? 0 : 1)
                     .frame(width: 144, height: 4)
                     .overlay(alignment: .leading) {
                         Capsule().fill(punkRed).frame(width: 144 * resume.fraction, height: 4)

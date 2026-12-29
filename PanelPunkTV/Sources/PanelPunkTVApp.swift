@@ -49,6 +49,24 @@ struct TVResume: Codable, Identifiable {
     let issue: SuwayomiChapterItem
     var progress: TVReadingProgress
     var importedFraction: Double? = nil
+    // Older records have no browser flag. Preserve their native page for the reader fallback.
+    var browserOpened: Bool? = nil
+    var issueCover: String? = nil
+    var issueOnly: Bool { browserOpened == true }
+
+    func recordBrowserOpen(in history: inout [TVResume]) {
+        var entry = self
+        if let saved = history.first(where: { $0.id == id }) {
+            entry.issueCover = issueCover ?? saved.issueCover
+            entry.progress = saved.progress
+            entry.importedFraction = saved.importedFraction
+        }
+        entry.browserOpened = true
+        entry.progress.completed = false
+        entry.progress.updated = .now
+        history.removeAll { $0.id == id }
+        history.insert(entry, at: 0)
+    }
     var id: String { "\(comic.id)_c\(issue.id)" }
 }
 
@@ -261,7 +279,7 @@ struct TVHome: View {
                         TVMetadataDetail(item: external, source: source, sourceID: selectedSource, collection: collection, catalog: popular + latest)
                     } else {
                         TVComicDetail(comic: comic, source: source, store: store, namespace: namespace, catalog: popular + latest,
-                                      open: { issue in await open(comic, issue: issue) })
+                                      openIssue: { issue, cover in await open(comic, issue: issue, issueCover: cover) })
                     }
                 }
             }
@@ -409,7 +427,10 @@ struct TVHome: View {
             }
         }) { item in
             if let url = BatCaveIssueLink.resolve(item.issue.path) {
-                BatCaveWebsite(item: item, url: url) {
+                let scope = namespace
+                BatCaveWebsite(item: item, url: url, onBrowserOpen: {
+                    store.update(scope) { item.recordBrowserOpen(in: &$0.progress) }
+                }) {
                     nativeIssue = item
                     websiteIssue = nil
                 }
@@ -723,7 +744,7 @@ struct TVHome: View {
         let facts = [profile?.publisher, PanelPunkMetron.year(comic.title).map { String($0) }, profile?.credits].compactMap { $0 }.joined(separator: "   ·   ")
         let hubFacts = comic.hub == "Release Calendar" ? "Upcoming releases" : (TVIndex.groups.contains(comic.hub ?? "") ? "\(collection.all.count) comics" : "")
         return TVHero(title: comic.title, cover: comic.cover, source: source, synopsis: comic.introduction, comicID: comic.id,
-               eyebrow: eyebrow + (resume.map { "   /   PAGE " + String($0.progress.page + 1) } ?? ""),
+               eyebrow: eyebrow + (resume.map { "   /   " + $0.resumeLabel.uppercased() } ?? ""),
                position: position, total: total, wall: posters, facts: section?.countLabel ?? (comic.hub == nil ? facts : hubFacts), hub: comic.hub, profiles: collection.profiles, symbol: section?.symbol) {
             if let resume {
                 Button { Task { await open(comic, issue: resume.issue) } } label: {
@@ -895,9 +916,9 @@ struct TVHome: View {
             if storyboard {
                 VStack(alignment: .leading, spacing: 10) {
                     ZStack(alignment: .bottomLeading) {
-                        TVArtwork(path: item.comic.cover, source: source, fill: true, comicID: item.comic.id)
+                        TVArtwork(path: item.issueCover ?? item.comic.cover, source: source, fill: true, comicID: item.comic.id, fallback: item.comic.cover)
                         LinearGradient(colors: [.clear, .black.opacity(0.92)], startPoint: .center, endPoint: .bottom)
-                        Text("Page " + String(item.progress.page + 1)).font(TVType.eyebrow).padding(15)
+                        Text(item.resumeLabel).font(TVType.eyebrow).padding(15)
                     }.frame(width: 346, height: 200).clipShape(RoundedRectangle(cornerRadius: 15))
                     Text(item.comic.title).font(TVType.metadata).lineLimit(1).frame(width: 346, alignment: .leading)
                 }
@@ -1245,12 +1266,13 @@ struct TVHome: View {
         }
     }
 
-    private func open(_ comic: TVComic, issue: SuwayomiChapterItem) async {
+    private func open(_ comic: TVComic, issue: SuwayomiChapterItem, issueCover: String? = nil) async {
         guard !isOpening, websiteIssue == nil else { return }
         if source?.isBatCave == true, BatCaveIssueLink.resolve(issue.path) != nil {
             let saved = history.first { $0.comic.id == comic.id && $0.issue.id == issue.id }
             websiteIssue = TVResume(comic: comic, issue: issue,
-                                    progress: saved?.progress ?? TVReadingProgress(mode: readingMode))
+                                    progress: saved?.progress ?? TVReadingProgress(mode: readingMode),
+                                    issueCover: issueCover ?? saved?.issueCover)
             return
         }
         await openNative(comic, issue: issue)
@@ -1415,6 +1437,7 @@ struct TVArtwork: View {
     var fill = false
     var featured = false
     var comicID: String? = nil
+    var fallback: String? = nil
     @AppStorage("tv.coverRevision") private var revision = 0
     @Environment(\.isFocused) private var focused
     @State private var tone: Color?
@@ -1436,8 +1459,12 @@ struct TVArtwork: View {
         .onChange(of: image) { _, new in tone = new?.cgImage.map(CoverTones.sample) }
         .task(id: (comicID ?? "") + (path ?? "") + String(revision)) {
             image = nil
-            let loaded = await TVCoverCache.shared.image(source: source, path: path, comicID: comicID,
+            var loaded = await TVCoverCache.shared.image(source: source, path: path, comicID: comicID,
                                                          revision: revision, pixels: featured ? 1500 : 530)
+            if loaded == nil, !Task.isCancelled, let fallback, fallback != path {
+                loaded = await TVCoverCache.shared.image(source: source, path: fallback, comicID: comicID,
+                                                        revision: revision, pixels: 530)
+            }
             if !Task.isCancelled { image = loaded }
         }
         .accessibilityHidden(true)
@@ -1631,7 +1658,12 @@ private struct TVComicDetail: View {
     private func toggleSave() { store.toggle(comic, in: namespace, \.saved) }
     private func toggleFavorite() { store.toggle(comic, in: namespace, \.favorites) }
     @State private var info: PanelPunkExternalComic?
-    let open: (SuwayomiChapterItem) async -> Void
+    let openIssue: (SuwayomiChapterItem, String?) async -> Void
+
+    private func open(_ issue: SuwayomiChapterItem) async {
+        let number = PanelPunkArtwork.number(String(issue.issueLabel.dropFirst()))
+        await openIssue(issue, covers[number])
+    }
     @State private var detail: SuwayomiMangaDetail?
     @State private var issues: [SuwayomiChapterItem] = []
     @State private var error: String?

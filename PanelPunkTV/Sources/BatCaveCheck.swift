@@ -121,6 +121,7 @@ struct BatCaveCheck: View {
 struct BatCaveWebsite: View {
     let item: TVResume
     let url: URL
+    let onBrowserOpen: () -> Void
     let native: () -> Void
     @AppStorage("tv.read.private") private var incognito = false
     @State private var attemptedLaunch = false
@@ -165,7 +166,9 @@ struct BatCaveWebsite: View {
             browserUnavailable = true
             return
         }
+        let saveHistory = !incognito
         UIApplication.shared.open(link, options: [:]) { opened in
+            if opened && saveHistory { onBrowserOpen() }
             browserUnavailable = !opened
         }
     }
