@@ -200,6 +200,11 @@ struct TVComicSource: Sendable {
 
     func endpoint(_ path: String) -> URL { base.appendingPathComponent("api/v1/" + path) }
 
+    func coverFallback(path: String?, comicID: String?) async -> URL? {
+        guard let local else { return nil }
+        return await TVEngine.shared.coverFallback(local, path: path, comicID: comicID)
+    }
+
     func artwork(_ path: String?) -> URL? {
         guard let path, let url = URL(string: path, relativeTo: base)?.absoluteURL,
               url.scheme == "https" else { return nil }

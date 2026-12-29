@@ -85,8 +85,20 @@ actor TVEngine {
     private struct Manga: Decodable {
         let url: String
         let title: String
-        let thumbnail_url, author, description, genre: String?
+        let thumbnail_url, thumbnail_proxy_url, author, description, genre: String?
     }
+    private let covers = TVCoverRoutes()
+
+    private func rememberCover(_ item: Manga, path: String, source: TVExtension) {
+        covers.remember(scope: source.rawValue, path: item.thumbnail_url,
+                        comicID: "suwayomi_\(source.sourceID)_\(TVExtension.key(path))",
+                        proxy: item.thumbnail_proxy_url)
+    }
+
+    func coverFallback(_ source: TVExtension, path: String?, comicID: String?) -> URL? {
+        covers.fallback(scope: source.rawValue, path: path, comicID: comicID)
+    }
+
     private struct Catalog: Decodable { let mangas: [Manga]; let hasNextPage: Bool? }
     private struct Chapter: Decodable {
         let name, url: String
@@ -105,6 +117,7 @@ actor TVEngine {
             params["filterList"] = [String]()
         }
         let result: Catalog = try await call(ext, method, params)
+        for item in result.mangas { rememberCover(item, path: item.url, source: ext) }
         return .init(mangaList: result.mangas.map {
             .init(id: TVExtension.key($0.url), title: $0.title, thumbnailUrl: $0.thumbnail_url, url: $0.url)
         }, hasNextPage: result.hasNextPage ?? false)
@@ -112,6 +125,7 @@ actor TVEngine {
 
     func detail(_ ext: TVExtension, _ path: String) async throws -> SuwayomiMangaDetail {
         let item: Manga = try await call(ext, "getDetailsManga", ["mangaData":["url":path]])
+        rememberCover(item, path: path, source: ext)
         return .init(id: TVExtension.key(path), title: item.title, thumbnailUrl: item.thumbnail_url,
                      author: item.author, description: item.description, genre: item.genre?.components(separatedBy: ","), status: nil)
     }
