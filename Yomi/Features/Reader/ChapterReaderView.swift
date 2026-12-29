@@ -176,7 +176,7 @@ struct ChapterReaderView: View {
     var body: some View {
         if let url = websiteIssue {
             // Do not start the native downloader or save a fictitious page position.
-            BatCaveSiteReader(issue: url, chapter: activeChapter, incognito: settings.isIncognito,
+            BatCaveSiteReader(issue: url, manga: manga, chapter: activeChapter, incognito: settings.isIncognito,
                               close: { dismiss() }, native: { useNativeReader = true })
                 .id(activeChapter.id)
         } else {
@@ -1158,6 +1158,7 @@ private extension ChapterReaderView {
 /// The site controls navigation, authentication and page rendering inside WebKit.
 private struct BatCaveSiteReader: View {
     let issue: URL
+    let manga: Manga
     let chapter: Chapter
     let incognito: Bool
     let close: () -> Void
@@ -1165,6 +1166,8 @@ private struct BatCaveSiteReader: View {
     @State private var browser: WKWebView?
     @Environment(\.scenePhase) private var phase
     @State private var lastSavedPage: Int?
+    @State private var recordedIssue = false
+    @State private var issueJPEG: Data?
     @State private var restored = false
     @AppStorage("ppBatCaveFrames") private var startInFrames = true
     @State private var error: String?
@@ -1202,8 +1205,19 @@ private struct BatCaveSiteReader: View {
                     guard let browser, phase == .active, !incognito else { return }
                     await track(browser)
                 }
+                .task(id: recordedIssue) {
+                    guard recordedIssue, !incognito, issueJPEG == nil,
+                          let url = await PanelPunkArtwork.cover(manga, chapter: chapter),
+                          let image = await PanelPunkArtwork.image(url),
+                          !Task.isCancelled, !AppSettings.shared.isIncognito,
+                          let jpeg = PanelPunkReadingPreview.issueJPEG(image),
+                          let mark = PanelPunkReadingPreview.load(manga.id), mark.chapterId == chapter.id else { return }
+                    issueJPEG = jpeg
+                    PanelPunkReadingPreview.saveWebsite(id: manga.id, chapter: chapter, page: mark.page, jpeg: jpeg)
+                    NotificationCenter.default.post(name: .panelPunkReadingSaved, object: nil)
+                }
                 .onDisappear {
-                    if !incognito, lastSavedPage != nil {
+                    if !incognito, recordedIssue {
                         NotificationCenter.default.post(name: .panelPunkReadingSaved, object: nil)
                     }
                 }
@@ -1249,8 +1263,7 @@ private struct BatCaveSiteReader: View {
         if (el.tagName === 'IMG' && (!el.complete || el.naturalWidth < 200)) continue;
         if (document.elementFromPoint((left+right)/2,(top+bottom)/2) !== el) continue;
         area = visible;
-        best = {index, count:pages.length, x:left/innerWidth, y:top/innerHeight,
-                w:(right-left)/innerWidth, h:(bottom-top)/innerHeight};
+        best = {index, count:pages.length};
     }
     if (best && pages.length === 1) {
         best.index = picker.selectedIndex;
@@ -1271,10 +1284,25 @@ private struct BatCaveSiteReader: View {
         let saved = PanelPunkReadingPreview.load(chapter.mangaId)
         let resume = current.isRead ? 0 : max(0, current.lastPageRead)
         var started = Date()
-        var announced = false
         var candidate: Int?
         while !Task.isCancelled {
             do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            guard onIssue(view), error == nil else { candidate = nil; continue }
+            // Frames can display an issue without a numbered picker or stacked page images.
+            if !recordedIssue {
+                let loaded = try? await view.callAsyncJavaScript(Self.issueLoaded, arguments: [:], in: nil, contentWorld: .defaultClient)
+                guard !Task.isCancelled, onIssue(view), loaded as? Bool == true else { continue }
+                let mangaID = chapter.mangaId
+                do {
+                    try await Task.detached { try MangaQueries.touchLastRead(mangaId: mangaID) }.value
+                } catch { continue }
+                let prior = saved?.chapterId == chapter.id ? saved : nil
+                let page = prior?.displayPage ?? (resume > 0 || current.progress > 0 ? resume + 1 : 0)
+                issueJPEG = prior?.jpeg
+                PanelPunkReadingPreview.saveWebsite(id: mangaID, chapter: chapter, page: page, jpeg: issueJPEG)
+                recordedIssue = true
+                NotificationCenter.default.post(name: .panelPunkReadingSaved, object: nil)
+            }
             guard onIssue(view), !view.scrollView.isDragging, !view.scrollView.isDecelerating,
                   !view.scrollView.isZooming, view.scrollView.zoomScale <= view.scrollView.minimumZoomScale + 0.01
             else { candidate = nil; continue }
@@ -1287,20 +1315,6 @@ private struct BatCaveSiteReader: View {
             restored = true
             guard candidate == index else { candidate = index; continue }
             guard lastSavedPage != index else { continue }
-            let bounds = view.bounds
-            guard let x = state["x"] as? Double, let y = state["y"] as? Double,
-                  let w = state["w"] as? Double, let h = state["h"] as? Double else { continue }
-            let rect = CGRect(x: x * bounds.width, y: y * bounds.height,
-                              width: w * bounds.width, height: h * bounds.height).intersection(bounds)
-            guard !rect.isEmpty else { continue }
-            let options = WKSnapshotConfiguration()
-            options.rect = rect
-            options.snapshotWidth = NSNumber(value: Double(min(260,rect.width)))
-            let offset = view.scrollView.contentOffset
-            let image = try? await view.takeSnapshot(configuration: options)
-            guard !Task.isCancelled, onIssue(view), view.scrollView.contentOffset == offset else { continue }
-            let fallback = saved?.chapterId == chapter.id && saved?.page == index+1 ? saved?.jpeg : nil
-            let jpeg = image?.jpegData(compressionQuality: 0.8) ?? fallback
             let elapsed = max(0,Int(Date().timeIntervalSince(started)))
             let id = chapter.id
             do {
@@ -1311,13 +1325,21 @@ private struct BatCaveSiteReader: View {
             } catch { continue }
             started = Date()
             lastSavedPage = index
-            PanelPunkReadingPreview.saveWebsite(id: chapter.mangaId, chapter: chapter, page: index+1, jpeg: jpeg)
-            if !announced {
-                announced = true
-                NotificationCenter.default.post(name: .panelPunkReadingSaved, object: nil)
-            }
+            PanelPunkReadingPreview.saveWebsite(id: chapter.mangaId, chapter: chapter, page: index+1, jpeg: issueJPEG)
         }
     }
+
+    private static let issueLoaded = """
+    if (document.visibilityState !== 'visible' || document.querySelector('input[type=password],iframe:focus')) return false;
+    if (/not found|access denied|verify you are human|just a moment|checking your browser/i.test(document.title)) return false;
+    return /^Read .+ comics? online/i.test(document.title) ||
+        Array.from(document.querySelectorAll('canvas,img')).some(el => {
+            const r = el.getBoundingClientRect();
+            return !el.closest('nav,header,aside,footer,form,[role=dialog]') &&
+                r.width >= innerWidth * 0.5 && r.height >= 240 &&
+                (el.tagName === 'CANVAS' || (el.complete && el.naturalWidth >= 200));
+        });
+    """
 
     private static let framesScript = #"""
     (() => {

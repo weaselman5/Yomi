@@ -326,13 +326,15 @@ private struct ContinueShelfLabel: View {
     private var smallHeight: CGFloat { baseWidth * 0.40 }
     private var artHeight: CGFloat { storyboardRole == 1 ? smallHeight * 2 + 29 : storyboardRole == 2 ? smallHeight : width * 9 / 16 }
 
+    private var visiblePage: Int? { pageNumber.flatMap { $0 > 0 ? $0 : nil } }
+
     private var meta: String {
-        if branded { return pageNumber.map { "Page \($0)" } ?? "" }
+        if branded { return visiblePage.map { "Page \($0)" } ?? chapterName ?? "" }
         let chapter = chapterName.map { name -> String in
             let stripped = name.replacingOccurrences(of: title, with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespacesAndNewlines)
             return Notation.shortChapter(stripped.isEmpty ? name : stripped)
         }
-        return [chapter, pageNumber.map { "Page \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        return [chapter, visiblePage.map { "Page \($0)" }].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -357,7 +359,7 @@ private struct ContinueShelfLabel: View {
             let number = value[match].filter { $0.isNumber || $0 == "." }
             return number.isEmpty ? nil : "#" + number
         }
-        let detail = [shortIssue, pageNumber.map { "Pg \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        let detail = [shortIssue, visiblePage.map { "Pg \($0)" }].compactMap { $0 }.joined(separator: " · ")
         return VStack(spacing: 6) {
             ZStack {
                 Circle().fill(.black.opacity(0.25))
@@ -617,30 +619,46 @@ extension Notification.Name {
         let page: Int
         private let originalJPEG: Data?
         let renderedPage: Bool?
+        let issueArtwork: Bool?
+        var displayPage: Int? { page > 0 ? page : nil }
         private enum CodingKeys: String, CodingKey {
-            case chapterId, chapterName, page, originalJPEG = "jpeg", renderedPage
+            case chapterId, chapterName, page, originalJPEG = "jpeg", renderedPage, issueArtwork
         }
 
-        init(chapterId: String, chapterName: String, page: Int, jpeg: Data?, renderedPage: Bool = false) {
+        init(chapterId: String, chapterName: String, page: Int, jpeg: Data?, renderedPage: Bool = false, issueArtwork: Bool = false) {
             self.chapterId = chapterId
             self.chapterName = chapterName
             self.page = page
             self.originalJPEG = jpeg
             self.renderedPage = renderedPage
+            self.issueArtwork = issueArtwork
         }
 
-        // Old BatCave previews and the Home cache recovery path both used raw image
-        // responses. Preserve their bookmarks, but never show those bytes on Home or widgets.
+        // BatCave page bytes and earlier snapshots can both be scrambled.
+        // Only show artwork obtained from the issue metadata providers.
         var jpeg: Data? {
-            if chapterId.hasPrefix("keiyoushi_7422099479605463706_"), renderedPage != true { return nil }
+            if (chapterId.hasPrefix("keiyoushi_7422099479605463706_") || renderedPage == true),
+               issueArtwork != true { return nil }
             return originalJPEG
         }
         var image: UIImage? { jpeg.flatMap { UIImage(data: $0) } }
     }
     static func saveWebsite(id: String, chapter: Chapter, page: Int, jpeg: Data?) {
         let entry = Entry(chapterId: chapter.id, chapterName: chapter.name, page: page,
-                          jpeg: jpeg, renderedPage: true)
+                          jpeg: jpeg, issueArtwork: true)
         if let data = try? JSONEncoder().encode(entry) { try? data.write(to: file(id), options: .atomic) }
+    }
+
+    static func cachedIssue(_ manga: Manga, _ chapter: Chapter, _ saved: Entry?) -> Entry? {
+        guard let url = PanelPunkArtwork.cachedURL(manga, chapter),
+              let image = PanelPunkArtwork.cachedImage(url), let jpeg = issueJPEG(image) else { return nil }
+        return Entry(chapterId: chapter.id, chapterName: chapter.name,
+                     page: saved?.page ?? (chapter.lastPageRead > 0 ? chapter.lastPageRead + 1 : 0),
+                     jpeg: jpeg, issueArtwork: true)
+    }
+
+    static func issueJPEG(_ image: UIImage) -> Data? {
+        (image.preparingThumbnail(of: CGSize(width: 420, height: 630)) ?? image).jpegData(compressionQuality: 0.82)
     }
 
     private static func file(_ id: String) -> URL {
