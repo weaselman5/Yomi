@@ -1,6 +1,16 @@
 import Foundation
 
 enum BatCaveIssueLink {
+    // Use the browser's ordinary URL handoff. Its BitPunk-only mode redirects Back to the game library.
+    static func browser(_ page: URL) -> URL? {
+        guard resolve(page.absoluteString) == page else { return nil }
+        var parts = URLComponents()
+        parts.scheme = "appletvbrowser"
+        parts.host = "open"
+        parts.queryItems = [URLQueryItem(name: "url", value: page.absoluteString)]
+        return parts.url
+    }
+
     static func resolve(_ path: String?) -> URL? {
         guard let path, !path.isEmpty, !path.contains("\\"),
               let home = URL(string: "https://batcave.biz/"),

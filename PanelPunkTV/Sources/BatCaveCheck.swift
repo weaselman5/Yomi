@@ -122,6 +122,9 @@ struct BatCaveWebsite: View {
     let item: TVResume
     let url: URL
     let native: () -> Void
+    @AppStorage("tv.read.private") private var incognito = false
+    @State private var attemptedLaunch = false
+    @State private var browserUnavailable = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -129,8 +132,12 @@ struct BatCaveWebsite: View {
             VStack(alignment: .leading, spacing: 28) {
                 Text("BatCave").font(.headline).foregroundStyle(.secondary)
                 Text(item.comic.title).font(.largeTitle.bold()).lineLimit(2)
-                Text(item.issue.name).font(.title2).lineLimit(2)
-                Text("Scan this code with your iPhone or iPad to open the issue. In Control Center, choose Screen Mirroring and select this Apple TV.")
+                Text(item.issue.name).font(.title2).lineLimit(1)
+                Button("Open on Apple TV", action: openBrowser)
+                Text(browserUnavailable
+                     ? "Web Browser couldn’t open. Scan the code to read on your phone or use Screen Mirroring."
+                     : "Opens the issue in Web Browser. You can also scan the code and use Screen Mirroring.")
+                    .font(.callout).foregroundStyle(.secondary)
                 if item.progress.page > 0 {
                     Text("Saved in PanelPunk · Page \(item.progress.page + 1)").foregroundStyle(.secondary)
                 }
@@ -145,5 +152,21 @@ struct BatCaveWebsite: View {
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(white: 0.045)).preferredColorScheme(.dark)
+            .onAppear {
+                guard !attemptedLaunch, !incognito else { return }
+                openBrowser()
+            }
+    }
+
+    private func openBrowser() {
+        // Returning from Web Browser must leave the fallback controls reachable.
+        attemptedLaunch = true
+        guard let link = BatCaveIssueLink.browser(url) else {
+            browserUnavailable = true
+            return
+        }
+        UIApplication.shared.open(link, options: [:]) { opened in
+            browserUnavailable = !opened
+        }
     }
 }
